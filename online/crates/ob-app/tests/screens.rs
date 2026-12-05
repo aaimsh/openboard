@@ -297,3 +297,25 @@ fn every_command_has_a_menu_item_a_shortcut_and_a_place_in_the_command_bar() {
         }
     }
 }
+
+/// A long toast wraps onto more lines, at most 420 wide as in the prototype, instead of being cut
+/// at the end (the hand run found "…so your edit lease w…").
+#[test]
+fn a_long_toast_wraps_instead_of_being_cut() {
+    let mut s = open_in(OWNER, world(OWNER), View::Home, gpui_kit::size(px(850.), px(700.)));
+    let long = "Restored as a new version. Nothing is lost: the current text stays in history.";
+    s.ui.update(&mut s.cx, |ui, _| {
+        ui.toast("Saved.".into(), chrono::Utc::now());
+        ui.toast(long.into(), chrono::Utc::now());
+    });
+    s.act(|_, _, _| {});
+    let ids: Vec<u64> = s.ui.read_with(&s.cx, |ui, _| ui.toasts().iter().map(|t| t.id).collect());
+    let [short, long] = ids[..] else { panic!("two toasts: {ids:?}") };
+    let (short, long) =
+        s.cx.update_window(s.window, |_, w, _| {
+            (w.find(eid(&format!("toast-{short}"))).bounds(), w.find(eid(&format!("toast-{long}"))).bounds())
+        })
+        .unwrap();
+    assert!(long.size.width <= px(420.), "at most 420 wide: {long:?}");
+    assert!(long.size.height > short.size.height, "the long one takes more lines: {long:?} and {short:?}");
+}

@@ -33,6 +33,7 @@ use super::style::{self, Look, button, row};
 use crate::state::nav::View;
 use crate::state::overlay::Overlay;
 use crate::state::ui::Ui;
+use crate::text::field::{FIELD_ROOM, text_width};
 use crate::text::markdown_view::{link_at, markdown_view_in};
 use crate::text::{field, label, markdown_editor, wrapped};
 
@@ -238,6 +239,10 @@ impl PagePane {
         cx.subscribe_in(&title, window, |this, _, ev: &InputEvent, window, cx| {
             if matches!(ev, InputEvent::Blur | InputEvent::PressEnter { .. }) {
                 this.save_title(window, cx);
+            }
+            // Return moves on to the text, so a new page can be written straight away.
+            if matches!(ev, InputEvent::PressEnter { .. }) {
+                this.editor.update(cx, |e, cx| e.focus(window, cx));
             }
         })
         .detach();
@@ -545,7 +550,7 @@ impl PagePane {
 }
 
 impl Render for PagePane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Utc::now();
         let ui = self.ui.read(cx);
         let Some(snap) = ui.store.shown().cloned() else { return div().into_any_element() };
@@ -573,12 +578,17 @@ impl Render for PagePane {
             Some(SaveState::Waiting) => "Not saved yet: saves when back online".to_string(),
         };
         // While editing, the title is a field, drawn as one: its text starts at the edge it reads
-        // from, inside the box, so an Arabic title sits on the box's right.
+        // from, inside the box, so an Arabic title sits on the box's right. It asks for the room
+        // its title takes (up to 520), so in a narrow window the buttons go to a second row
+        // instead of the title being cut.
         let title: AnyElement = if in_editor {
+            let typed = self.title.read(cx).value().to_string();
+            let room = text_width(&typed, px(20.), FontWeight::SEMIBOLD, window) + px(FIELD_ROOM);
             div()
                 .id("page-title")
                 .test_support()
                 .flex_1()
+                .flex_basis(room.clamp(px(160.), px(520.)))
                 .min_w(px(160.))
                 .max_w(px(520.))
                 .child(field(&self.title).text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).h(px(38.)))
@@ -646,7 +656,11 @@ impl Render for PagePane {
                 h.child(button("page-move", "Move…", Look::Plain, true).on_click(cx.listener(move |this, _, _, cx| {
                     this.shell.update(cx, |sh, cx| sh.open(Overlay::MoveDoc(doc), cx))
                 })))
-                .child(button("page-archive", "Archive", Look::Plain, true).on_click(
+            })
+            // Archive waits while someone else is editing: the page would turn read-only under
+            // their typing.
+            .when(editable && other.is_none(), |h| {
+                h.child(button("page-archive", "Archive", Look::Plain, true).on_click(
                     cx.listener(move |this, _, _, cx| this.shell.update(cx, |sh, cx| sh.archive_page_now(doc, cx))),
                 ))
             })

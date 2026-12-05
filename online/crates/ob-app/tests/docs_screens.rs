@@ -7,9 +7,10 @@ mod common;
 use chrono::{Duration, Utc};
 use common::screen::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, point, px};
+use gpui_kit::{AppContext as _, FontWeight, point, px, size};
 use ob_app::state::nav::{Tab, View};
 use ob_app::state::overlay::Overlay;
+use ob_app::text::field::{FIELD_ROOM, text_width};
 use ob_app::views::actions::COMMANDS;
 use ob_app::views::chat::Picker;
 use ob_app::views::palette::{self, Item};
@@ -156,6 +157,25 @@ fn a_page_opens_with_its_editor_beside_the_text_and_typing_is_sent_live_then_sav
     assert!(s.shows("page-editor"));
 }
 
+/// In a narrow window the title field keeps the room its title takes: the buttons beside it go
+/// to a second row instead of the title being cut (the hand run found "Team handboo").
+#[test]
+fn in_a_narrow_window_the_title_field_keeps_room_for_the_whole_title() {
+    let mut snap = docs_world(MEMBER);
+    snap.docs.get_mut(&uid(HANDBOOK)).expect("the handbook").title = "How we use OpenBoard".into();
+    let mut s = open_in(MEMBER, snap, View::Doc(uid(HANDBOOK)), size(px(850.), px(800.)));
+    assert!(s.shows("page-editor"), "the page opens to edit");
+    let (field, text, history, window) =
+        s.cx.update_window(s.window, |_, w, _| {
+            let text = text_width("How we use OpenBoard", px(20.), FontWeight::SEMIBOLD, w);
+            (w.find(eid("page-title")).bounds(), text, w.find(eid("page-history")).bounds(), w.viewport_size())
+        })
+        .unwrap();
+    assert!(text > px(100.), "the title was measured: {text:?}");
+    assert!(field.size.width >= text + px(FIELD_ROOM), "{field:?} for a title {text:?} wide");
+    assert!(history.right() <= window.width, "the buttons stay in the window: {history:?}");
+}
+
 #[test]
 fn someone_else_editing_shows_their_text_live_and_no_editor_until_they_stop() {
     let mut s = page_at(MEMBER, HANDBOOK);
@@ -176,6 +196,14 @@ fn someone_else_editing_shows_their_text_live_and_no_editor_until_they_stop() {
         s.toasts().last().map(String::as_str),
         Some("Someone else is editing this page. You can edit it when they stop.")
     );
+    // Archive waits for them too: it would make the page read-only under their typing.
+    assert!(!s.shows("page-archive"), "no Archive while someone else edits");
+    s.press(&format!("alt-{SECONDARY}-a"));
+    assert_eq!(
+        s.toasts().last().map(String::as_str),
+        Some("Someone else is editing this page. You can archive it when they stop.")
+    );
+    assert!(s.sent().is_empty(), "nothing archived");
     // They stop: the editor is back, with the text they saved.
     let mut saved = docs_world(MEMBER).docs[&uid(HANDBOOK)].clone();
     saved.content = "# Handbook\n\nOwner typed".into();
@@ -183,7 +211,7 @@ fn someone_else_editing_shows_their_text_live_and_no_editor_until_they_stop() {
     s.receive(Update::Event(Box::new(doc_event(11, OWNER, "doc.content", &saved))));
     s.receive(Update::Live(Live::DocLease { doc_id: uid(HANDBOOK), user_id: None, until: None }));
     s.tick(Utc::now());
-    assert!(s.shows("page-editor"));
+    assert!(s.shows("page-editor") && s.shows("page-archive"));
     assert_eq!(editor_text(&mut s), "# Handbook\n\nOwner typed");
 }
 
@@ -201,6 +229,10 @@ fn new_page_makes_an_untitled_page_with_its_title_selected_to_type_over() {
     s.press("enter");
     let sent = s.sent();
     assert_eq!(sent, [Op::RenameDoc { id: made.id, title: "Release notes".into() }]);
+    // Return moves on to the text, so the page can be written straight away.
+    s.type_text("What changed.");
+    assert_eq!(editor_text(&mut s), "What changed.");
+    assert_eq!(title_text(&mut s), "Release notes");
 
     // On a project's board, New Page makes a page of that project; a guest can't make a
     // workspace page.

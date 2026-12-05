@@ -32,8 +32,8 @@ use super::{chat_sheets, content, docs, people, project, sidebar};
 use crate::state::nav::{Tab, View};
 use crate::state::overlay::Overlay;
 use crate::state::ui::Ui;
-use crate::text::label;
 use crate::text::markdown_view::{markdown_view, markdown_view_in};
+use crate::text::wrapped;
 
 /// Asks the app to sign out (the shell itself can't end its session).
 pub struct SignOutRequested;
@@ -405,6 +405,12 @@ impl Shell {
         })
     }
 
+    /// Whether someone else holds the page's edit lease now.
+    fn someone_else_editing(&self, doc: Uuid, cx: &App) -> bool {
+        let ui = self.ui.read(cx);
+        ui.store.shown().and_then(|s| ob_client::docs::editor(s, doc, Utc::now()).filter(|u| *u != s.me)).is_some()
+    }
+
     /// Edit or View Page: switches the page in view between editing and reading.
     fn edit_or_view_page(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = self.current_page(cx) else {
@@ -415,11 +421,7 @@ impl Shell {
             self.toast(why, cx);
             return;
         }
-        let someone_else = {
-            let ui = self.ui.read(cx);
-            ui.store.shown().and_then(|s| ob_client::docs::editor(s, doc, Utc::now()).filter(|u| *u != s.me))
-        };
-        if someone_else.is_some() {
+        if self.someone_else_editing(doc, cx) {
             self.toast("Someone else is editing this page. You can edit it when they stop.", cx);
             return;
         }
@@ -476,10 +478,16 @@ impl Shell {
             self.restore_page(doc, cx);
             return;
         }
-        match self.page_editable(doc, cx) {
-            Ok(()) => self.archive_page_now(doc, cx),
-            Err(why) => self.toast(why, cx),
+        if let Err(why) = self.page_editable(doc, cx) {
+            self.toast(why, cx);
+            return;
         }
+        // Not while someone else is editing it: it would turn read-only under their typing.
+        if self.someone_else_editing(doc, cx) {
+            self.toast("Someone else is editing this page. You can archive it when they stop.", cx);
+            return;
+        }
+        self.archive_page_now(doc, cx);
     }
 
     /// Archives a page, saving what was typed in it first.
@@ -778,10 +786,12 @@ impl Shell {
 
     fn toasts(&self, cx: &mut Context<Self>) -> AnyElement {
         let toasts = self.ui.read(cx).toasts().to_vec();
+        // As wide as the widest toast, at most 420; a longer one wraps onto more lines.
         div()
             .absolute()
             .bottom(px(16.))
             .right(px(16.))
+            .max_w(px(420.))
             .flex()
             .flex_col()
             .gap_2()
@@ -790,14 +800,13 @@ impl Shell {
                 div()
                     .id(gpui_kit::ElementId::Name(format!("toast-{id}").into()))
                     .test_support()
-                    .w(px(320.))
                     .p_3()
                     .rounded(px(8.))
                     .bg(style::ink())
                     .text_color(style::bg())
                     .text_size(px(13.))
                     .cursor_pointer()
-                    .child(label(t.text))
+                    .child(wrapped(t.text))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.ui.update(cx, |ui, cx| {
                             ui.dismiss(id);
