@@ -212,6 +212,17 @@ impl Screen {
         self.cx.update_window(self.window, |_, w, cx| w.render_frame(cx)).unwrap();
     }
 
+    /// Time passes in the window, as the app's ticker lets it: page text goes out and is saved,
+    /// leases end.
+    pub fn tick(&mut self, now: chrono::DateTime<chrono::Utc>) {
+        self.ui.update(&mut self.cx, |ui, cx| {
+            ui.tick(now);
+            cx.notify();
+        });
+        self.cx.run_until_parked();
+        self.cx.update_window(self.window, |_, w, cx| w.render_frame(cx)).unwrap();
+    }
+
     pub fn lane_of(&mut self, task: u128) -> Uuid {
         self.shown().tasks[&uid(task)].lane_id
     }

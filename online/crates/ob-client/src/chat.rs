@@ -8,7 +8,7 @@ use ob_shared::access::{Level, can_post as rule_can_post};
 use ob_shared::chat::{Mention, Named, scan};
 use ob_shared::fold::fold;
 use ob_shared::model::{ChannelKind, TaskStatus, WorkspaceRole};
-use ob_shared::records::{ChannelRecord, MessageRecord, PersonRecord, Snapshot, TaskRecord};
+use ob_shared::records::{ChannelRecord, DocRecord, MessageRecord, PersonRecord, Snapshot, TaskRecord};
 use ob_shared::wire::{EventEnvelope, EventKind, Live};
 use uuid::Uuid;
 
@@ -400,20 +400,23 @@ pub fn first_new(messages: &[ShownMessage], mark: i64, me: Uuid) -> Option<Uuid>
 
 // --- Mentions ---
 
-/// How many people and work items `@` offers at most.
+/// How many people, work items and pages `@` offers at most.
 pub const SUGGEST_PEOPLE: usize = 4;
 pub const SUGGEST_TASKS: usize = 4;
+pub const SUGGEST_PAGES: usize = 3;
 
 /// Something `@` offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Suggestion {
     Person(Uuid),
     Task(Uuid),
+    Doc(Uuid),
 }
 
 /// What `@query` offers, as the prototype's picker does: people from `pool` whose name or email
 /// has it, then work items this person can see (not archived) whose id or title has it, those of
-/// `near` first and open ones before done ones. Pages join in M5.
+/// `near` first and open ones before done ones, then pages they can see (not archived) whose title
+/// has it, those of `near` first.
 pub fn suggestions(snap: &Snapshot, pool: &[&PersonRecord], near: Option<Uuid>, query: &str) -> Vec<Suggestion> {
     let q = fold(query.trim());
     let mut out: Vec<Suggestion> = pool
@@ -435,6 +438,18 @@ pub fn suggestions(snap: &Snapshot, pool: &[&PersonRecord], near: Option<Uuid>, 
         near_b.cmp(&near_a).then(done(a).cmp(&done(b))).then(b.updated_at.cmp(&a.updated_at)).then(a.id.cmp(&b.id))
     });
     out.extend(tasks.into_iter().take(SUGGEST_TASKS).map(|t| Suggestion::Task(t.id)));
+    let mut pages: Vec<&DocRecord> = snap
+        .docs
+        .values()
+        .filter(|d| d.archived_at.is_none() && crate::docs::level(snap, d) > Level::None)
+        .filter(|d| q.is_empty() || fold(&d.title).contains(&q))
+        .collect();
+    pages.sort_by(|a, b| {
+        let near_a = a.project_id.is_some() && a.project_id == near;
+        let near_b = b.project_id.is_some() && b.project_id == near;
+        near_b.cmp(&near_a).then(b.updated_at.cmp(&a.updated_at)).then(a.id.cmp(&b.id))
+    });
+    out.extend(pages.into_iter().take(SUGGEST_PAGES).map(|d| Suggestion::Doc(d.id)));
     out
 }
 
@@ -446,6 +461,10 @@ pub fn insertion(snap: &Snapshot, s: Suggestion) -> Option<(String, Option<Named
             Some((n.shown.clone(), Some(n)))
         }
         Suggestion::Task(id) => Some((format!("@{}", query::task_ref(snap, snap.tasks.get(&id)?)), None)),
+        Suggestion::Doc(id) => {
+            let n = Named::page(id, &snap.docs.get(&id)?.title);
+            Some((n.shown.clone(), Some(n)))
+        }
     }
 }
 

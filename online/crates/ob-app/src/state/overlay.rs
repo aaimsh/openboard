@@ -39,6 +39,25 @@ pub enum Overlay {
     ChannelMembers(Uuid),
     /// A channel's name and topic.
     EditChannel(Uuid),
+    /// A page's revisions, with Restore.
+    History(Uuid),
+    /// A page save conflicted; both texts are kept until the person picks.
+    DocConflict {
+        doc: Uuid,
+        mine: String,
+        theirs: String,
+        theirs_version: i64,
+        /// Who saved the current text.
+        by: Option<Uuid>,
+    },
+    /// Typed text that couldn't be saved, and why: shown so it can be copied.
+    DocUnsaved {
+        doc: Uuid,
+        mine: String,
+        why: String,
+    },
+    /// Where a page goes: the top of its place, or under another of its pages.
+    MoveDoc(Uuid),
 }
 
 #[derive(Debug, Default)]

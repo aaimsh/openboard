@@ -1,7 +1,7 @@
 //! The command bar (⌘K / Ctrl+K): commands, then projects, work items and modules the person
 //! can see, with the Mac app's search scoring, then channels and people (choosing someone opens a
-//! direct message), then messages, which the server finds. Arabic search ignores tashkeel and alef
-//! forms. ↑↓ choose, Return opens, Esc closes.
+//! direct message), then pages whose title or text has the words, then messages, which the server
+//! finds. Arabic search ignores tashkeel and alef forms. ↑↓ choose, Return opens, Esc closes.
 use chrono::Utc;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
@@ -37,9 +37,13 @@ pub enum Item {
     Channel(Uuid),
     /// Someone to message.
     Person(Uuid),
+    Page(Uuid),
     /// A message the server found.
     Message(Uuid),
 }
+
+/// How many pages the command bar lists at most, as the prototype's.
+pub const PAGES_SHOWN: usize = 5;
 
 impl Item {
     fn group(self) -> &'static str {
@@ -50,6 +54,7 @@ impl Item {
             Item::Module(_) => "Modules",
             Item::Channel(_) => "Channels",
             Item::Person(_) => "People",
+            Item::Page(_) => "Pages",
             Item::Message(_) => "Messages",
         }
     }
@@ -57,7 +62,8 @@ impl Item {
 
 /// Whether a command makes sense where the window is.
 fn available(c: &Command, snap: &Snapshot, view: View) -> bool {
-    let project = view.project();
+    // A project's tabs, or one of its pages.
+    let project = view.project().or_else(|| super::docs::new_page_place(snap, view));
     let name = c.name;
     if name.starts_with("New Work Item") {
         return project.is_some_and(|p| query::level(snap, p) >= Level::Edit);
@@ -65,8 +71,24 @@ fn available(c: &Command, snap: &Snapshot, view: View) -> bool {
     if name.starts_with("New Project") {
         return query::my_role(snap) != Some(WorkspaceRole::Guest);
     }
-    if matches!(name, "Board" | "Archive" | "Labels and Modules" | "Members & Access") {
+    if matches!(name, "Board" | "Docs" | "Archive" | "Labels and Modules" | "Members & Access") {
         return project.is_some();
+    }
+    if name == "New Page" {
+        let place = super::docs::new_page_place(snap, view);
+        return ob_client::docs::can_create(snap, place, None);
+    }
+    if c.menu == MenuName::Page {
+        let View::Doc(doc) = view else { return false };
+        let Some(d) = snap.docs.get(&doc) else { return false };
+        let editable = ob_client::docs::level(snap, d) >= Level::Edit;
+        return match name {
+            "Page History…" => true,
+            "Archive or Restore Page" => {
+                editable || (d.archived_at.is_some() && ob_client::docs::level_unarchived(snap, d) >= Level::Edit)
+            }
+            _ => editable,
+        };
     }
     if matches!(name, "Invite People…" | "Members" | "Invites" | "Audit Log") {
         return query::my_role(snap).is_some_and(WorkspaceRole::is_staff);
@@ -118,7 +140,26 @@ pub fn items(snap: &Snapshot, view: View, q: &str) -> Vec<Item> {
             .filter(|p| fold(&format!("{} {}", p.name, p.email)).contains(&folded))
             .map(|p| Item::Person(p.id)),
     );
+    out.extend(pages(snap, &folded).into_iter().take(PAGES_SHOWN).map(Item::Page));
     out
+}
+
+/// The pages whose title or text has `folded` (already folded), live ones before archived ones,
+/// title matches first, then the newest.
+fn pages(snap: &Snapshot, folded: &str) -> Vec<Uuid> {
+    let mut found: Vec<(bool, bool, &ob_shared::records::DocRecord)> = snap
+        .docs
+        .values()
+        .filter(|d| ob_client::docs::level(snap, d) > Level::None)
+        .filter_map(|d| {
+            let in_title = fold(&d.title).contains(folded);
+            (in_title || fold(&d.content).contains(folded)).then_some((d.archived_at.is_some(), !in_title, d))
+        })
+        .collect();
+    found.sort_by(|a, b| {
+        (a.0, a.1).cmp(&(b.0, b.1)).then(b.2.updated_at.cmp(&a.2.updated_at)).then(a.2.id.cmp(&b.2.id))
+    });
+    found.into_iter().map(|(_, _, d)| d.id).collect()
 }
 
 /// The messages the server found for `q`, in channels the window still has, not deleted.
@@ -150,7 +191,7 @@ impl Palette {
     pub fn new(shell: Entity<Shell>, ui: Entity<Ui>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Search work items, projects, channels, people, messages… or type a command")
+                .placeholder("Search work items, projects, channels, people, pages, messages… or type a command")
         });
         cx.subscribe_in(&input, window, |this, input, ev: &InputEvent, window, cx| match ev {
             InputEvent::Change => {
@@ -211,6 +252,7 @@ impl Palette {
                 }
             }
             Item::Channel(id) => sh.go(View::Channel(id), cx),
+            Item::Page(id) => sh.go(View::Doc(id), cx),
             Item::Person(id) => {
                 sh.dropdown = None;
                 sh.ui.update(cx, |ui, cx| {
@@ -274,6 +316,12 @@ impl Render for Palette {
                     Item::Person(id) => {
                         let p = &snap.people[&id];
                         el.child(style::avatar(p, 16.)).child(div().flex_1().min_w(px(0.)).child(label(p.name.clone())))
+                    }
+                    Item::Page(id) => {
+                        let d = &snap.docs[&id];
+                        el.child(super::docs::page_mark(style::mute()))
+                            .child(div().flex_1().min_w(px(0.)).overflow_hidden().child(label(d.title.clone())))
+                            .when(d.archived_at.is_some(), |e| e.child(style::note("archived")))
                     }
                     Item::Message(id) => {
                         let line = self.found(id, cx).map(|m| message_line(snap, &m)).unwrap_or_default();

@@ -50,6 +50,14 @@ pub enum Call {
     TaskMentions {
         task: Uuid,
     },
+    /// A page's revisions, newest first (its History).
+    DocRevisions {
+        doc: Uuid,
+    },
+    /// The messages that mention a page, in channels the reader can see (its "Mentioned in").
+    DocMentions {
+        doc: Uuid,
+    },
 }
 
 /// How many results of each kind the command bar asks the server for.
@@ -72,6 +80,8 @@ impl std::fmt::Debug for Call {
             Call::ChangePassword { .. } => f.write_str("ChangePassword { .. }"),
             Call::Search { q } => f.debug_struct("Search").field("q", q).finish(),
             Call::TaskMentions { task } => f.debug_struct("TaskMentions").field("task", task).finish(),
+            Call::DocRevisions { doc } => f.debug_struct("DocRevisions").field("doc", doc).finish(),
+            Call::DocMentions { doc } => f.debug_struct("DocMentions").field("doc", doc).finish(),
         }
     }
 }
@@ -102,6 +112,8 @@ impl Call {
                 (M::GET, format!("/workspaces/{ws}/search?q={}&limit={SEARCH_LIMIT}", query_value(q)), None)
             }
             Call::TaskMentions { task } => (M::GET, format!("/tasks/{task}/mentions"), None),
+            Call::DocRevisions { doc } => (M::GET, format!("/docs/{doc}/revisions"), None),
+            Call::DocMentions { doc } => (M::GET, format!("/docs/{doc}/mentions"), None),
         };
         Request { method, path, body }
     }

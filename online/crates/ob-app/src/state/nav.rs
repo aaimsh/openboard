@@ -8,6 +8,8 @@ use uuid::Uuid;
 pub enum Tab {
     #[default]
     Board,
+    /// The project's pages.
+    Docs,
     Archive,
     LabelsAndModules,
     /// Visibility and who can do what, with why.
@@ -15,11 +17,12 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Board, Tab::Archive, Tab::LabelsAndModules, Tab::Access];
+    pub const ALL: [Tab; 5] = [Tab::Board, Tab::Docs, Tab::Archive, Tab::LabelsAndModules, Tab::Access];
 
     pub fn title(self) -> &'static str {
         match self {
             Tab::Board => "Board",
+            Tab::Docs => "Docs",
             Tab::Archive => "Archive",
             Tab::LabelsAndModules => "Labels and modules",
             Tab::Access => "Members & access",
@@ -45,6 +48,8 @@ pub enum View {
     Account,
     /// A channel or direct message.
     Channel(Uuid),
+    /// A page, of the workspace or of a project.
+    Doc(Uuid),
     NotFound,
 }
 
@@ -67,6 +72,9 @@ impl View {
         match self {
             View::Project { id, .. } if ob_client::query::level(snap, id) == Level::None => View::NotFound,
             View::Channel(id) if !snap.channels.contains_key(&id) => View::NotFound,
+            View::Doc(id) if snap.docs.get(&id).is_none_or(|d| ob_client::docs::level(snap, d) == Level::None) => {
+                View::NotFound
+            }
             v if v.staff_only() && !staff => View::NotFound,
             other => other,
         }
@@ -111,5 +119,26 @@ mod tests {
         }
         assert_eq!(View::Channel(uid(LEADS)).resolve(&chat_world(MEMBER)), View::Channel(uid(LEADS)));
         assert_eq!(View::Channel(uid(999)).resolve(&chat_world(MEMBER)), View::NotFound);
+    }
+
+    #[test]
+    fn a_page_the_person_cannot_see_is_not_found() {
+        use ob_client::fixtures::{GUEST, HANDBOOK, MEMBER, PLAN, SPEC, docs_world, uid};
+        let member = docs_world(MEMBER);
+        assert_eq!(View::Doc(uid(HANDBOOK)).resolve(&member), View::Doc(uid(HANDBOOK)));
+        assert_eq!(View::Doc(uid(SPEC)).resolve(&member), View::NotFound, "a private project's page");
+        let guest = docs_world(GUEST);
+        assert_eq!(View::Doc(uid(HANDBOOK)).resolve(&guest), View::NotFound, "guests see no workspace pages");
+        assert_eq!(View::Doc(uid(PLAN)).resolve(&guest), View::Doc(uid(PLAN)));
+        // The person's access changed after the page arrived: hidden from then on.
+        let mut member = member;
+        member.people.get_mut(&uid(MEMBER)).unwrap().role = ob_shared::model::WorkspaceRole::Guest;
+        assert_eq!(View::Doc(uid(HANDBOOK)).resolve(&member), View::NotFound);
+    }
+
+    #[test]
+    fn docs_is_the_second_tab_of_a_project() {
+        assert_eq!(Tab::ALL[1], Tab::Docs);
+        assert_eq!(Tab::Docs.title(), "Docs");
     }
 }

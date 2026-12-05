@@ -511,7 +511,7 @@ fn the_access_tab_has_its_tab_and_shortcut() {
     s.click("tab-Access");
     assert_eq!(s.view(), View::Project { id: uid(WEB), tab: Tab::Access });
     s.press(&format!("alt-{SECONDARY}-1"));
-    s.press(&format!("alt-{SECONDARY}-4"));
+    s.press(&format!("alt-{SECONDARY}-5"));
     assert_eq!(s.view(), View::Project { id: uid(WEB), tab: Tab::Access });
 }
 

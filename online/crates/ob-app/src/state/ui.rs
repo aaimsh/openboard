@@ -5,11 +5,12 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use ob_client::calls::{AUDIT_PAGE, AuditRow, Call, CallId, MadeLink, SessionRow, invite_link, reset_link};
-use ob_client::ops::Op;
+use ob_client::docs::Settle;
+use ob_client::ops::{NewDoc, Op};
 use ob_client::query::Filter;
-use ob_client::store::{Cmd, Notice, Store, Update, error_text};
+use ob_client::store::{Cmd, Notice, OpId, Store, Update, error_text};
 use ob_sdk::SdkError;
-use ob_shared::records::MessageRecord;
+use ob_shared::records::{MessageRecord, RevisionRecord};
 use serde::de::DeserializeOwned;
 use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
@@ -72,18 +73,57 @@ pub struct Ui {
     /// The palette's message search: the words asked for, and the messages found for them.
     pub message_search: Option<(String, Vec<MessageRecord>)>,
     /// The open work item's "Mentioned in" messages.
-    task_mentions: Option<TaskMentions>,
+    task_mentions: Option<Mentions>,
+    /// The page in view's "Mentioned in" messages.
+    doc_mentions: Option<Mentions>,
+    /// The page in view is shown to read, though the person could edit it: they picked View.
+    pub doc_reading: bool,
+    /// A page made here a moment ago: its title is selected for typing when it opens.
+    pub new_page: Option<Uuid>,
+    /// The open History's revisions.
+    revisions: Option<Revisions>,
+    /// A revision being restored: the change's id, and the page.
+    restoring: Option<(OpId, Uuid)>,
+    /// Page conflicts waiting for the person to pick.
+    conflicts: Vec<Conflict>,
 }
 
-/// The messages that mention a work item, read from the server while its sheet is open (the
+/// A page save that conflicted: both texts, until the person settles it.
+#[derive(Debug)]
+struct Conflict {
+    doc: Uuid,
+    mine: String,
+    theirs: String,
+    theirs_version: i64,
+}
+
+/// The messages that mention a work item or a page, read from the server while it is open (the
 /// window keeps only the messages of channels it opened), and read again when messages change.
 #[derive(Debug)]
-struct TaskMentions {
-    task: Uuid,
+struct Mentions {
+    id: Uuid,
     /// None until the first answer.
     messages: Option<Vec<MessageRecord>>,
     /// The store's message event count when last asked.
     asked_at: u64,
+    asking: bool,
+}
+
+impl Mentions {
+    fn new(id: Uuid) -> Self {
+        Self { id, messages: None, asked_at: 0, asking: false }
+    }
+}
+
+/// A page's revisions, read from the server while its History is open, and again when the page
+/// gets a new version.
+#[derive(Debug)]
+struct Revisions {
+    doc: Uuid,
+    /// None until the first answer.
+    list: Option<Vec<RevisionRecord>>,
+    /// The page's version when last asked.
+    asked_at: i64,
     asking: bool,
 }
 
@@ -108,19 +148,245 @@ impl Ui {
             self.answer(id, result, now);
             return;
         }
+        if let Update::Done { op, result } = &update
+            && let Some((restoring, doc)) = self.restoring
+            && restoring == *op
+        {
+            self.restoring = None;
+            if result.is_ok() {
+                self.toast(
+                    "Restored as a new version. Nothing is lost: the current text stays in history.".into(),
+                    now,
+                );
+                self.ask_revisions(doc);
+            }
+        }
         for cmd in self.store.receive(update, now) {
             self.send(cmd);
         }
+        self.take_notices(now);
+        self.follow_chat(now);
+        self.follow_mentions();
+        self.follow_doc(now);
+        self.follow_revisions();
+    }
+
+    /// What the store has to tell the person: refusals as toasts, conflicts and unsaved text in a
+    /// dialog, and the end of a lease on the page in view as a toast.
+    fn take_notices(&mut self, now: DateTime<Utc>) {
         for notice in self.store.take_notices() {
             match notice {
                 Notice::Refused { message } => self.toast(message, now),
                 Notice::NotesConflict { task, mine, theirs, theirs_version } => {
                     self.overlays.open(Overlay::NotesConflict { task, mine, theirs, theirs_version })
                 }
+                Notice::DocConflict { doc, mine, theirs, theirs_version, by } => {
+                    self.conflicts.retain(|c| c.doc != doc);
+                    self.conflicts.push(Conflict { doc, mine: mine.clone(), theirs: theirs.clone(), theirs_version });
+                    self.overlays.open(Overlay::DocConflict { doc, mine, theirs, theirs_version, by })
+                }
+                Notice::DocUnsaved { doc, mine, why } => self.overlays.open(Overlay::DocUnsaved { doc, mine, why }),
+                Notice::LeaseEnded { doc, mine } if self.view() == View::Doc(doc) => {
+                    let text = if mine {
+                        "You stopped typing for 30 s, so your edit lease was released."
+                    } else {
+                        "The edit lease expired. You can edit this page now."
+                    };
+                    self.toast(text.into(), now);
+                }
+                Notice::LeaseEnded { .. } => {}
             }
         }
-        self.follow_chat(now);
-        self.follow_mentions();
+    }
+
+    // --- Pages ---
+
+    /// The page in view is edited unless the person picked View: editing starts when it opens,
+    /// and again once someone else stops editing it.
+    fn follow_doc(&mut self, now: DateTime<Utc>) {
+        let View::Doc(doc) = self.view() else { return };
+        if self.doc_reading || self.store.doc_editing(doc).is_some() {
+            return;
+        }
+        // Refused while someone else is editing or the person may only read; tried again later.
+        self.store.start_editing(doc, now);
+    }
+
+    /// The person typed in the page they are editing: the editor's whole text, as stored.
+    pub fn type_doc(&mut self, doc: Uuid, text: String, now: DateTime<Utc>) {
+        for cmd in self.store.type_doc(doc, text, now) {
+            self.send(cmd);
+        }
+    }
+
+    /// Shows the page in view to read (`true`: what was typed is saved, and the page let go) or
+    /// to edit.
+    pub fn read_doc(&mut self, reading: bool, now: DateTime<Utc>) {
+        let View::Doc(doc) = self.view() else { return };
+        self.doc_reading = reading;
+        if reading {
+            for cmd in self.store.stop_editing(doc, now) {
+                self.send(cmd);
+            }
+        } else {
+            self.follow_doc(now);
+        }
+    }
+
+    /// Archives a page, with the pages under it. What was typed in it is saved first: changes go
+    /// out in order, so the save lands before the page turns read-only.
+    pub fn archive_doc(&mut self, doc: Uuid, now: DateTime<Utc>) -> bool {
+        for cmd in self.store.stop_editing(doc, now) {
+            self.send(cmd);
+        }
+        self.change(Op::ArchiveDoc { id: doc }, now)
+    }
+
+    /// Restores an archived page; the page in view can be edited again at once.
+    pub fn restore_doc(&mut self, doc: Uuid, now: DateTime<Utc>) -> bool {
+        let restored = self.change(Op::RestoreDoc { id: doc }, now);
+        self.follow_doc(now);
+        restored
+    }
+
+    /// Makes an "Untitled" page at the top of the workspace (`project` none) or a project, and
+    /// opens it to edit, its title selected. Returns whether it was made.
+    pub fn new_page(&mut self, project: Option<Uuid>, now: DateTime<Utc>) -> bool {
+        let id = Uuid::new_v4();
+        let page =
+            NewDoc { id, project_id: project, parent_id: None, title: "Untitled".into(), content: String::new() };
+        if !self.change(Op::CreateDoc(page), now) {
+            return false;
+        }
+        self.new_page = Some(id);
+        self.go_at(View::Doc(id), now);
+        true
+    }
+
+    /// Settles the conflict the window shows: their text stays, or both are kept, theirs first.
+    pub fn settle_conflict(&mut self, how: Settle, now: DateTime<Utc>) {
+        let Some(Overlay::DocConflict { doc, mine, theirs, theirs_version, .. }) = self.overlays.current().cloned()
+        else {
+            return;
+        };
+        self.overlays.close();
+        self.conflicts.retain(|c| c.doc != doc);
+        for cmd in self.store.settle_conflict(doc, how, &mine, &theirs, theirs_version, now) {
+            self.send(cmd);
+        }
+    }
+
+    /// A conflict whose dialog went without an answer (closed, or another dialog took its place)
+    /// keeps both texts: nothing typed is dropped.
+    fn follow_conflicts(&mut self, now: DateTime<Utc>) {
+        let open = match self.overlays.current() {
+            Some(Overlay::DocConflict { doc, .. }) => Some(*doc),
+            _ => None,
+        };
+        let (waiting, unanswered): (Vec<Conflict>, Vec<Conflict>) =
+            std::mem::take(&mut self.conflicts).into_iter().partition(|c| Some(c.doc) == open);
+        self.conflicts = waiting;
+        for c in unanswered {
+            for cmd in self.store.settle_conflict(c.doc, Settle::Both, &c.mine, &c.theirs, c.theirs_version, now) {
+                self.send(cmd);
+            }
+        }
+    }
+
+    /// The seconds left on someone else's lease of the page in view, for its banner's countdown.
+    pub fn countdown(&self, now: DateTime<Utc>) -> Option<i64> {
+        let View::Doc(doc) = self.view() else { return None };
+        let snap = self.store.shown()?;
+        let lease = snap.leases.get(&doc).filter(|l| l.until > now && l.user_id != snap.me)?;
+        Some((lease.until - now).num_seconds())
+    }
+
+    /// Opens a page's History and reads its revisions.
+    pub fn open_history(&mut self, doc: Uuid) {
+        self.overlays.open(Overlay::History(doc));
+        self.revisions = Some(Revisions { doc, list: None, asked_at: 0, asking: false });
+        self.ask_revisions(doc);
+    }
+
+    /// The revisions of the page whose History is open, once read; newest first.
+    pub fn revisions(&self, doc: Uuid) -> Option<&[RevisionRecord]> {
+        self.revisions.as_ref().filter(|r| r.doc == doc)?.list.as_deref()
+    }
+
+    fn ask_revisions(&mut self, doc: Uuid) {
+        let version = self.store.shown().and_then(|s| s.docs.get(&doc)).map_or(0, |d| d.version);
+        let Some(r) = self.revisions.as_mut().filter(|r| r.doc == doc) else { return };
+        r.asked_at = version;
+        // A page made here and not on the server yet has only its first revision, not readable yet.
+        if !self.store.replica().is_some_and(|s| s.docs.contains_key(&doc)) {
+            r.list.get_or_insert_with(Vec::new);
+            return;
+        }
+        r.asking = true;
+        self.call(Call::DocRevisions { doc });
+    }
+
+    /// Keeps the open History current: forgotten once it closes, read again when the page has a
+    /// new version (after the answer on its way, if one is).
+    fn follow_revisions(&mut self) {
+        let Some(r) = &self.revisions else { return };
+        let doc = r.doc;
+        if self.overlays.current() != Some(&Overlay::History(doc)) {
+            self.revisions = None;
+            return;
+        }
+        let version = self.store.shown().and_then(|s| s.docs.get(&doc)).map_or(0, |d| d.version);
+        if !r.asking && r.asked_at != version {
+            self.ask_revisions(doc);
+        }
+    }
+
+    /// Saves an earlier revision's text as the page's new version. The toast says so once the
+    /// server took it; a refusal says why instead.
+    pub fn restore_revision(&mut self, doc: Uuid, revision: Uuid, now: DateTime<Utc>) {
+        let Some(content) =
+            self.revisions(doc).and_then(|l| l.iter().find(|r| r.id == revision)).map(|r| r.content.clone())
+        else {
+            return;
+        };
+        let Some(base_version) = self.store.shown().and_then(|s| s.docs.get(&doc)).map(|d| d.version) else { return };
+        match self.store.begin(Op::RestoreRevision { id: doc, revision, base_version, content }, now) {
+            Ok(cmd) => {
+                if let Cmd::Perform { op, .. } = &cmd {
+                    self.restoring = Some((*op, doc));
+                }
+                self.send(cmd);
+            }
+            Err(refusal) => self.toast(refusal.message().to_string(), now),
+        }
+    }
+
+    /// Reads which messages mention the page in view; while it stays in view they are read again
+    /// whenever messages change.
+    fn read_doc_mentions(&mut self, doc: Uuid) {
+        self.doc_mentions = Some(Mentions::new(doc));
+        self.ask_doc_mentions();
+    }
+
+    /// The messages that mention `doc`, once read; newest first.
+    pub fn doc_mentions(&self, doc: Uuid) -> Option<&[MessageRecord]> {
+        self.doc_mentions.as_ref().filter(|m| m.id == doc)?.messages.as_deref()
+    }
+
+    fn ask_doc_mentions(&mut self) {
+        let events = self.store.message_events();
+        let on_server = |ui: &Self, doc: Uuid| ui.store.replica().is_some_and(|s| s.docs.contains_key(&doc));
+        let Some(doc) = self.doc_mentions.as_ref().map(|m| m.id) else { return };
+        let here = on_server(self, doc);
+        let Some(m) = &mut self.doc_mentions else { return };
+        m.asked_at = events;
+        // A page made here and not on the server yet: nothing can mention it.
+        if !here {
+            m.messages.get_or_insert_with(Vec::new);
+            return;
+        }
+        m.asking = true;
+        self.call(Call::DocMentions { doc });
     }
 
     /// After anything changed: a direct message being opened is shown once it is there, the open
@@ -237,20 +503,20 @@ impl Ui {
     /// Reads which messages mention `task`, for its sheet; while the sheet stays open they are
     /// read again whenever messages change.
     pub fn read_task_mentions(&mut self, task: Uuid) {
-        self.task_mentions = Some(TaskMentions { task, messages: None, asked_at: 0, asking: false });
+        self.task_mentions = Some(Mentions::new(task));
         self.ask_task_mentions();
     }
 
     /// The messages that mention `task`, once read; newest first.
     pub fn task_mentions(&self, task: Uuid) -> Option<&[MessageRecord]> {
-        self.task_mentions.as_ref().filter(|m| m.task == task)?.messages.as_deref()
+        self.task_mentions.as_ref().filter(|m| m.id == task)?.messages.as_deref()
     }
 
     fn ask_task_mentions(&mut self) {
         let events = self.store.message_events();
         let Some(m) = &mut self.task_mentions else { return };
         m.asked_at = events;
-        let task = m.task;
+        let task = m.id;
         // A work item made here and not on the server yet: nothing can mention it.
         let on_server = self.store.shown().and_then(|s| s.tasks.get(&task)).is_some_and(|t| t.number > 0);
         if !on_server {
@@ -264,11 +530,19 @@ impl Ui {
     /// Keeps the open sheet's mentions current: forgotten once the sheet closes, read again when
     /// messages changed since they were asked for (after the answer on its way, if one is).
     fn follow_mentions(&mut self) {
-        let Some(m) = &self.task_mentions else { return };
-        if self.overlays.current() != Some(&Overlay::Task(m.task)) {
-            self.task_mentions = None;
-        } else if !m.asking && m.asked_at != self.store.message_events() {
-            self.ask_task_mentions();
+        if let Some(m) = &self.task_mentions {
+            if self.overlays.current() != Some(&Overlay::Task(m.id)) {
+                self.task_mentions = None;
+            } else if !m.asking && m.asked_at != self.store.message_events() {
+                self.ask_task_mentions();
+            }
+        }
+        if let Some(m) = &self.doc_mentions {
+            if self.view() != View::Doc(m.id) {
+                self.doc_mentions = None;
+            } else if !m.asking && m.asked_at != self.store.message_events() {
+                self.ask_doc_mentions();
+            }
         }
     }
 
@@ -312,15 +586,36 @@ impl Ui {
     /// Goes to `view`, closing whatever was open over the window. The audit log and the
     /// sessions are read again each time their screen opens.
     pub fn go(&mut self, view: View) {
+        self.go_at(view, Utc::now());
+    }
+
+    /// [`Ui::go`] at a given time.
+    pub fn go_at(&mut self, view: View, now: DateTime<Utc>) {
+        let before = self.view();
         self.view = view;
         self.overlays.close();
+        if before != self.view() {
+            // Leaving a page: what was typed is saved, then the page is let go.
+            if let View::Doc(left) = before {
+                for cmd in self.store.stop_editing(left, now) {
+                    self.send(cmd);
+                }
+            }
+            self.doc_reading = false;
+        }
         match self.view() {
             View::Audit => self.load_audit(false),
             View::Account => {
                 self.password_error = None;
                 self.call(Call::Sessions);
             }
-            View::Channel(channel) => self.open_channel(channel, Utc::now()),
+            View::Channel(channel) => self.open_channel(channel, now),
+            View::Doc(doc) => {
+                if self.doc_mentions.as_ref().is_none_or(|m| m.id != doc) {
+                    self.read_doc_mentions(doc);
+                }
+                self.follow_doc(now);
+            }
             _ => {}
         }
     }
@@ -410,8 +705,32 @@ impl Ui {
                     }
                 }
             }
+            Call::DocRevisions { doc } => {
+                let Some(r) = self.revisions.as_mut().filter(|r| r.doc == doc) else { return };
+                r.asking = false;
+                match result.and_then(decode::<Vec<RevisionRecord>>) {
+                    Ok(list) => r.list = Some(list),
+                    Err(e) => {
+                        r.list.get_or_insert_with(Vec::new);
+                        self.toast(error_text(&e), now);
+                    }
+                }
+                self.follow_revisions();
+            }
+            Call::DocMentions { doc } => {
+                let Some(m) = self.doc_mentions.as_mut().filter(|m| m.id == doc) else { return };
+                m.asking = false;
+                match result.and_then(decode::<Vec<MessageRecord>>) {
+                    Ok(list) => m.messages = Some(list),
+                    // Out of reach or offline: the last list stays.
+                    Err(_) => {
+                        m.messages.get_or_insert_with(Vec::new);
+                    }
+                }
+                self.follow_mentions();
+            }
             Call::TaskMentions { task } => {
-                let Some(m) = self.task_mentions.as_mut().filter(|m| m.task == task) else { return };
+                let Some(m) = self.task_mentions.as_mut().filter(|m| m.id == task) else { return };
                 m.asking = false;
                 match result.and_then(decode::<Vec<MessageRecord>>) {
                     Ok(list) => m.messages = Some(list),
@@ -459,10 +778,17 @@ impl Ui {
     }
 
     /// Time passes: old toasts go, accepted changes whose event never came are dropped, typing
-    /// that stopped goes, and the open channel is read once it shows again (an overlay closed).
+    /// that stopped goes, typed page text goes out and is saved, leases past their time end, and
+    /// the open channel is read once it shows again (an overlay closed).
     pub fn tick(&mut self, now: DateTime<Utc>) {
         self.toasts.retain(|t| now - t.at < TOAST_FOR);
-        self.store.tick(now);
+        for cmd in self.store.tick(now) {
+            self.send(cmd);
+        }
+        self.take_notices(now);
+        self.follow_conflicts(now);
+        self.follow_doc(now);
+        self.follow_revisions();
         self.mark_read(now);
     }
 }
@@ -477,7 +803,7 @@ struct SearchAnswer {
 
 #[cfg(test)]
 mod tests {
-    use ob_client::fixtures::{MEMBER, OWNER, t0, uid, world};
+    use ob_client::fixtures::{GUEST, MEMBER, OWNER, t0, uid, world};
     use ob_client::store::Conn;
     use serde_json::json;
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -675,5 +1001,265 @@ mod tests {
             ui.toasts().iter().map(|t| t.text.as_str()).collect::<Vec<_>>(),
             vec![format!("A message has at most {MAX_MESSAGE} characters.")]
         );
+    }
+
+    fn docs_ui(me: u128) -> (Ui, UnboundedReceiver<Cmd>) {
+        use ob_client::fixtures::docs_world;
+        let (tx, rx) = unbounded_channel();
+        let mut ui = Ui::new();
+        ui.attach(tx);
+        ui.receive(Update::Snapshot(Box::new(docs_world(me))), t0());
+        ui.receive(Update::Status(Conn::Live), t0());
+        (ui, rx)
+    }
+
+    fn drain(rx: &mut UnboundedReceiver<Cmd>) -> Vec<Cmd> {
+        std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+
+    /// The page frames, lease changes and saves among commands, in words.
+    fn page_cmds(cmds: &[Cmd]) -> Vec<String> {
+        use ob_shared::wire::Live;
+        cmds.iter()
+            .filter_map(|c| match c {
+                Cmd::Live(Live::DocFrame { content, .. }) => Some(format!("frame {content}")),
+                Cmd::Live(Live::DocEdit { editing, .. }) => Some(format!("edit {editing}")),
+                Cmd::Perform { change: Op::SaveDoc { base_version, content, .. }, .. } => {
+                    Some(format!("save v{base_version} {content}"))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn ms(n: i64) -> DateTime<Utc> {
+        t0() + Duration::milliseconds(n)
+    }
+
+    #[test]
+    fn a_page_opens_to_edit_and_leaving_it_saves_what_was_typed_then_lets_it_go() {
+        use ob_client::fixtures::HANDBOOK;
+        let (mut ui, mut rx) = docs_ui(MEMBER);
+        let doc = uid(HANDBOOK);
+        ui.go_at(View::Doc(doc), ms(0));
+        assert!(ui.store.doc_editing(doc).is_some(), "a page the person can edit opens to edit");
+        drain(&mut rx);
+        ui.type_doc(doc, "# Handbook\n\nHow we work, now.".into(), ms(0));
+        assert_eq!(page_cmds(&drain(&mut rx)), ["frame # Handbook\n\nHow we work, now."]);
+        // Away before the autosave: saved at once, then let go.
+        ui.go_at(View::Home, ms(100));
+        assert_eq!(page_cmds(&drain(&mut rx)), ["save v1 # Handbook\n\nHow we work, now."]);
+        assert!(ui.store.doc_editing(doc).is_none());
+        assert!(!ui.doc_reading);
+    }
+
+    #[test]
+    fn archiving_a_page_being_edited_saves_what_was_typed_before_the_archive_and_restore_edits_again() {
+        use ob_client::fixtures::HANDBOOK;
+        let (mut ui, mut rx) = docs_ui(MEMBER);
+        let doc = uid(HANDBOOK);
+        ui.go_at(View::Doc(doc), ms(0));
+        ui.type_doc(doc, "typed".into(), ms(0));
+        drain(&mut rx);
+        assert!(ui.archive_doc(doc, ms(100)));
+        let cmds = drain(&mut rx);
+        let order: Vec<&str> = cmds
+            .iter()
+            .filter_map(|c| match c {
+                Cmd::Perform { change: Op::SaveDoc { .. }, .. } => Some("save"),
+                Cmd::Perform { change: Op::ArchiveDoc { .. }, .. } => Some("archive"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(order, ["save", "archive"], "the typed text lands before the page turns read-only");
+        assert!(ui.store.doc_editing(doc).is_none());
+        ui.tick(ms(1_000));
+        assert!(ui.store.doc_editing(doc).is_none(), "an archived page is not edited");
+        assert!(ui.restore_doc(doc, ms(1_100)));
+        assert!(ui.store.doc_editing(doc).is_some(), "restored: editable again at once");
+    }
+
+    #[test]
+    fn picking_view_lets_the_page_go_and_edit_takes_it_back() {
+        use ob_client::fixtures::HANDBOOK;
+        let (mut ui, mut rx) = docs_ui(MEMBER);
+        let doc = uid(HANDBOOK);
+        ui.go_at(View::Doc(doc), ms(0));
+        ui.type_doc(doc, "typed".into(), ms(0));
+        drain(&mut rx);
+        ui.read_doc(true, ms(100));
+        assert_eq!(page_cmds(&drain(&mut rx)), ["save v1 typed"]);
+        assert!(ui.store.doc_editing(doc).is_none());
+        // Ticks don't start editing again while the person reads.
+        ui.tick(ms(1_000));
+        assert!(ui.store.doc_editing(doc).is_none());
+        ui.read_doc(false, ms(1_100));
+        assert!(ui.store.doc_editing(doc).is_some());
+        // Reading is per page: another page opens to edit.
+        ui.read_doc(true, ms(1_200));
+        ui.go_at(View::Doc(uid(ob_client::fixtures::ONBOARDING)), ms(1_300));
+        assert!(!ui.doc_reading);
+    }
+
+    #[test]
+    fn a_page_someone_else_edits_opens_to_read_and_becomes_editable_when_their_lease_ends() {
+        use ob_client::fixtures::{HANDBOOK, OWNER};
+        use ob_shared::wire::Live;
+        let (mut ui, _rx) = docs_ui(MEMBER);
+        let doc = uid(HANDBOOK);
+        ui.receive(
+            Update::Live(Live::DocLease { doc_id: doc, user_id: Some(uid(OWNER)), until: Some(ms(30_000)) }),
+            ms(0),
+        );
+        ui.go_at(View::Doc(doc), ms(0));
+        assert!(ui.store.doc_editing(doc).is_none(), "someone else holds it");
+        ui.tick(ms(29_000));
+        assert!(ui.toasts().is_empty());
+        ui.tick(ms(30_000));
+        assert_eq!(ui.toasts().last().unwrap().text, "The edit lease expired. You can edit this page now.");
+        assert!(ui.store.doc_editing(doc).is_some(), "the person can edit it now");
+        // Away from the page, an ended lease says nothing.
+        ui.go_at(View::Home, ms(30_500));
+        ui.receive(
+            Update::Live(Live::DocLease { doc_id: doc, user_id: Some(uid(OWNER)), until: Some(ms(60_000)) }),
+            ms(31_000),
+        );
+        ui.dismiss(ui.toasts()[0].id);
+        ui.tick(ms(61_000));
+        assert!(ui.toasts().is_empty());
+    }
+
+    #[test]
+    fn the_persons_own_lease_running_out_is_a_toast() {
+        use ob_client::fixtures::HANDBOOK;
+        let (mut ui, _rx) = docs_ui(MEMBER);
+        let doc = uid(HANDBOOK);
+        ui.go_at(View::Doc(doc), ms(0));
+        ui.type_doc(doc, "typed".into(), ms(0));
+        ui.tick(ms(29_000));
+        assert!(ui.toasts().is_empty());
+        ui.tick(ms(30_100));
+        assert_eq!(ui.toasts().last().unwrap().text, "You stopped typing for 30 s, so your edit lease was released.");
+    }
+
+    fn conflict(ui: &mut Ui, rx: &mut UnboundedReceiver<Cmd>, doc: Uuid) {
+        let cmds = drain(rx);
+        let op = cmds
+            .iter()
+            .find_map(|c| match c {
+                Cmd::Perform { op, change: Op::SaveDoc { .. } } => Some(*op),
+                _ => None,
+            })
+            .expect("a save");
+        let refusal = SdkError::from_status(
+            409,
+            &json!({ "error": { "code": "conflict", "message": "Someone saved this page while your change was on its way.",
+                "details": { "content": "theirs", "version": 2, "user_id": uid(OWNER) } } })
+            .to_string(),
+        );
+        ui.receive(Update::Done { op, result: Err(refusal) }, ms(1_000));
+        assert_eq!(
+            ui.overlays.current(),
+            Some(&Overlay::DocConflict {
+                doc,
+                mine: "mine".into(),
+                theirs: "theirs".into(),
+                theirs_version: 2,
+                by: Some(uid(OWNER))
+            })
+        );
+    }
+
+    #[test]
+    fn a_page_conflict_is_settled_by_the_persons_pick_and_keeps_both_texts_when_left_unanswered() {
+        use ob_client::fixtures::HANDBOOK;
+        let (mut ui, mut rx) = docs_ui(MEMBER);
+        let doc = uid(HANDBOOK);
+        ui.go_at(View::Doc(doc), ms(0));
+        ui.type_doc(doc, "mine".into(), ms(0));
+        ui.tick(ms(700));
+        conflict(&mut ui, &mut rx, doc);
+        // Theirs: nothing is saved, and the editor shows their text.
+        ui.settle_conflict(Settle::Theirs, ms(1_100));
+        assert_eq!(ui.overlays.current(), None);
+        assert!(page_cmds(&drain(&mut rx)).iter().all(|c| !c.starts_with("save")));
+        assert_eq!(ui.store.doc_editing(doc).unwrap().text, "theirs");
+
+        // Closed without a pick, or replaced by another dialog: both texts are kept.
+        ui.type_doc(doc, "mine".into(), ms(2_000));
+        ui.tick(ms(2_700));
+        conflict(&mut ui, &mut rx, doc);
+        ui.overlays.open(Overlay::Palette);
+        ui.tick(ms(3_000));
+        assert_eq!(page_cmds(&drain(&mut rx)), ["save v2 theirs\n\nmine"]);
+    }
+
+    #[test]
+    fn a_new_page_is_untitled_and_opens_to_edit_and_a_restored_revision_says_so_once_taken() {
+        let (mut ui, mut rx) = docs_ui(MEMBER);
+        assert!(ui.new_page(None, t0()));
+        let View::Doc(doc) = ui.view() else { panic!("{:?}", ui.view()) };
+        let page = ui.store.shown().unwrap().docs[&doc].clone();
+        assert_eq!((page.title.as_str(), page.content.as_str(), page.project_id), ("Untitled", "", None));
+        assert_eq!(ui.new_page, Some(doc));
+        assert!(ui.store.doc_editing(doc).is_some());
+        // A guest can't make a workspace page: the toast says why, and nothing opens.
+        let (mut guest, _rx) = docs_ui(GUEST);
+        assert!(!guest.new_page(None, t0()));
+        assert_eq!(guest.view(), View::Home);
+        assert_eq!(guest.toasts().len(), 1);
+
+        // History: read when opened; Restore sends the revision's text, and the toast waits for
+        // the server.
+        use ob_client::fixtures::HANDBOOK;
+        let doc = uid(HANDBOOK);
+        drain(&mut rx);
+        ui.open_history(doc);
+        let (id, call) = sent_call(&mut rx);
+        assert_eq!(call, Call::DocRevisions { doc });
+        let rev = |n: u128, version: i64, content: &str| {
+            json!({ "id": uid(n), "doc_id": doc, "version": version, "content": content,
+                "actor_id": uid(MEMBER), "note": "edited", "at": t0() })
+        };
+        ui.receive(Update::Answer { id, result: Ok(json!([rev(91, 1, "first")])) }, t0());
+        assert_eq!(ui.revisions(doc).map(|r| r.len()), Some(1));
+        ui.restore_revision(doc, uid(91), t0());
+        let op = match rx.try_recv() {
+            Ok(Cmd::Perform { op, change: Op::RestoreRevision { revision, base_version: 1, .. } }) => {
+                assert_eq!(revision, uid(91));
+                op
+            }
+            other => panic!("expected a restore, got {other:?}"),
+        };
+        assert!(ui.toasts().is_empty(), "not before the server took it");
+        ui.receive(Update::Done { op, result: Ok(Some(5)) }, t0());
+        assert_eq!(
+            ui.toasts().last().unwrap().text,
+            "Restored as a new version. Nothing is lost: the current text stays in history."
+        );
+        assert_eq!(sent_call(&mut rx).1, Call::DocRevisions { doc }, "the list is read again");
+        // Closed: forgotten.
+        ui.overlays.close();
+        ui.tick(t0());
+        assert_eq!(ui.revisions(doc), None);
+    }
+
+    #[test]
+    fn the_messages_that_mention_the_page_in_view_are_read_while_it_is_in_view() {
+        use ob_client::fixtures::HANDBOOK;
+        let (mut ui, mut rx) = docs_ui(MEMBER);
+        let doc = uid(HANDBOOK);
+        ui.go_at(View::Doc(doc), ms(0));
+        let calls: Vec<Call> = drain(&mut rx)
+            .into_iter()
+            .filter_map(|c| match c {
+                Cmd::Call { call, .. } => Some(call),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(calls, [Call::DocMentions { doc }]);
+        assert_eq!(ui.doc_mentions(doc), None, "not read yet");
+        ui.go_at(View::Home, ms(100));
+        assert_eq!(ui.doc_mentions(doc), None);
     }
 }

@@ -1,4 +1,4 @@
-//! A project: its header and tabs (Board, Archive, Labels and modules). The board's drag picks
+//! A project: its header and tabs (Board, Docs, Archive, Labels and modules, Members & access). The board's drag picks
 //! "before or after" the card under the pointer and asks for a move by anchors, never by index
 //! (design rule 4).
 use gpui_kit::{
@@ -124,6 +124,7 @@ pub fn view(shell: &mut Shell, id: Uuid, tab: Tab, window: &mut Window, cx: &mut
 
     let body = match tab {
         Tab::Board => board(shell, &snap, id, editable, cx),
+        Tab::Docs => super::docs::project_tab(&snap, id, writable, cx),
         Tab::Archive => archive(shell, &snap, id, editable, cx),
         Tab::LabelsAndModules => structure(shell, &snap, id, editable, window, cx),
         Tab::Access => super::access::tab(shell, &snap, id, writable, cx),

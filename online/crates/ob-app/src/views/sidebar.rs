@@ -1,8 +1,8 @@
 //! The sidebar: workspace, search, Home, Assigned to me, Pinned, the projects (archived ones
 //! after, dimmed), channels and direct messages (unread ones bold, with a count, or an @ count in
-//! red when they mention the person), the owner's and admins' Workspace section (Members,
-//! Invites, Audit log), and the signed-in person with the connection state, who opens their
-//! Account. Docs join it in M5.
+//! red when they mention the person), the workspace's pages (Docs), the owner's and admins'
+//! Workspace section (Members, Invites, Audit log), and the signed-in person with the connection
+//! state, who opens their Account.
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
@@ -124,6 +124,7 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
     let open_invites = query::open_invites(snap, chrono::Utc::now()).len();
     let workspace = snap.workspace.name.clone();
     let can_create_channel = chat::can_create_channel(snap);
+    let can_create_page = ob_client::docs::can_create(snap, None, None);
     let item = |c: &ob_shared::records::ChannelRecord| {
         let (unread, mentions) = chat::unread(snap, c.id);
         let online = (c.kind == ChannelKind::Dm)
@@ -133,6 +134,7 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
     let (named, dms) = chat::sidebar(snap);
     let named: Vec<ChannelItem> = named.into_iter().map(item).collect();
     let dms: Vec<ChannelItem> = dms.into_iter().map(item).collect();
+    let pages = super::docs::sidebar_rows(snap, current, cx);
 
     let nav_item = |id: &'static str, text: &'static str, view: View, n: Option<usize>, cx: &mut Context<Shell>| {
         row(id, current == view)
@@ -249,6 +251,18 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
                     cx,
                 )))
                 .children(direct)
+                .child(section("Docs").when(can_create_page, |d| {
+                    d.child(div().flex_1()).child(
+                        div()
+                            .id("nav-new-page")
+                            .test_support()
+                            .px_1()
+                            .cursor_pointer()
+                            .child("+")
+                            .on_click(cx.listener(|this, _, _, cx| this.new_page(None, cx))),
+                    )
+                }))
+                .children(pages)
                 .when(staff, |d| {
                     d.child(section("Workspace"))
                         .child(nav_item("nav-members", "Members", View::Members, Some(active_people), cx))

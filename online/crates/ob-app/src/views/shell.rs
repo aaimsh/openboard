@@ -20,6 +20,7 @@ use super::access::AddChoice;
 use super::actions::*;
 use super::chat::{ChannelPane, Reader};
 use super::chat_sheets::{EditChannelSheet, NewChannelSheet};
+use super::docs::PagePane;
 use super::invite::InviteSheet;
 use super::new_project::NewProjectSheet;
 use super::new_task::NewTaskSheet;
@@ -27,7 +28,7 @@ use super::palette::Palette;
 use super::people::AccountInputs;
 use super::style::{self, Look, button};
 use super::task_sheet::TaskSheet;
-use super::{chat_sheets, content, people, project, sidebar};
+use super::{chat_sheets, content, docs, people, project, sidebar};
 use crate::state::nav::{Tab, View};
 use crate::state::overlay::Overlay;
 use crate::state::ui::Ui;
@@ -77,6 +78,8 @@ pub struct Shell {
     edit_channel: Option<Entity<EditChannelSheet>>,
     /// The open channel or direct message.
     pub chat: Option<Entity<ChannelPane>>,
+    /// The open page.
+    pub page: Option<Entity<PagePane>>,
     /// Whether the window's activation is followed yet (it needs the window, which `new` hasn't).
     watching_activation: bool,
     pub(crate) structure: Option<project::StructureInputs>,
@@ -105,6 +108,7 @@ impl Shell {
             new_channel: None,
             edit_channel: None,
             chat: None,
+            page: None,
             watching_activation: false,
             structure: None,
             account: None,
@@ -145,6 +149,11 @@ impl Shell {
 
     pub fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dropdown = None;
+        if matches!(self.ui.read(cx).overlays.current(), Some(Overlay::DocConflict { .. })) {
+            // Closing a conflict without a pick keeps both texts: nothing typed is dropped.
+            self.settle_conflict(ob_client::docs::Settle::Both, window, cx);
+            return;
+        }
         self.ui.update(cx, |ui, cx| {
             ui.overlays.close();
             // An open channel shows again: what it shows is read.
@@ -246,7 +255,15 @@ impl Shell {
     }
 
     fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
-        match self.current_project(cx) {
+        // On a project's page, its project.
+        let project = self.current_project(cx).or_else(|| {
+            let ui = self.ui.read(cx);
+            ui.store.shown().and_then(|s| match ui.view() {
+                View::Doc(_) => docs::new_page_place(s, ui.view()),
+                _ => None,
+            })
+        });
+        match project {
             Some(id) => self.go(View::Project { id, tab }, cx),
             None => self.toast("Open a project first.", cx),
         }
@@ -318,9 +335,183 @@ impl Shell {
         self.open(Overlay::EditChannel(id), cx);
     }
 
-    /// Builds the open channel's view when the window goes to a channel.
-    fn sync_content(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Settles the page conflict the window shows, then hands the keys back.
+    pub fn settle_conflict(&mut self, how: ob_client::docs::Settle, window: &mut Window, cx: &mut Context<Self>) {
+        self.ui.update(cx, |ui, cx| {
+            ui.settle_conflict(how, Utc::now());
+            cx.notify();
+        });
+        window.focus(&self.focus, cx);
+    }
+
+    /// Makes an "Untitled" page at the end of the workspace (`project` none) or a project's pages,
+    /// and opens it with its title selected.
+    pub fn new_page(&mut self, project: Option<Uuid>, cx: &mut Context<Self>) {
+        let ui = self.ui.read(cx);
+        let Some(snap) = ui.store.shown() else { return };
+        let why = if !ui.store.writable() {
+            Some("Offline: nothing can be changed until the connection is back.")
+        } else if !ob_client::docs::can_create(snap, project, None) {
+            Some(docs::cannot_create(snap, project))
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            self.toast(why, cx);
+            return;
+        }
+        self.dropdown = None;
+        self.ui.update(cx, |ui, cx| {
+            ui.new_page(project, Utc::now());
+            cx.notify();
+        });
+    }
+
+    /// New Page: in the project the window is in, else in the workspace.
+    fn new_page_here(&mut self, cx: &mut Context<Self>) {
+        let ui = self.ui.read(cx);
+        let Some(snap) = ui.store.shown() else { return };
+        let place = docs::new_page_place(snap, ui.view());
+        self.new_page(place, cx);
+    }
+
+    /// The page in view, if any.
+    fn current_page(&self, cx: &App) -> Option<Uuid> {
         match self.ui.read(cx).view() {
+            View::Doc(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Whether the person can edit the page now, with why not when they can't.
+    fn page_editable(&self, doc: Uuid, cx: &App) -> Result<(), &'static str> {
+        let ui = self.ui.read(cx);
+        let Some(snap) = ui.store.shown() else { return Err("Still loading.") };
+        let Some(d) = snap.docs.get(&doc) else { return Err("Open a page first.") };
+        if !ui.store.writable() {
+            return Err("Offline: nothing can be changed until the connection is back.");
+        }
+        if ob_client::docs::level(snap, d) >= Level::Edit {
+            return Ok(());
+        }
+        let project_archived =
+            d.project_id.and_then(|p| snap.projects.get(&p)).is_some_and(|p| p.archived_at.is_some());
+        Err(if project_archived {
+            "This project is archived, so its pages are read-only."
+        } else if d.archived_at.is_some() {
+            "This page is archived, so it is read-only."
+        } else {
+            "You can view this page, not change it."
+        })
+    }
+
+    /// Edit or View Page: switches the page in view between editing and reading.
+    fn edit_or_view_page(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = self.current_page(cx) else {
+            self.toast("Open a page first.", cx);
+            return;
+        };
+        if let Err(why) = self.page_editable(doc, cx) {
+            self.toast(why, cx);
+            return;
+        }
+        let someone_else = {
+            let ui = self.ui.read(cx);
+            ui.store.shown().and_then(|s| ob_client::docs::editor(s, doc, Utc::now()).filter(|u| *u != s.me))
+        };
+        if someone_else.is_some() {
+            self.toast("Someone else is editing this page. You can edit it when they stop.", cx);
+            return;
+        }
+        self.ui.update(cx, |ui, cx| {
+            let reading = !ui.doc_reading;
+            ui.read_doc(reading, Utc::now());
+            cx.notify();
+        });
+    }
+
+    fn page_history(&mut self, cx: &mut Context<Self>) {
+        match self.current_page(cx) {
+            Some(doc) => {
+                self.dropdown = None;
+                self.ui.update(cx, |ui, cx| {
+                    ui.open_history(doc);
+                    cx.notify();
+                });
+            }
+            None => self.toast("Open a page to see its history.", cx),
+        }
+    }
+
+    fn move_page(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = self.current_page(cx) else {
+            self.toast("Open a page to move it.", cx);
+            return;
+        };
+        match self.page_editable(doc, cx) {
+            Ok(()) => self.open(Overlay::MoveDoc(doc), cx),
+            Err(why) => self.toast(why, cx),
+        }
+    }
+
+    /// Moves a page under `parent` (or to the top of its place), last there, then closes Move.
+    pub fn move_page_to(&mut self, doc: Uuid, parent: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        let here = self.ui.read(cx).store.shown().and_then(|s| s.docs.get(&doc)).map(|d| d.parent_id);
+        if here.is_some_and(|here| here != parent) {
+            self.change(Op::MoveDoc { id: doc, parent_id: parent, after: None, before: None }, cx);
+        }
+        self.close_overlay(window, cx);
+    }
+
+    /// Archive or Restore Page: archives the page in view (with the pages under it), or restores
+    /// an archived one.
+    fn archive_page(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = self.current_page(cx) else {
+            self.toast("Open a page to archive it.", cx);
+            return;
+        };
+        let archived =
+            self.ui.read(cx).store.shown().and_then(|s| s.docs.get(&doc)).is_some_and(|d| d.archived_at.is_some());
+        if archived {
+            self.restore_page(doc, cx);
+            return;
+        }
+        match self.page_editable(doc, cx) {
+            Ok(()) => self.archive_page_now(doc, cx),
+            Err(why) => self.toast(why, cx),
+        }
+    }
+
+    /// Archives a page, saving what was typed in it first.
+    pub fn archive_page_now(&mut self, doc: Uuid, cx: &mut Context<Self>) {
+        self.ui.update(cx, |ui, cx| {
+            ui.archive_doc(doc, Utc::now());
+            cx.notify();
+        });
+    }
+
+    /// Restores an archived page.
+    pub fn restore_page(&mut self, doc: Uuid, cx: &mut Context<Self>) {
+        self.ui.update(cx, |ui, cx| {
+            ui.restore_doc(doc, Utc::now());
+            cx.notify();
+        });
+    }
+
+    /// Builds the open channel's or page's view when the window goes to one.
+    fn sync_content(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = self.ui.read(cx).view();
+        match view {
+            View::Doc(id) => {
+                if self.page.as_ref().is_none_or(|p| p.read(cx).doc != id) {
+                    let shell = cx.entity();
+                    let ui = self.ui.clone();
+                    self.page = Some(cx.new(|cx| PagePane::new(shell, ui, id, window, cx)));
+                }
+            }
+            _ => self.page = None,
+        }
+        match view {
             View::Channel(id) => {
                 if self.chat.as_ref().is_none_or(|p| p.read(cx).channel != id) {
                     let shell = cx.entity();
@@ -470,6 +661,22 @@ impl Shell {
                 let writable = ui.store.writable();
                 let snap = ui.store.shown()?.clone();
                 chat_sheets::channel_members(&snap, id, writable, cx)
+            }
+            Overlay::History(doc) => {
+                let ui = self.ui.read(cx);
+                let writable = ui.store.writable();
+                let revisions = ui.revisions(doc).map(|r| r.to_vec());
+                let snap = ui.store.shown()?.clone();
+                docs::history(&snap, revisions, writable, doc, cx)
+            }
+            Overlay::DocConflict { mine, theirs, by, .. } => {
+                let snap = self.ui.read(cx).store.shown().cloned();
+                docs::conflict(snap.as_ref(), &mine, &theirs, by, cx)
+            }
+            Overlay::DocUnsaved { mine, why, .. } => docs::unsaved(mine, why, cx),
+            Overlay::MoveDoc(doc) => {
+                let snap = self.ui.read(cx).store.shown()?.clone();
+                docs::move_page(&snap, doc, cx)
             }
         };
         let scrim = div()
@@ -664,6 +871,10 @@ impl Render for Shell {
                     Some(pane) => pane.into_any_element(),
                     None => div().into_any_element(),
                 },
+                View::Doc(_) => match self.page.clone() {
+                    Some(pane) => pane.into_any_element(),
+                    None => div().into_any_element(),
+                },
                 other => content::view(self, other, cx),
             }
         } else {
@@ -690,10 +901,12 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &NewTask, _, cx| this.new_task(None, cx)))
             .on_action(cx.listener(|this, _: &NewProject, _, cx| this.new_project(cx)))
+            .on_action(cx.listener(|this, _: &NewPage, _, cx| this.new_page_here(cx)))
             .on_action(cx.listener(|this, _: &GoHome, _, cx| this.go(View::Home, cx)))
             .on_action(cx.listener(|this, _: &GoAssigned, _, cx| this.go(View::Assigned, cx)))
             .on_action(cx.listener(|this, _: &GoPinned, _, cx| this.go(View::Pinned, cx)))
             .on_action(cx.listener(|this, _: &ShowBoard, _, cx| this.show_tab(Tab::Board, cx)))
+            .on_action(cx.listener(|this, _: &ShowDocs, _, cx| this.show_tab(Tab::Docs, cx)))
             .on_action(cx.listener(|this, _: &ShowArchive, _, cx| this.show_tab(Tab::Archive, cx)))
             .on_action(cx.listener(|this, _: &ShowLabels, _, cx| this.show_tab(Tab::LabelsAndModules, cx)))
             .on_action(cx.listener(|this, _: &ShowAccess, _, cx| this.show_tab(Tab::Access, cx)))
@@ -714,6 +927,10 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &NewDirectMessage, _, cx| this.open(Overlay::NewDm, cx)))
             .on_action(cx.listener(|this, _: &ShowChannelMembers, _, cx| this.channel_members(cx)))
             .on_action(cx.listener(|this, _: &EditChannel, _, cx| this.edit_channel(cx)))
+            .on_action(cx.listener(|this, _: &EditOrViewPage, _, cx| this.edit_or_view_page(cx)))
+            .on_action(cx.listener(|this, _: &PageHistory, _, cx| this.page_history(cx)))
+            .on_action(cx.listener(|this, _: &MovePage, _, cx| this.move_page(cx)))
+            .on_action(cx.listener(|this, _: &ArchivePage, _, cx| this.archive_page(cx)))
             .on_action(cx.listener(|this, _: &CloseOverlay, window, cx| this.close_overlay(window, cx)))
             .on_action(cx.listener(|this, _: &SignOut, _, cx| this.sign_out(cx)))
             .child(side)

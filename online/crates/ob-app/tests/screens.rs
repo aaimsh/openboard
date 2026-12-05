@@ -239,7 +239,7 @@ fn archived_work_items_are_restored_from_the_archive_tab() {
     snap.tasks.get_mut(&uid(14)).unwrap().archived_at = Some(t0());
     let mut s = open(OWNER, snap, View::Project { id: uid(WEB), tab: Tab::Board });
     assert!(!s.shows(&id("card", 14)), "archived items leave the board");
-    s.press(&format!("alt-{SECONDARY}-2"));
+    s.press(&format!("alt-{SECONDARY}-3"));
     assert_eq!(s.view(), View::Project { id: uid(WEB), tab: Tab::Archive });
     s.click(&id("restore", 14));
     assert_eq!(s.sent(), vec![Op::RestoreTask { id: uid(14) }]);
@@ -266,7 +266,9 @@ fn a_filter_hides_the_cards_that_do_not_match() {
 fn every_command_has_a_menu_item_a_shortcut_and_a_place_in_the_command_bar() {
     let menus = actions::menus();
     let cx = real_text_cx();
+    let mut keys = std::collections::HashSet::new();
     for c in COMMANDS {
+        assert!(keys.insert(c.keys), "{} has a shortcut of its own", c.name);
         let menu = menus.iter().find(|m| m.name.as_ref() == c.menu.title()).expect("its menu");
         assert!(
             menu.items.iter().any(|i| matches!(i, gpui_kit::MenuItem::Action { name, .. } if name.as_ref() == c.name)),
@@ -285,11 +287,12 @@ fn every_command_has_a_menu_item_a_shortcut_and_a_place_in_the_command_bar() {
     let first = palette::items(&world(OWNER), View::Project { id: uid(WEB), tab: Tab::Board }, "");
     assert_eq!(first.first(), Some(&Item::Command(COMMANDS.iter().position(|c| c.name == "New Work Item…").unwrap())));
     assert!(matches!(first.last(), Some(Item::Command(n)) if COMMANDS[*n].name == "Sign Out"), "sign out comes last");
-    // On a board every board command is offered (the channel commands act on an open channel).
+    // On a board every board command is offered (the channel and page commands act on an open
+    // channel or page).
     let snap = world(OWNER);
     let offered = palette::items(&snap, View::Project { id: uid(WEB), tab: Tab::Board }, "");
     for (i, c) in COMMANDS.iter().enumerate() {
-        if c.in_palette && !c.name.contains("Work Item") && c.menu != MenuName::Channel {
+        if c.in_palette && !c.name.contains("Work Item") && !matches!(c.menu, MenuName::Channel | MenuName::Page) {
             assert!(offered.contains(&Item::Command(i)), "{} is offered on a board", c.name);
         }
     }

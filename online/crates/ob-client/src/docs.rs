@@ -177,6 +177,9 @@ pub enum SaveState {
 #[derive(Clone, Debug)]
 pub struct Editing {
     pub doc: Uuid,
+    /// Which start of editing this is (each start gets a new one), so an editor can tell a new
+    /// start from the one it shows.
+    pub run: u64,
     /// The text in the editor.
     pub text: String,
     /// The version `saved` is; the next save names it.
@@ -203,9 +206,10 @@ pub struct Editing {
 }
 
 impl Editing {
-    fn new(doc: &DocRecord) -> Self {
+    fn new(doc: &DocRecord, run: u64) -> Self {
         Self {
             doc: doc.id,
+            run,
             text: doc.content.clone(),
             base: doc.version,
             saved: doc.content.clone(),
@@ -261,6 +265,8 @@ pub struct Docs {
     pub live: HashMap<Uuid, LiveText>,
     /// Pages this person is editing in this window, and pages left with text still to save.
     pub editing: BTreeMap<Uuid, Editing>,
+    /// How many times editing started.
+    runs: u64,
 }
 
 /// Both texts, for a conflict: theirs, then a blank line, then this person's.
@@ -299,12 +305,13 @@ impl Store {
         {
             return false;
         }
-        let editing = Editing::new(d);
+        let editing = Editing::new(d, self.docs.runs + 1);
         match self.docs.editing.get_mut(&doc) {
             // Back to a page being left: its typed text is still here.
             Some(e) if !e.held => e.leaving = false,
             Some(_) => {}
             None => {
+                self.docs.runs += 1;
                 self.docs.editing.insert(doc, editing);
             }
         }
@@ -345,8 +352,13 @@ impl Store {
         theirs_version: i64,
         now: DateTime<Utc>,
     ) -> Vec<Cmd> {
+        let run = self.docs.runs + 1;
+        if !self.docs.editing.contains_key(&doc) {
+            self.docs.runs = run;
+        }
         let e = self.docs.editing.entry(doc).or_insert_with(|| Editing {
             doc,
+            run,
             text: String::new(),
             base: theirs_version,
             saved: String::new(),

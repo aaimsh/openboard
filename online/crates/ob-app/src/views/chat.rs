@@ -2,7 +2,7 @@
 //! channel it is, a private channel's members), the messages with a "New" line above the first
 //! one by someone else since the person last read the channel, edit and delete of one's own, who
 //! is typing, and the composer. Return sends, Shift+Return starts a new line, and `@` suggests the
-//! people who can read the channel and the work items the person can see.
+//! people who can read the channel, and the work items and pages the person can see.
 use chrono::Utc;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
@@ -32,8 +32,9 @@ use crate::text::{label, markdown_editor};
 
 // --- Mentions as this person sees them ---
 
-/// Mentions as the signed-in person sees them: people by their names now, work items they can see
-/// as their id and title, and anything else as hidden, so a mention leaks no title.
+/// Mentions as the signed-in person sees them: people by their names now, work items and pages they
+/// can see as their id and title (a page by its title now), and anything else as hidden, so a
+/// mention leaks no title.
 pub struct Reader<'a>(pub &'a Snapshot);
 
 fn hidden(text: &str) -> Shown {
@@ -62,8 +63,13 @@ impl Resolve for Reader<'_> {
                 }
                 None => hidden("@Hidden work item"),
             },
-            // Pages arrive with docs (M5); until then no page can be seen.
-            Mention::Doc { .. } => hidden("@Hidden page"),
+            Mention::Doc { id, .. } => match snap.docs.get(id) {
+                Some(d) if ob_client::docs::level(snap, d) > ob_shared::access::Level::None => Shown {
+                    pieces: vec![(strip_controls(&d.title), MentionLook::Object)],
+                    target: Some(format!("doc:{id}")),
+                },
+                _ => hidden("@Hidden page"),
+            },
         }
     }
 
@@ -72,10 +78,13 @@ impl Resolve for Reader<'_> {
     }
 }
 
-/// Opens what a link or mention leads to: a work item's sheet, or a web or mail address outside.
+/// Opens what a link or mention leads to: a work item's sheet, a page, or a web or mail address
+/// outside.
 pub fn open_target(shell: &Entity<Shell>, target: &str, cx: &mut App) {
     if let Some(id) = target.strip_prefix("task:").and_then(|id| Uuid::parse_str(id).ok()) {
         shell.update(cx, |sh, cx| sh.open(Overlay::Task(id), cx));
+    } else if let Some(id) = target.strip_prefix("doc:").and_then(|id| Uuid::parse_str(id).ok()) {
+        shell.update(cx, |sh, cx| sh.go(crate::state::nav::View::Doc(id), cx));
     } else if crate::text::markdown::opens_outside(target) {
         cx.open_url(target);
     }
@@ -149,6 +158,17 @@ pub fn picker_view<V: 'static>(
                     r.on_click(cx.listener(move |this, _, window, cx| pick(this, n, window, cx))).into_any_element(),
                 )
             }
+            Suggestion::Doc(id) => {
+                let Some(d) = snap.docs.get(&id) else { continue };
+                let r = style::row(ElementId::Name(format!("mention-option-{n}").into()), n == picker.selected)
+                    .child(super::docs::page_mark(style::mute()))
+                    .child(div().flex_1().min_w(px(0.)).overflow_hidden().child(label(d.title.clone())));
+                let pick = pick.clone();
+                (
+                    "Pages",
+                    r.on_click(cx.listener(move |this, _, window, cx| pick(this, n, window, cx))).into_any_element(),
+                )
+            }
         };
         if g != group {
             group = g;
@@ -208,7 +228,7 @@ fn placeholder(snap: &Snapshot, channel: &ChannelRecord, can_post: bool) -> Stri
         ChannelKind::Dm => chat::title(snap, channel),
         _ => format!("#{}", channel.name),
     };
-    format!("Message {} · @ mentions people and work items · Enter to send", strip_controls(&to))
+    format!("Message {} · @ mentions people, work items and pages · Enter to send", strip_controls(&to))
 }
 
 impl ChannelPane {

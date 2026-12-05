@@ -117,12 +117,13 @@ pub fn view(shell: &mut Shell, view: View, cx: &mut Context<Shell>) -> AnyElemen
         | View::Invites
         | View::Audit
         | View::Account
-        | View::Channel(_) => page(
+        | View::Channel(_)
+        | View::Doc(_) => page(
             "Not found",
             None,
             vec![
                 empty(
-                    "This doesn't exist, or you don't have access. The server answers the same way in both cases, so hidden projects and channels can't be discovered by guessing links.",
+                    "This doesn't exist, or you don't have access. The server answers the same way in both cases, so hidden projects, channels and pages can't be discovered by guessing links.",
                 ),
                 style::button("go-home", "Go to Home", style::Look::Plain, true)
                     .mt_3()

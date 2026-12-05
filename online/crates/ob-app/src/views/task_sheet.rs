@@ -1,8 +1,8 @@
 //! A work item's sheet: title and notes (saved when you leave the field, press Return, or close
 //! the sheet), its properties, pin and archive, where it is mentioned, and its history. Viewers see
 //! it read-only. While someone else changes the item, fields you are not typing in follow their
-//! change. In the notes, `@` suggests people and work items; people show by name while you edit,
-//! and the notes below show mentions as chips.
+//! change. In the notes, `@` suggests people, work items and pages; people and pages show by name
+//! while you edit, and the notes below show mentions as chips.
 use chrono::{DateTime, NaiveDate, Utc};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
@@ -308,7 +308,8 @@ impl TaskSheet {
     }
 
     /// Where the item is mentioned, among the places this person can see: messages (read from
-    /// the server) and other items' notes. Nothing when there are none, as in the prototype.
+    /// the server), pages and other items' notes. Nothing when there are none, as in the
+    /// prototype.
     fn mentioned_in(&self, snap: &Snapshot, t: &TaskRecord, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ui = self.ui.read(cx);
         let now = Utc::now();
@@ -341,6 +342,18 @@ impl TaskSheet {
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.shell.update(cx, |sh, cx| sh.go(View::Channel(channel), cx));
+                    }))
+                    .into_any_element(),
+            );
+        }
+        for d in ob_client::docs::pages_mentioning_task(snap, t) {
+            let id = d.id;
+            rows.push(
+                row(ElementId::Name(format!("mentioned-page-{id}").into()), false)
+                    .child(super::docs::page_mark(style::mute()))
+                    .child(div().flex_1().min_w(px(0.)).overflow_hidden().child(label(d.title.clone())))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.shell.update(cx, |sh, cx| sh.go(View::Doc(id), cx));
                     }))
                     .into_any_element(),
             );

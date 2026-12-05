@@ -9,10 +9,12 @@ gpui_kit::actions!(
         OpenPalette,
         NewTask,
         NewProject,
+        NewPage,
         GoHome,
         GoAssigned,
         GoPinned,
         ShowBoard,
+        ShowDocs,
         ShowArchive,
         ShowLabels,
         ShowAccess,
@@ -27,6 +29,10 @@ gpui_kit::actions!(
         NewDirectMessage,
         ShowChannelMembers,
         EditChannel,
+        EditOrViewPage,
+        PageHistory,
+        MovePage,
+        ArchivePage,
         CloseOverlay,
         SignOut,
         Quit,
@@ -41,11 +47,19 @@ pub enum MenuName {
     View,
     WorkItem,
     Channel,
+    Page,
 }
 
 impl MenuName {
-    pub const ALL: [MenuName; 6] =
-        [MenuName::App, MenuName::File, MenuName::Go, MenuName::View, MenuName::WorkItem, MenuName::Channel];
+    pub const ALL: [MenuName; 7] = [
+        MenuName::App,
+        MenuName::File,
+        MenuName::Go,
+        MenuName::View,
+        MenuName::WorkItem,
+        MenuName::Channel,
+        MenuName::Page,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -55,6 +69,7 @@ impl MenuName {
             MenuName::View => "View",
             MenuName::WorkItem => "Work Item",
             MenuName::Channel => "Channel",
+            MenuName::Page => "Page",
         }
     }
 }
@@ -81,6 +96,7 @@ pub const COMMANDS: &[Command] = &[
     cmd!("Quit OpenBoard Online", "secondary-q", App, Quit, false),
     cmd!("New Work Item…", "secondary-n", File, NewTask, true),
     cmd!("New Project…", "secondary-shift-n", File, NewProject, true),
+    cmd!("New Page", "alt-secondary-n", File, NewPage, true),
     cmd!("New Channel…", "secondary-shift-c", File, NewChannel, true),
     cmd!("New Direct Message…", "secondary-shift-m", File, NewDirectMessage, true),
     cmd!("Invite People…", "secondary-shift-i", File, InvitePeople, true),
@@ -92,14 +108,19 @@ pub const COMMANDS: &[Command] = &[
     cmd!("Invites", "secondary-5", Go, GoInvites, true),
     cmd!("Audit Log", "secondary-6", Go, GoAudit, true),
     cmd!("Board", "alt-secondary-1", View, ShowBoard, true),
-    cmd!("Archive", "alt-secondary-2", View, ShowArchive, true),
-    cmd!("Labels and Modules", "alt-secondary-3", View, ShowLabels, true),
-    cmd!("Members & Access", "alt-secondary-4", View, ShowAccess, true),
+    cmd!("Docs", "alt-secondary-2", View, ShowDocs, true),
+    cmd!("Archive", "alt-secondary-3", View, ShowArchive, true),
+    cmd!("Labels and Modules", "alt-secondary-4", View, ShowLabels, true),
+    cmd!("Members & Access", "alt-secondary-5", View, ShowAccess, true),
     cmd!("Close", "escape", View, CloseOverlay, false),
     cmd!("Pin or Unpin Work Item", "secondary-shift-p", WorkItem, TogglePin, true),
     cmd!("Archive or Restore Work Item", "secondary-shift-a", WorkItem, ArchiveTask, true),
     cmd!("Channel Members…", "secondary-shift-u", Channel, ShowChannelMembers, true),
     cmd!("Edit Channel…", "secondary-shift-r", Channel, EditChannel, true),
+    cmd!("Edit or View Page", "secondary-shift-e", Page, EditOrViewPage, true),
+    cmd!("Page History…", "secondary-shift-h", Page, PageHistory, true),
+    cmd!("Move Page…", "alt-secondary-m", Page, MovePage, true),
+    cmd!("Archive or Restore Page", "alt-secondary-a", Page, ArchivePage, true),
 ];
 
 /// The key context the shell's root element sets.

@@ -386,3 +386,63 @@ fn both_texts_are_theirs_then_a_blank_line_then_mine() {
     let lease = DocLease { doc_id: uid(1), user_id: uid(2), until: ms(10) };
     assert_eq!(ob_shared::docs::holder(Some(&lease), ms(9)), Some(uid(2)));
 }
+
+#[test]
+fn at_offers_pages_this_person_can_see_near_ones_first_after_people_and_work_items() {
+    use crate::chat::{self, SUGGEST_PAGES, Suggestion};
+    let mut snap = docs_world(MEMBER);
+    let pages = |snap: &Snapshot, near: Option<u128>, q: &str| -> Vec<Suggestion> {
+        chat::suggestions(snap, &[], near.map(uid), q).into_iter().filter(|s| matches!(s, Suggestion::Doc(_))).collect()
+    };
+    // Near the project first, then the newest; at most three.
+    snap.docs.get_mut(&uid(ONBOARDING)).unwrap().updated_at = t0() + Duration::minutes(5);
+    assert_eq!(
+        pages(&snap, Some(WEB), ""),
+        [Suggestion::Doc(uid(PLAN)), Suggestion::Doc(uid(ONBOARDING)), Suggestion::Doc(uid(HANDBOOK))]
+    );
+    assert_eq!(SUGGEST_PAGES, 3);
+    // By title, folding case and Arabic forms; never by the text.
+    assert_eq!(pages(&snap, None, "launch"), [Suggestion::Doc(uid(PLAN))]);
+    assert!(pages(&snap, None, "how we work").is_empty());
+    // Pages come after people and work items.
+    let all = chat::suggestions(&snap, &[], None, "");
+    let first_page = all.iter().position(|s| matches!(s, Suggestion::Doc(_))).unwrap();
+    assert!(all[first_page..].iter().all(|s| matches!(s, Suggestion::Doc(_))));
+    // Archived pages are not offered; a guest has only their projects' pages.
+    snap.docs.get_mut(&uid(PLAN)).unwrap().archived_at = Some(t0());
+    assert!(pages(&snap, None, "launch").is_empty());
+    assert_eq!(pages(&docs_world(GUEST), None, ""), [Suggestion::Doc(uid(PLAN))]);
+
+    // Picking writes the title, which stands for the page.
+    let snap = docs_world(MEMBER);
+    let (text, named) = chat::insertion(&snap, Suggestion::Doc(uid(PLAN))).unwrap();
+    assert_eq!(text, "@Launch plan");
+    assert_eq!(named.unwrap().stored, ob_shared::chat::doc_mention(uid(PLAN), "Launch plan"));
+}
+
+#[test]
+fn a_pages_history_and_its_mentions_are_read_from_the_server() {
+    use crate::calls::Call;
+    let doc = uid(PLAN);
+    let revisions = Call::DocRevisions { doc }.request_in(uid(1));
+    assert_eq!(
+        (revisions.method.as_str(), revisions.path.as_str()),
+        ("GET", format!("/docs/{doc}/revisions").as_str())
+    );
+    let mentions = Call::DocMentions { doc }.request_in(uid(1));
+    assert_eq!((mentions.method.as_str(), mentions.path.as_str()), ("GET", format!("/docs/{doc}/mentions").as_str()));
+}
+
+#[test]
+fn each_start_of_editing_has_its_own_number() {
+    let mut s = live(MEMBER);
+    let doc = uid(HANDBOOK);
+    assert!(s.start_editing(doc, t0()));
+    let first = s.doc_editing(doc).unwrap().run;
+    assert!(s.start_editing(doc, t0()), "starting again while editing keeps the same one");
+    assert_eq!(s.doc_editing(doc).unwrap().run, first);
+    s.stop_editing(doc, t0());
+    assert!(s.doc_editing(doc).is_none());
+    assert!(s.start_editing(doc, ms(10)));
+    assert_ne!(s.doc_editing(doc).unwrap().run, first, "a new start");
+}
