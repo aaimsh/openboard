@@ -28,7 +28,7 @@ pub fn project_search_text(name: &str, key: &str, notes: &str) -> String {
     fold(&format!("{name}\n{key}\n{notes}"))
 }
 
-async fn key_taken(conn: &mut PgConnection, ws: Uuid, except: Option<Uuid>) -> ApiResult<Vec<String>> {
+pub(crate) async fn key_taken(conn: &mut PgConnection, ws: Uuid, except: Option<Uuid>) -> ApiResult<Vec<String>> {
     Ok(sqlx::query_scalar("SELECT key FROM project WHERE workspace_id = $1 AND id IS DISTINCT FROM $2")
         .bind(ws)
         .bind(except)
@@ -37,7 +37,7 @@ async fn key_taken(conn: &mut PgConnection, ws: Uuid, except: Option<Uuid>) -> A
 }
 
 /// Serialises project creation, key choice and project moves in a workspace.
-async fn lock_workspace_projects(conn: &mut PgConnection, ws: Uuid) -> ApiResult<()> {
+pub(crate) async fn lock_workspace_projects(conn: &mut PgConnection, ws: Uuid) -> ApiResult<()> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 11))").bind(ws).execute(conn).await?;
     Ok(())
 }

@@ -33,7 +33,12 @@ pub fn router(state: AppState) -> Router {
         .route("/workspaces/{ws}/members/{user}/password-reset", post(auth::create_reset))
         .route("/workspaces/{ws}/transfer-ownership", post(members::transfer_ownership))
         .route("/workspaces/{ws}/invites", get(invites::list).post(invites::create))
-        .route("/workspaces/{ws}/invites/{id}", delete(invites::revoke));
+        .route("/workspaces/{ws}/invites/{id}", delete(invites::revoke))
+        // Export files are larger than other requests.
+        .route(
+            "/workspaces/{ws}/import",
+            post(crate::service::import::run).layer(DefaultBodyLimit::max(state.config.import_body_limit)),
+        );
     let api = crate::service::routes(api);
 
     Router::new()
