@@ -567,6 +567,29 @@ fn a_work_item_sheet_saves_its_fields_when_they_are_left_and_when_it_closes() {
     assert_eq!(s.overlay(), None);
     assert_eq!(notes_patch(s.sent()), (uid(11), Some("one two".into())));
 
+    // And with Escape, which takes focus from the field before the sheet goes.
+    open_item(&mut s, 11);
+    s.click("notes-box");
+    s.type_text(" three");
+    s.press("escape");
+    assert_eq!(s.overlay(), None);
+    assert_eq!(notes_patch(s.sent()), (uid(11), Some("one two three".into())));
+
+    // Something else changing as the field is left (a message, a minute passing) doesn't take
+    // what was typed.
+    open_item(&mut s, 11);
+    s.click("notes-box");
+    s.type_text(" four");
+    let ui = s.ui.clone();
+    s.act(move |w, cx, shell| {
+        let sheet = shell.read(cx).task_sheet.clone().unwrap();
+        let field = sheet.read(cx).title.clone();
+        field.update(cx, |t, cx| t.focus(w, cx));
+        ui.update(cx, |_, cx| cx.notify());
+    });
+    assert_eq!(notes_patch(s.sent()), (uid(11), Some("one two three four".into())));
+    s.press("escape");
+
     // So does opening another item from it, and a title typed without Return.
     open_item(&mut s, 11);
     s.act(|w, cx, shell| {

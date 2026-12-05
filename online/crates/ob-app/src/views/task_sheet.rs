@@ -65,6 +65,12 @@ pub struct TaskSheet {
     notes_base: i64,
     /// The people and pages the notes editor shows by name, and the mentions they stand for.
     notes_named: Vec<Named>,
+    /// What each field last showed of the item, or last saved (the notes as stored). A field
+    /// that differs holds an edit not saved yet: that is what is saved, and a change from
+    /// elsewhere doesn't overwrite it.
+    title_shown: String,
+    notes_shown: String,
+    due_shown: String,
     pub open: Option<Prop>,
     due_error: Option<String>,
     history: Option<Vec<Change>>,
@@ -95,6 +101,7 @@ impl TaskSheet {
         let (title_text, notes_text, version, due_text) = t
             .map(|t| (t.title, t.notes, t.notes_version, t.due_date.map(|d| d.to_string()).unwrap_or_default()))
             .unwrap_or_default();
+        let (title_shown, notes_shown, due_shown) = (title_text.clone(), notes_text.clone(), due_text.clone());
         let title = cx.new(|cx| InputState::new(window, cx).default_value(title_text));
         // People and pages by name while editing, as in a message being edited.
         let (notes_text, notes_named) = readable(&notes_text);
@@ -108,7 +115,10 @@ impl TaskSheet {
         })
         .detach();
         cx.subscribe_in(&notes, window, |this, _, ev: &InputEvent, window, cx| match ev {
-            InputEvent::Focus => this.notes_base = task(&this.ui, this.task, cx).map_or(0, |t| t.1.notes_version),
+            // An edit starts from the version shown; one not saved yet keeps the version it began on.
+            InputEvent::Focus if this.notes_source(cx) == this.notes_shown => {
+                this.notes_base = task(&this.ui, this.task, cx).map_or(0, |t| t.1.notes_version)
+            }
             InputEvent::Blur => this.save_notes(window, cx),
             InputEvent::Change => this.notes_changed(window, cx),
             _ => {}
@@ -134,6 +144,9 @@ impl TaskSheet {
             due,
             notes_base: version,
             notes_named,
+            title_shown,
+            notes_shown,
+            due_shown,
             open: None,
             due_error: None,
             history: None,
@@ -145,21 +158,34 @@ impl TaskSheet {
         sheet
     }
 
-    /// Fields the person is not typing in follow the item's current values.
+    /// Fields the person is not typing in, and that hold no edit of theirs, follow the item's
+    /// current values.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((_, t, _)) = task(&self.ui, self.task, cx) else { return };
-        if !self.title.read(cx).focus_handle(cx).is_focused(window) && self.title.read(cx).value() != t.title {
+        let title = self.title.read(cx);
+        if !title.focus_handle(cx).is_focused(window)
+            && title.value() == self.title_shown
+            && t.title != self.title_shown
+        {
             self.title.update(cx, |s, cx| s.set_value(t.title.clone(), window, cx));
+            self.title_shown = t.title.clone();
         }
-        if !self.notes.read(cx).focus_handle(cx).is_focused(window) && self.notes_source(cx) != t.notes {
+        let notes = self.notes.read(cx);
+        if !notes.focus_handle(cx).is_focused(window)
+            && self.notes_source(cx) == self.notes_shown
+            && t.notes != self.notes_shown
+        {
             let (text, named) = readable(&t.notes);
             self.notes.update(cx, |s, cx| s.set_value(text, window, cx));
             self.notes_named = named;
+            self.notes_shown = t.notes.clone();
             self.notes_base = t.notes_version;
         }
         let due = t.due_date.map(|d| d.to_string()).unwrap_or_default();
-        if !self.due.read(cx).focus_handle(cx).is_focused(window) && self.due.read(cx).value() != due {
-            self.due.update(cx, |s, cx| s.set_value(due, window, cx));
+        let field = self.due.read(cx);
+        if !field.focus_handle(cx).is_focused(window) && field.value() == self.due_shown && due != self.due_shown {
+            self.due.update(cx, |s, cx| s.set_value(due.clone(), window, cx));
+            self.due_shown = due;
         }
         if self.history_for != Some(t.updated_at) {
             self.load_history(cx);
@@ -370,25 +396,30 @@ impl TaskSheet {
         self.change(Op::UpdateTask { id: self.task, patch }, cx);
     }
 
-    /// The title as typed, when it is a change: not empty, and not the item's title.
+    /// The title as typed, when it is an edit to save: typed here, not empty, and not the item's.
     fn typed_title(&self, t: &TaskRecord, cx: &gpui_kit::App) -> Option<String> {
         let value = self.title.read(cx).value().to_string();
-        (!value.trim().is_empty() && value.trim() != t.title).then_some(value)
+        (value != self.title_shown && !value.trim().is_empty() && value.trim() != t.title).then_some(value)
     }
 
-    /// The notes as typed, as stored, when they differ from the item's.
+    /// The notes as typed, as stored, when they are an edit to save: typed here, and not the item's.
     fn typed_notes(&self, t: &TaskRecord, cx: &gpui_kit::App) -> Option<String> {
-        Some(self.notes_source(cx)).filter(|notes| *notes != t.notes)
+        Some(self.notes_source(cx)).filter(|notes| *notes != self.notes_shown && *notes != t.notes)
     }
 
-    /// The due date as typed, when it is a change (`Some(None)` clears it), or why it isn't a date.
+    /// The due date as typed, when it is an edit to save (`Some(None)` clears it), or why it isn't
+    /// a date.
     fn typed_due(&self, t: &TaskRecord, cx: &gpui_kit::App) -> Result<Option<Option<NaiveDate>>, String> {
-        let value = self.due.read(cx).value().trim().to_string();
+        let typed = self.due.read(cx).value().to_string();
+        if typed == self.due_shown {
+            return Ok(None);
+        }
+        let value = typed.trim();
         let date = if value.is_empty() {
             None
         } else {
-            ob_shared::rules::text::validate_date(&value).map_err(|e| e.message)?;
-            Some(NaiveDate::parse_from_str(&value, "%Y-%m-%d").map_err(|e| e.to_string())?)
+            ob_shared::rules::text::validate_date(value).map_err(|e| e.message)?;
+            Some(NaiveDate::parse_from_str(value, "%Y-%m-%d").map_err(|e| e.to_string())?)
         };
         Ok((date != t.due_date).then_some(date))
     }
@@ -399,10 +430,14 @@ impl TaskSheet {
             return;
         }
         match self.typed_title(&t, cx) {
-            Some(title) => self.patch(TaskPatch { title: Some(title), ..Default::default() }, cx),
+            Some(title) => {
+                self.title_shown = title.clone();
+                self.patch(TaskPatch { title: Some(title), ..Default::default() }, cx);
+            }
             // Emptied: the title comes back.
             None if self.title.read(cx).value().trim().is_empty() => {
-                self.title.update(cx, |s, cx| s.set_value(t.title.clone(), window, cx))
+                self.title.update(cx, |s, cx| s.set_value(t.title.clone(), window, cx));
+                self.title_shown = t.title.clone();
             }
             None => {}
         }
@@ -411,6 +446,7 @@ impl TaskSheet {
     fn save_notes(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let Some((_, t, editable)) = task(&self.ui, self.task, cx) else { return };
         if let Some(notes) = self.typed_notes(&t, cx).filter(|_| editable) {
+            self.notes_shown = notes.clone();
             self.patch(
                 TaskPatch { notes: Some(notes), notes_version: Some(self.notes_base), ..Default::default() },
                 cx,
@@ -425,6 +461,7 @@ impl TaskSheet {
             Ok(change) => {
                 self.due_error = None;
                 if let Some(date) = change.filter(|_| editable) {
+                    self.due_shown = self.due.read(cx).value().to_string();
                     self.patch(TaskPatch { due_date: Some(date), ..Default::default() }, cx);
                 }
             }
@@ -752,14 +789,14 @@ impl Render for TaskSheet {
                         d.child(div().flex().gap_1().child(style::note("In")).child(label(h.new_value.clone())))
                     })
                     .when(h.field != "created" && h.field != "archived", |d| {
-                        d.child(div().text_color(style::faint()).child(wrapped(if h.old_value.is_empty() {
-                            "None".to_string()
-                        } else {
-                            h.old_value.clone()
-                        })))
-                        .child(div().flex().gap_1().child("↳").child(div().flex_1().child(
-                            wrapped(if h.new_value.is_empty() { "None".to_string() } else { h.new_value.clone() }),
-                        )))
+                        d.child(div().text_color(style::faint()).child(wrapped(history_value(&h.field, &h.old_value))))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_1()
+                                    .child("↳")
+                                    .child(div().flex_1().child(wrapped(history_value(&h.field, &h.new_value)))),
+                            )
                     })
                     .into_any_element()
             })
@@ -871,5 +908,31 @@ fn capitalize(s: &str) -> String {
     match c.next() {
         Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
         None => String::new(),
+    }
+}
+
+/// A value in the history as people read it: "None" for nothing, and people and pages mentioned
+/// in the notes by name, as the notes editor shows them.
+fn history_value(field: &str, value: &str) -> String {
+    match (field, value) {
+        (_, "") => "None".into(),
+        ("notes", notes) => ob_shared::chat::plain_text(notes),
+        (_, value) => value.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::history_value;
+    use ob_shared::chat::person_mention;
+    use uuid::Uuid;
+
+    #[test]
+    fn history_shows_people_in_notes_by_name_and_nothing_as_none() {
+        let lina = person_mention(Uuid::from_u128(7), "Lina Saleh");
+        assert_eq!(history_value("notes", &format!("Ask {lina} first")), "Ask @Lina Saleh first");
+        assert_eq!(history_value("notes", ""), "None");
+        assert_eq!(history_value("title", "Header"), "Header");
+        assert_eq!(history_value("due_date", ""), "None");
     }
 }
