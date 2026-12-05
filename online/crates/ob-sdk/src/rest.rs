@@ -102,6 +102,14 @@ impl SdkError {
             _ => None,
         }
     }
+
+    /// The input a refusal is about, when the server names one.
+    pub fn field(&self) -> Option<&str> {
+        match self {
+            SdkError::Api(failure) => failure.field.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

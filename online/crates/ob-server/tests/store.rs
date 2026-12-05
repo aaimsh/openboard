@@ -663,6 +663,26 @@ async fn new_project_form_creates_everything_at_once() {
 }
 
 #[tokio::test]
+async fn an_icon_that_is_not_an_emoji_or_a_symbol_name_is_refused() {
+    let s = Store::new().await;
+    let field = |r: Result<Value, SdkError>| {
+        let e = r.unwrap_err();
+        (e.status(), e.field().map(str::to_string))
+    };
+    let refused = (Some(422), Some("icon".to_string()));
+    assert_eq!(field(s.create_project_from(json!({ "name": "Garden", "icon": "Leaf!" })).await), refused);
+    assert!(s.projects(true).await.is_empty(), "nothing was made");
+    let project = s.create_project_from(json!({ "name": "Garden", "icon": " leaf.fill " })).await.unwrap();
+    assert_eq!(project["icon"], "leaf.fill");
+    for bad in ["<b>", "🚀🚀", "Hammer", "ham mer"] {
+        assert_eq!(field(s.update_project(&project, json!({ "icon": bad })).await), refused, "{bad}");
+    }
+    assert_eq!(s.update_project(&project, json!({ "icon": "🌱" })).await.unwrap()["icon"], "🌱");
+    let read: Value = s.c().get(&format!("/projects/{}", id(&project))).await.unwrap();
+    assert_eq!(read["icon"], "🌱");
+}
+
+#[tokio::test]
 async fn removing_a_project_icon_leaves_none_and_survives_export() {
     let s = Store::new().await;
     let project = s.create_project_from(json!({ "name": "Garden" })).await.unwrap();

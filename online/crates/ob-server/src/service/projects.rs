@@ -7,6 +7,7 @@ use ob_shared::fold::fold;
 use ob_shared::model::{DEFAULT_LANES, DEFAULT_PROJECT_ICON, PROJECT_COLORS, ProjectRole, ThemeMode, Visibility};
 use ob_shared::position::spread;
 use ob_shared::records::{AccessChange, Deleted, ProjectBundle, ProjectMemberRecord, ProjectRecord, Theme};
+use ob_shared::rules::icon::normalized_icon;
 use ob_shared::rules::keys::{normalized_key, suggested_key, unique_key};
 use ob_shared::rules::text::{normalized_theme_colors, required_text};
 use ob_shared::wire::EventKind;
@@ -105,7 +106,10 @@ pub async fn create(
     } else {
         body.color.trim().to_string()
     };
-    let icon = body.icon.map(|i| i.trim().to_string()).unwrap_or_else(|| DEFAULT_PROJECT_ICON.to_string());
+    let icon = match &body.icon {
+        Some(icon) => normalized_icon(icon)?,
+        None => DEFAULT_PROJECT_ICON.to_string(),
+    };
     let position = position_in(
         &mut tx,
         "SELECT id, position FROM project WHERE workspace_id = $1 ORDER BY position",
@@ -294,6 +298,10 @@ pub async fn update(
         Some(t) => theme_of(&t.colors, t.mode, t.intensity, t.grain)?,
         None => current.theme.clone(),
     };
+    let icon = match &body.icon {
+        Some(icon) => normalized_icon(icon)?,
+        None => current.icon.clone(),
+    };
     let notes = body.notes.clone().unwrap_or(current.notes.clone());
     let visibility = body.visibility.unwrap_or(current.visibility);
     // Visibility moves who can see it: note everyone's access before, and who guests can see.
@@ -308,7 +316,7 @@ pub async fn update(
     .bind(&name)
     .bind(&key)
     .bind(&notes)
-    .bind(body.icon.as_deref().map(str::trim).unwrap_or(&current.icon))
+    .bind(&icon)
     .bind(body.color.as_deref().map(str::trim).filter(|c| !c.is_empty()).unwrap_or(&current.color))
     .bind(sqlx::types::Json(&theme))
     .bind(visibility.as_str())

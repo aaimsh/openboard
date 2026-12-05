@@ -268,3 +268,61 @@ Rules, each with a test before the code that needs it:
 | 5.3 | Client: pages in the copy, autosave, lease and frames, conflicts | `src/tests/docs_tests.rs`; `two_apps_edit_a_page` (a second client sees typing within 2 s; a forced conflict keeps both texts) |
 | 5.4 | App: Docs in the sidebar, the project's Docs tab, the page (view, edit with preview, title), History, conflict, Move; `@` offers pages | `tests/docs_screens.rs` |
 | 5.5 | The prototype's pages in the demo; hand run; screenshots; report | `the_demo_workspace_has_the_prototypes_pages` |
+
+### M6 steps (Mac app extras)
+
+The Mac app is the reference for these screens (Overview, the Display menu, the List layout,
+Project Settings, the icon picker, the theme editor, Manage Projects, Settings, Import); the
+prototype for what it already draws (the Overview's per lane and per person cards, the project
+header's tint, Pinned). Rules, each with a test before the code that needs it:
+
+- **A project's icon** is nothing (a dot), one emoji, or a symbol name: lowercase letters and
+  digits in dot-separated parts, at most 64 bytes (`hammer.fill`, the Mac app's SF Symbols names).
+  The server refuses anything else (422 on `icon`); import keeps a file's icon only when it is
+  one of these, else `folder`. The app draws a symbol name with its Lucide icon (the Mac app's 115
+  picker icons, and the outline names it used before, with or without `.fill`) and a name it has
+  no drawing for as the key's first letter. Changing the icon, name, key, notes or theme needs
+  manage (M1).
+- **A theme** is at most three `#RRGGBB` colors, a mode (auto, light, dark), and intensity and
+  grain from 0 to 100 (M1's `theme_of`). The project glyph is its icon on the theme's first two
+  colors (the project color when it has none), as in the prototype, which also tints the project
+  header with the first color. With Settings' "Project themes" on, the open project's theme
+  tints the sidebar the Mac app's way (a light or dark base at 0.92 × intensity, the colors at
+  0.25 + 0.55 × intensity, less in dark, and grain), and with "Sidebar and window" also the window
+  behind the content (0.22 × intensity × 0.7, or 0.55 in dark). A light or dark mode draws the
+  sidebar light or dark. The theme editor shows each change on the window and saves when it
+  closes.
+- **Project order** is the workspace's, changed in Manage Projects by anyone but guests, among
+  the active projects (M1). **Deleting a project** (manage) deletes its lanes, labels, modules,
+  work items, pages and channel, for everyone; the app asks first and says so.
+- **Pins** are each person's own, ordered within each project (M1). Pinned shows them by
+  project; a pin dragged among its project's pins moves there; Unpin removes one; modules are
+  pinned from Labels and modules and from the Overview.
+- **Overview numbers** count the project's work items that are not archived: Open (not done), In
+  progress (in a doing lane), Overdue (open, due before today), Done; Progress by status (done,
+  in progress, to do, backlog) and "N% done", rounded; Due soon: open items due within 7 days,
+  overdue ones too, soonest first, at most 8; Recently completed: done items, last completed
+  first, at most 8; Per lane; Open work per person (the people who can be assigned, each with
+  their open items); each label's and module's done of total.
+- **Display options and settings** belong to this computer (`settings.json` beside the session
+  file; a missing or unknown value takes its default). Defaults: Kanban; cards show type and ID,
+  priority, labels, due date and module; the backlog column shows; Comfortable; Done lanes show
+  all work items (Last 7 days, Last 30 days, All); open at launch: Home (or the last viewed
+  project); new work items at the bottom of their lane (the Mac app and the prototype); appearance
+  System, Light or Dark (the prototype's dark colors); accent indigo; project themes on the
+  sidebar and window. A Done lane hides items completed before its window and says how many
+  ("4 older hidden · last 30 days shown"); items with no completion time always show. The List
+  layout has a section per lane (the backlog too), with the board's filters and done window.
+- **Import** (owner and admins): File > Import… takes an OpenBoard export file, then Merge or
+  Replace All (which asks again: it deletes every project in the workspace, for everyone), and
+  whether new projects are open to all members or private. The summary shows when it is done;
+  every app reloads (`import.done`).
+
+| Step | What | Tests |
+|---|---|---|
+| 6.1 | Shared and server: the icon rule on create, update and import | `project_icons_are_nothing_an_emoji_or_a_symbol_name`; `tests/store.rs` and `tests/import.rs` |
+| 6.2 | Client: Overview, done window, List sections, where new items go, moves of projects and pins, project delete, the import call | `src/tests/m6_tests.rs` |
+| 6.3 | App: settings file and screen, light and dark, accent, Display options, List layout | `tests/display_screens.rs` |
+| 6.4 | App: Overview tab, Project Settings with the icon picker, the theme editor, themes on screen | `tests/project_screens.rs` |
+| 6.5 | App: Pinned by project with drag and Unpin, module pins, Manage Projects, Import | `tests/project_screens.rs` |
+| 6.6 | Hand run (the demo's icons, themes and pins come from the sample file already); screenshots; report | `tests/demo.rs` checks the icons and themes |

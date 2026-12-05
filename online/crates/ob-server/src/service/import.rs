@@ -21,6 +21,7 @@ use ob_shared::legacy::{self, ExportFile};
 use ob_shared::model::{DEFAULT_LANES, DEFAULT_PROJECT_ICON, PROJECT_COLORS, PinKind, TaskStatus, Visibility};
 use ob_shared::position::{key_between, spread};
 use ob_shared::records::Theme;
+use ob_shared::rules::icon::normalized_icon;
 use ob_shared::rules::keys::{normalized_key, suggested_key, unique_key};
 use ob_shared::rules::text::normalized_theme_colors;
 use ob_shared::wire::EventKind;
@@ -193,6 +194,8 @@ async fn load(
         // Version 8 files mean "no icon" by an empty one; older ones never left it empty on purpose.
         let icon =
             if file.version >= 8 { p.icon.trim().to_string() } else { non_empty_or(&p.icon, DEFAULT_PROJECT_ICON) };
+        // An icon that isn't an emoji or a symbol name can't be drawn: the default instead.
+        let icon = normalized_icon(&icon).unwrap_or_else(|_| DEFAULT_PROJECT_ICON.to_string());
         let color = non_empty_or(&p.color, PROJECT_COLORS[n % PROJECT_COLORS.len()]);
         let theme = Theme {
             colors: normalized_theme_colors(&p.theme_colors)

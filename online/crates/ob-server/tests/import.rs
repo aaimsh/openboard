@@ -350,3 +350,21 @@ async fn only_the_owner_and_admins_import_and_clients_are_told_to_reload() {
     let audit: Vec<Value> = w.owner.get(&format!("/workspaces/{}/audit", w.ws)).await.unwrap();
     assert_eq!(audit[0]["action"], "workspace.import");
 }
+
+#[tokio::test]
+async fn import_keeps_icons_that_are_an_emoji_or_a_symbol_name_and_replaces_others() {
+    let w = World::new().await;
+    let file = edited(|f| {
+        f["projects"][0]["icon"] = json!("Not An Icon!");
+        f["projects"][1]["icon"] = json!("📚");
+    });
+    import(&w, &w.owner, &file, "replace").await.unwrap();
+    let s = snapshot(&w).await;
+    let icon = |name: &str| s.projects.values().find(|p| p.name == name).unwrap().icon.clone();
+    assert_eq!(icon("Website"), "folder", "an icon the app can't draw becomes the default");
+    assert_eq!(icon("Book"), "📚");
+    let file = edited(|f| f["projects"][0]["icon"] = json!("hammer.fill"));
+    import(&w, &w.owner, &file, "replace").await.unwrap();
+    let s = snapshot(&w).await;
+    assert_eq!(s.projects.values().find(|p| p.name == "Website").unwrap().icon, "hammer.fill");
+}
