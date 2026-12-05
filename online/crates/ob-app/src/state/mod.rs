@@ -1,4 +1,6 @@
-//! Client state. `replica` is the copy of what the user may see, changed only by server events;
-//! `overlay` holds the one thing open over the window.
+//! Client state around the store from `ob-client`: where the window is, what is open over it,
+//! what the app remembers between runs.
+pub mod nav;
 pub mod overlay;
-pub mod replica;
+pub mod prefs;
+pub mod ui;

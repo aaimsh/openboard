@@ -1,12 +1,25 @@
-//! One thing open over the window at a time: the command bar, a sheet, a dialog or a popover.
-//! Opening one closes the rest (the rule from the Mac app's `AppModel.opened`).
+//! One thing open over the window at a time: the command bar, a sheet or a dialog. Opening one
+//! closes the rest (the rule from the Mac app's `AppModel.opened`).
+use uuid::Uuid;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Overlay {
     Palette,
-    NewTask,
-    TaskSheet(String),
-    Dialog(String),
-    Popover(String),
+    /// The new work item sheet for a project, optionally with its lane chosen.
+    NewTask {
+        project: Uuid,
+        lane: Option<Uuid>,
+    },
+    /// A work item's sheet.
+    Task(Uuid),
+    NewProject,
+    /// A notes save conflicted; both texts are kept.
+    NotesConflict {
+        task: Uuid,
+        mine: String,
+        theirs: String,
+        theirs_version: i64,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -42,9 +55,9 @@ mod tests {
     fn opening_one_closes_the_other() {
         let mut o = Overlays::default();
         o.open(Overlay::Palette);
-        o.open(Overlay::NewTask);
-        assert_eq!(o.current(), Some(&Overlay::NewTask));
-        o.toggle(Overlay::NewTask);
+        o.open(Overlay::NewProject);
+        assert_eq!(o.current(), Some(&Overlay::NewProject));
+        o.toggle(Overlay::NewProject);
         assert_eq!(o.current(), None);
     }
 }

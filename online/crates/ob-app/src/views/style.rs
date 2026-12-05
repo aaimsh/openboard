@@ -1,0 +1,244 @@
+//! The look, from the prototype: neutral window greys, an indigo accent, the bundled font, and
+//! the small shared pieces (buttons, chips, avatars, type and priority marks). User text inside
+//! them goes through the text wrappers.
+use gpui_kit::{
+    AnyElement, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful, Styled,
+    TestSupportExt as _, div, prelude::FluentBuilder as _, px, rgb,
+};
+use ob_shared::model::{Priority, TaskKind};
+use ob_shared::records::PersonRecord;
+
+use crate::text::label;
+
+pub fn hex(v: u32) -> Hsla {
+    rgb(v).into()
+}
+
+pub fn bg() -> Hsla {
+    hex(0xffffff)
+}
+pub fn side() -> Hsla {
+    hex(0xf3f3f5)
+}
+pub fn panel() -> Hsla {
+    hex(0xfafafb)
+}
+pub fn ink() -> Hsla {
+    hex(0x18181b)
+}
+pub fn mute() -> Hsla {
+    hex(0x6b6b76)
+}
+pub fn faint() -> Hsla {
+    hex(0xa1a1aa)
+}
+pub fn line() -> Hsla {
+    hex(0xe4e4e8)
+}
+pub fn hover() -> Hsla {
+    hex(0xe9e9ee)
+}
+pub fn selected() -> Hsla {
+    hex(0xe2e1fb)
+}
+pub fn accent() -> Hsla {
+    hex(0x5b54e8)
+}
+pub fn red() -> Hsla {
+    hex(0xe03131)
+}
+pub fn warn() -> Hsla {
+    hex(0xd9480f)
+}
+
+/// A project or label color by its stored name.
+pub fn named(color: &str) -> Hsla {
+    hex(match color {
+        "indigo" => 0x5f3dc4,
+        "blue" => 0x1c7ed6,
+        "teal" => 0x0c8599,
+        "green" => 0x2f9e44,
+        "yellow" => 0xf59f00,
+        "orange" => 0xe8590c,
+        "red" => 0xe03131,
+        "pink" => 0xd6336c,
+        "purple" => 0x9c36b5,
+        s if s.starts_with('#') && s.len() == 7 => u32::from_str_radix(&s[1..], 16).unwrap_or(0x868e96),
+        _ => 0x868e96,
+    })
+}
+
+pub const LABEL_COLORS: [&str; 9] = ["indigo", "blue", "teal", "green", "yellow", "orange", "red", "pink", "purple"];
+
+pub fn kind_color(kind: TaskKind) -> Hsla {
+    hex(match kind {
+        TaskKind::Task => 0x1c7ed6,
+        TaskKind::Feature => 0x5f3dc4,
+        TaskKind::Improvement => 0x2f9e44,
+        TaskKind::Bug => 0xe03131,
+    })
+}
+
+/// The small colored square that marks a work item's type.
+pub fn kind_mark(kind: TaskKind) -> impl IntoElement {
+    let c = kind_color(kind);
+    let glyph = match kind {
+        TaskKind::Task => "✓",
+        TaskKind::Feature => "✦",
+        TaskKind::Improvement => "↗",
+        TaskKind::Bug => "●",
+    };
+    div()
+        .flex_none()
+        .size(px(18.))
+        .rounded(px(5.))
+        .bg(c.opacity(0.14))
+        .text_color(c)
+        .text_size(px(11.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(glyph)
+}
+
+/// Priority as the Mac app's signal bars, with its color.
+pub fn priority_mark(p: Priority) -> (&'static str, Hsla) {
+    match p {
+        Priority::Urgent => ("!!", hex(0xe03131)),
+        Priority::High => ("▮▮▮", hex(0xe8590c)),
+        Priority::Medium => ("▮▮", hex(0xf08c00)),
+        Priority::Low => ("▮", hex(0x1c7ed6)),
+        Priority::NoPriority => ("–", hex(0xadb5bd)),
+    }
+}
+
+/// A round avatar with the person's initials, in their color.
+pub fn avatar(p: &PersonRecord, size: f32) -> impl IntoElement {
+    let initials = ob_client::query::initials(&p.name);
+    div()
+        .flex_none()
+        .size(px(size))
+        .rounded_full()
+        .bg(named(&p.color))
+        .when(p.deactivated, |d| d.opacity(0.45))
+        .text_color(hex(0xffffff))
+        .text_size(px(size * 0.42))
+        .flex()
+        .items_center()
+        .justify_center()
+        .overflow_hidden()
+        .child(label(initials))
+}
+
+/// A project's glyph: its key's first letter on its color.
+pub fn project_glyph(key: &str, color: &str, size: f32) -> impl IntoElement {
+    let first: String = key.chars().take(1).collect();
+    div()
+        .flex_none()
+        .size(px(size))
+        .rounded(px(size * 0.28))
+        .bg(named(color))
+        .text_color(hex(0xffffff))
+        .text_size(px(size * 0.5))
+        .font_weight(gpui_kit::FontWeight::BOLD)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(label(first))
+}
+
+/// A bordered chip around anything.
+pub fn chip() -> gpui_kit::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .px(px(6.))
+        .h(px(20.))
+        .border_1()
+        .border_color(line())
+        .rounded(px(5.))
+        .text_size(px(11.))
+        .text_color(mute())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    Plain,
+    Primary,
+    Ghost,
+    Danger,
+}
+
+/// A clickable element: a `Stateful<Div>` that the kit's test support can also find.
+pub type Clickable = gpui_kit::base::ObservedElement<Stateful<gpui_kit::Div>>;
+
+/// A button with the app's own wording (never user text: that goes in through `label`).
+pub fn button(id: impl Into<ElementId>, text: impl Into<SharedString>, look: Look, enabled: bool) -> Clickable {
+    let (bg_c, fg, border) = match look {
+        Look::Primary => (accent(), hex(0xffffff), accent()),
+        Look::Plain => (bg(), ink(), line()),
+        Look::Ghost => (Hsla::transparent_black(), ink(), Hsla::transparent_black()),
+        Look::Danger => (bg(), red(), line()),
+    };
+    let text: SharedString = text.into();
+    div()
+        .id(id)
+        .test_support()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .h(px(28.))
+        .px(px(10.))
+        .rounded(px(7.))
+        .border_1()
+        .border_color(border)
+        .bg(bg_c)
+        .text_color(fg)
+        .text_size(px(13.))
+        .when(!enabled, |d| d.opacity(0.45))
+        .when(enabled, |d| d.cursor_pointer().hover(|s| s.opacity(0.85)))
+        .child(text)
+}
+
+/// A clickable row (sidebar items, list rows, picker options).
+pub fn row(id: impl Into<ElementId>, on: bool) -> Clickable {
+    div()
+        .id(id)
+        .test_support()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px(px(8.))
+        .min_h(px(28.))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .when(on, |d| d.bg(selected()))
+        .when(!on, |d| d.hover(|s| s.bg(hover())))
+}
+
+/// A small grey count.
+pub fn count(n: usize) -> impl IntoElement {
+    div().flex_none().text_size(px(11.)).text_color(faint()).child(n.to_string())
+}
+
+/// Muted text in the app's own words.
+pub fn note(text: impl Into<SharedString>) -> gpui_kit::Div {
+    div().text_size(px(12.)).text_color(mute()).child(text.into())
+}
+
+pub fn heading(text: impl Into<SharedString>) -> gpui_kit::Div {
+    div().text_size(px(13.)).font_weight(gpui_kit::FontWeight::SEMIBOLD).text_color(ink()).child(text.into())
+}
+
+/// An element made from a list of children (helper for `children` with mixed element types).
+pub fn any(e: impl IntoElement) -> AnyElement {
+    e.into_any_element()
+}
+
+/// Short dates like the prototype's: "Dec 5".
+pub fn short_date(d: chrono::NaiveDate) -> String {
+    d.format("%b %-d").to_string()
+}

@@ -1,16 +1,24 @@
-use gpui_kit::*;
-
-struct Hello;
-
-impl Render for Hello {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().child("OpenBoard Online")
-    }
-}
+use gpui_kit::{AppContext, Bounds, WindowBounds, WindowOptions, px, size};
+use ob_app::app::OpenBoard;
+use ob_app::views::actions::{self, Quit};
+use ob_app::{net, text};
 
 fn main() {
     gpui_kit::application().run(|cx| {
         gpui_kit::init(cx);
-        gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Hello)).expect("failed to open window");
+        text::init(cx);
+        net::runtime::init(cx);
+        actions::bind_keys(cx);
+        actions::set_menus(cx);
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        let bounds = Bounds::centered(None, size(px(1280.), px(820.)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            app_id: Some("online.openboard".into()),
+            ..Default::default()
+        };
+        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| OpenBoard::new(window, cx)))
+            .expect("open the window");
+        cx.activate(true);
     });
 }

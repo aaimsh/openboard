@@ -1,59 +1,489 @@
-//! The window shell's commands: one action per command, shared by menu, shortcut, command bar and
-//! button. Shortcuts use `secondary` (Cmd on macOS, Ctrl on Windows).
+//! The signed-in window: sidebar, content, the one overlay, the connection banner and toasts.
+//! Every action arrives here (from the menu bar, a shortcut, the command bar or a button) and is
+//! carried out on the window's state.
+use chrono::{Local, NaiveDate, Utc};
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
-    App, Context, FocusHandle, InteractiveElement, IntoElement, KeyBinding, ParentElement, Render, Styled, Window, div,
-    prelude::FluentBuilder as _,
+    AnyElement, App, AppContext, Context, Entity, EventEmitter, FocusHandle, InteractiveElement, IntoElement,
+    ParentElement, Render, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
+use ob_client::ops::Op;
+use ob_client::query;
+use ob_client::store::Conn;
+use ob_sdk::Client;
+use ob_shared::access::Level;
+use ob_shared::model::{PinKind, WorkspaceRole};
+use ob_shared::records::Snapshot;
+use uuid::Uuid;
 
-use crate::state::overlay::{Overlay, Overlays};
+use super::actions::*;
+use super::new_project::NewProjectSheet;
+use super::new_task::NewTaskSheet;
+use super::palette::Palette;
+use super::style::{self, Look, button};
+use super::task_sheet::TaskSheet;
+use super::{content, project, sidebar};
+use crate::state::nav::{Tab, View};
+use crate::state::overlay::Overlay;
+use crate::state::ui::Ui;
+use crate::text::{label, markdown_view};
 
-gpui_kit::actions!(openboard, [OpenPalette, NewTask, CloseOverlay]);
+/// Asks the app to sign out (the shell itself can't end its session).
+pub struct SignOutRequested;
 
-/// Binds a shortcut. `secondary` resolves to Cmd on macOS and Ctrl elsewhere.
-fn binding(keys: &str, action: impl gpui_kit::Action, context: &str, cx: &App) -> KeyBinding {
-    let context = gpui_kit::KeyBindingContextPredicate::parse(context).ok().map(std::rc::Rc::new);
-    KeyBinding::load(keys, Box::new(action), context, false, None, cx).expect("a valid shortcut")
-}
-
-pub fn bind_keys(cx: &mut App) {
-    let bindings = [
-        binding("secondary-k", OpenPalette, "Shell", cx),
-        binding("secondary-n", NewTask, "Shell", cx),
-        binding("escape", CloseOverlay, "Shell", cx),
-    ];
-    cx.bind_keys(bindings);
+/// A dropdown opened from the content (a board filter). Counts as the one overlay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dropdown {
+    Assignee,
+    Label,
+    Module,
+    Priority,
 }
 
 pub struct Shell {
-    pub overlays: Overlays,
+    pub ui: Entity<Ui>,
     pub focus: FocusHandle,
+    /// For reads the store doesn't keep (task history). `None` in tests.
+    pub api: Option<Client>,
+    pub dropdown: Option<Dropdown>,
+    /// Where a dragged card would land: lane, after, before.
+    pub(crate) drag_hint: Option<(Uuid, Option<Uuid>, Option<Uuid>)>,
+    palette: Option<Entity<Palette>>,
+    task_sheet: Option<Entity<TaskSheet>>,
+    new_task: Option<Entity<NewTaskSheet>>,
+    new_project: Option<Entity<NewProjectSheet>>,
+    pub(crate) structure: Option<project::StructureInputs>,
 }
 
+impl EventEmitter<SignOutRequested> for Shell {}
+
 impl Shell {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        Self { overlays: Overlays::default(), focus: cx.focus_handle() }
+    pub fn new(ui: Entity<Ui>, api: Option<Client>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&ui, |_, _, cx| cx.notify()).detach();
+        Self {
+            ui,
+            focus: cx.focus_handle(),
+            api,
+            dropdown: None,
+            drag_hint: None,
+            palette: None,
+            task_sheet: None,
+            new_task: None,
+            new_project: None,
+            structure: None,
+        }
     }
+
+    pub fn today(&self, cx: &App) -> NaiveDate {
+        self.ui.read(cx).today.unwrap_or_else(|| Local::now().date_naive())
+    }
+
+    /// Makes a change through the store; refusals become toasts.
+    pub fn change(&mut self, op: Op, cx: &mut Context<Self>) -> bool {
+        self.ui.update(cx, |ui, cx| {
+            let sent = ui.change(op, Utc::now());
+            cx.notify();
+            sent
+        })
+    }
+
+    pub fn go(&mut self, view: View, cx: &mut Context<Self>) {
+        self.dropdown = None;
+        self.ui.update(cx, |ui, cx| {
+            ui.go(view);
+            cx.notify();
+        });
+    }
+
+    pub fn open(&mut self, overlay: Overlay, cx: &mut Context<Self>) {
+        self.dropdown = None;
+        self.ui.update(cx, |ui, cx| {
+            ui.overlays.open(overlay);
+            cx.notify();
+        });
+    }
+
+    pub fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dropdown = None;
+        self.ui.update(cx, |ui, cx| {
+            ui.overlays.close();
+            cx.notify();
+        });
+        window.focus(&self.focus, cx);
+    }
+
+    pub fn toggle_dropdown(&mut self, d: Dropdown, cx: &mut Context<Self>) {
+        // A dropdown is over the window too: it closes any overlay, and the overlay closes it.
+        if self.dropdown == Some(d) {
+            self.dropdown = None;
+        } else {
+            self.ui.update(cx, |ui, _| ui.overlays.close());
+            self.dropdown = Some(d);
+        }
+        cx.notify();
+    }
+
+    fn toast(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.ui.update(cx, |ui, cx| {
+            ui.toast(text.to_string(), Utc::now());
+            cx.notify();
+        });
+    }
+
+    /// The project the window is in, if any.
+    fn current_project(&self, cx: &App) -> Option<Uuid> {
+        self.ui.read(cx).view().project()
+    }
+
+    /// The work item the action is about: the open sheet's.
+    fn current_task(&self, cx: &App) -> Option<Uuid> {
+        match self.ui.read(cx).overlays.current() {
+            Some(Overlay::Task(id)) => Some(*id),
+            _ => None,
+        }
+    }
+
+    // --- Actions ---
+
+    pub fn new_task(&mut self, lane: Option<Uuid>, cx: &mut Context<Self>) {
+        let Some(project) = self.current_project(cx) else {
+            self.toast("Open a project to add a work item to it.", cx);
+            return;
+        };
+        let ui = self.ui.read(cx);
+        let allowed = ui.store.writable() && ui.store.shown().is_some_and(|s| query::level(s, project) >= Level::Edit);
+        if !allowed {
+            let msg = if ui.store.writable() {
+                "You can view this project, not edit it."
+            } else {
+                "Offline: nothing can be changed until the connection is back."
+            };
+            self.toast(msg, cx);
+            return;
+        }
+        self.open(Overlay::NewTask { project, lane }, cx);
+    }
+
+    fn new_project(&mut self, cx: &mut Context<Self>) {
+        let guest = self.ui.read(cx).store.shown().and_then(query::my_role) == Some(WorkspaceRole::Guest);
+        if guest {
+            self.toast("Guests can't create projects.", cx);
+            return;
+        }
+        self.open(Overlay::NewProject, cx);
+    }
+
+    fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        match self.current_project(cx) {
+            Some(id) => self.go(View::Project { id, tab }, cx),
+            None => self.toast("Open a project first.", cx),
+        }
+    }
+
+    pub fn toggle_pin(&mut self, task: Uuid, cx: &mut Context<Self>) {
+        let Some(s) = self.ui.read(cx).store.shown() else { return };
+        let Some(t) = s.tasks.get(&task) else { return };
+        let op = match query::pin_of(s, task) {
+            Some(pin) => Op::Unpin { pin_id: pin.id },
+            None => Op::Pin { project_id: t.project_id, kind: PinKind::Task, item_id: task },
+        };
+        self.change(op, cx);
+    }
+
+    pub fn toggle_archived(&mut self, task: Uuid, cx: &mut Context<Self>) {
+        let Some(s) = self.ui.read(cx).store.shown() else { return };
+        let Some(t) = s.tasks.get(&task) else { return };
+        let op = if t.archived_at.is_some() { Op::RestoreTask { id: task } } else { Op::ArchiveTask { id: task } };
+        self.change(op, cx);
+    }
+
+    fn sign_out(&mut self, cx: &mut Context<Self>) {
+        cx.emit(SignOutRequested);
+    }
+
+    /// Builds the open overlay's view when it changes.
+    fn sync_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.ui.read(cx).overlays.current().cloned();
+        match &current {
+            Some(Overlay::Palette) => {
+                if self.palette.is_none() {
+                    let shell = cx.entity();
+                    let ui = self.ui.clone();
+                    let p = cx.new(|cx| Palette::new(shell, ui, window, cx));
+                    p.update(cx, |p, cx| p.focus(window, cx));
+                    self.palette = Some(p);
+                }
+            }
+            _ => self.palette = None,
+        }
+        match &current {
+            Some(Overlay::Task(id)) => {
+                if self.task_sheet.as_ref().is_none_or(|s| s.read(cx).task != *id) {
+                    let shell = cx.entity();
+                    let ui = self.ui.clone();
+                    let id = *id;
+                    let api = self.api.clone();
+                    self.task_sheet = Some(cx.new(|cx| TaskSheet::new(shell, ui, api, id, window, cx)));
+                }
+            }
+            _ => self.task_sheet = None,
+        }
+        match &current {
+            Some(Overlay::NewTask { project, lane }) => {
+                if self.new_task.as_ref().is_none_or(|s| s.read(cx).project != *project) {
+                    let shell = cx.entity();
+                    let ui = self.ui.clone();
+                    let (project, lane) = (*project, *lane);
+                    let sheet = cx.new(|cx| NewTaskSheet::new(shell, ui, project, lane, window, cx));
+                    sheet.update(cx, |s, cx| s.focus(window, cx));
+                    self.new_task = Some(sheet);
+                }
+            }
+            _ => self.new_task = None,
+        }
+        match &current {
+            Some(Overlay::NewProject) => {
+                if self.new_project.is_none() {
+                    let shell = cx.entity();
+                    let ui = self.ui.clone();
+                    let sheet = cx.new(|cx| NewProjectSheet::new(shell, ui, window, cx));
+                    sheet.update(cx, |s, cx| s.focus(window, cx));
+                    self.new_project = Some(sheet);
+                }
+            }
+            _ => self.new_project = None,
+        }
+    }
+
+    fn render_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let current = self.ui.read(cx).overlays.current().cloned()?;
+        let body: AnyElement = match current {
+            Overlay::Palette => self.palette.clone()?.into_any_element(),
+            Overlay::Task(_) => self.task_sheet.clone()?.into_any_element(),
+            Overlay::NewTask { .. } => self.new_task.clone()?.into_any_element(),
+            Overlay::NewProject => self.new_project.clone()?.into_any_element(),
+            Overlay::NotesConflict { task, mine, theirs, theirs_version } => {
+                self.conflict(task, mine, theirs, theirs_version, cx)
+            }
+        };
+        let scrim = div()
+            .id("scrim")
+            .test_support()
+            .absolute()
+            .inset_0()
+            .bg(gpui_kit::hsla(0., 0., 0., 0.28))
+            .flex()
+            .justify_center()
+            .pt(px(60.))
+            .on_click(cx.listener(|this, _, window, cx| this.close_overlay(window, cx)))
+            .child(div().id("overlay").on_click(|_, _, cx| cx.stop_propagation()).child(body));
+        Some(scrim.into_any_element())
+    }
+
+    fn conflict(
+        &mut self,
+        task: Uuid,
+        mine: String,
+        theirs: String,
+        version: i64,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let keep_both = format!("{theirs}\n\n{mine}");
+        let box_ = |text: &str| {
+            div()
+                .p_3()
+                .rounded(px(8.))
+                .bg(style::panel())
+                .border_1()
+                .border_color(style::line())
+                .child(markdown_view(text))
+        };
+        sheet_frame(560.)
+            .child(style::heading("Your save conflicted"))
+            .child(style::note(
+                "Someone saved these notes while your change was on its way. Nothing you typed is dropped: both texts are kept so you can merge them.",
+            ))
+            .child(style::note("Saved (current)"))
+            .child(box_(&theirs))
+            .child(style::note("Your text"))
+            .child(box_(&mine))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(button("conflict-theirs", "Keep theirs", Look::Plain, true).on_click(cx.listener(
+                        move |this, _, _, cx| this.open(Overlay::Task(task), cx),
+                    )))
+                    .child(button("conflict-both", "Keep both, mine below theirs", Look::Primary, true).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            let patch = ob_client::ops::TaskPatch {
+                                notes: Some(keep_both.clone()),
+                                notes_version: Some(version),
+                                ..Default::default()
+                            };
+                            this.change(Op::UpdateTask { id: task, patch }, cx);
+                            this.open(Overlay::Task(task), cx);
+                        }),
+                    )),
+            )
+            .into_any_element()
+    }
+
+    fn banner(&self, cx: &App) -> Option<AnyElement> {
+        let ui = self.ui.read(cx);
+        let text = match ui.store.conn() {
+            Conn::Live => return None,
+            Conn::Connecting if ui.store.shown().is_none() => "Loading…".to_string(),
+            Conn::Connecting => {
+                "Reconnecting… Showing what you saw last; nothing can be changed until the connection is back."
+                    .to_string()
+            }
+            Conn::Offline { retry_in_secs, .. } => format!(
+                "Disconnected. Showing what you saw last; nothing can be changed until the connection is back. Retrying in {retry_in_secs} s."
+            ),
+            Conn::SignedOut => {
+                "You were signed out (your session ended or your account was deactivated). Sign in again to continue."
+                    .to_string()
+            }
+        };
+        Some(
+            div()
+                .id("banner")
+                .test_support()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_4()
+                .py_2()
+                .bg(style::warn().opacity(0.12))
+                .text_color(style::warn())
+                .text_size(px(13.))
+                .child(text)
+                .into_any_element(),
+        )
+    }
+
+    fn toasts(&self, cx: &mut Context<Self>) -> AnyElement {
+        let toasts = self.ui.read(cx).toasts().to_vec();
+        div()
+            .absolute()
+            .bottom(px(16.))
+            .right(px(16.))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(toasts.into_iter().map(|t| {
+                let id = t.id;
+                div()
+                    .id(gpui_kit::ElementId::Name(format!("toast-{id}").into()))
+                    .test_support()
+                    .w(px(320.))
+                    .p_3()
+                    .rounded(px(8.))
+                    .bg(style::ink())
+                    .text_color(style::bg())
+                    .text_size(px(13.))
+                    .cursor_pointer()
+                    .child(label(t.text))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.ui.update(cx, |ui, cx| {
+                            ui.dismiss(id);
+                            cx.notify();
+                        })
+                    }))
+            }))
+            .into_any_element()
+    }
+}
+
+/// The frame of a sheet over the window.
+pub fn sheet_frame(width: f32) -> gpui_kit::Div {
+    div()
+        .w(px(width))
+        .max_h(px(720.))
+        .flex()
+        .flex_col()
+        .gap_3()
+        .p_5()
+        .rounded(px(12.))
+        .bg(style::bg())
+        .border_1()
+        .border_color(style::line())
+        .shadow_lg()
+        .text_color(style::ink())
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_overlay(window, cx);
+        let overlay = self.render_overlay(cx);
+        let banner = self.banner(cx);
+        let toasts = self.toasts(cx);
+        let loaded = self.ui.read(cx).store.shown().is_some();
+        let main: AnyElement = if loaded {
+            let view = self.ui.read(cx).view();
+            match view {
+                View::Project { id, tab } => project::view(self, id, tab, window, cx),
+                other => content::view(self, other, cx),
+            }
+        } else {
+            div().p_5().child(style::note("Loading the workspace…")).into_any_element()
+        };
+        let side: AnyElement =
+            if loaded { sidebar::view(self, cx) } else { div().w(px(248.)).bg(style::side()).into_any_element() };
         div()
-            .key_context("Shell")
+            .key_context(CONTEXT)
             .track_focus(&self.focus)
             .size_full()
-            .on_action(cx.listener(|s, _: &OpenPalette, _, cx| {
-                s.overlays.toggle(Overlay::Palette);
-                cx.notify();
+            .relative()
+            .flex()
+            .bg(style::bg())
+            .text_color(style::ink())
+            .font_family(crate::text::fonts::FAMILY)
+            .text_size(px(14.))
+            .on_action(cx.listener(|this, _: &OpenPalette, _, cx| {
+                this.dropdown = None;
+                this.ui.update(cx, |ui, cx| {
+                    ui.overlays.toggle(Overlay::Palette);
+                    cx.notify();
+                });
             }))
-            .on_action(cx.listener(|s, _: &NewTask, _, cx| {
-                s.overlays.open(Overlay::NewTask);
-                cx.notify();
+            .on_action(cx.listener(|this, _: &NewTask, _, cx| this.new_task(None, cx)))
+            .on_action(cx.listener(|this, _: &NewProject, _, cx| this.new_project(cx)))
+            .on_action(cx.listener(|this, _: &GoHome, _, cx| this.go(View::Home, cx)))
+            .on_action(cx.listener(|this, _: &GoAssigned, _, cx| this.go(View::Assigned, cx)))
+            .on_action(cx.listener(|this, _: &GoPinned, _, cx| this.go(View::Pinned, cx)))
+            .on_action(cx.listener(|this, _: &ShowBoard, _, cx| this.show_tab(Tab::Board, cx)))
+            .on_action(cx.listener(|this, _: &ShowArchive, _, cx| this.show_tab(Tab::Archive, cx)))
+            .on_action(cx.listener(|this, _: &ShowLabels, _, cx| this.show_tab(Tab::LabelsAndModules, cx)))
+            .on_action(cx.listener(|this, _: &TogglePin, _, cx| match this.current_task(cx) {
+                Some(t) => this.toggle_pin(t, cx),
+                None => this.toast("Open a work item to pin it.", cx),
             }))
-            .on_action(cx.listener(|s, _: &CloseOverlay, _, cx| {
-                s.overlays.close();
-                cx.notify();
+            .on_action(cx.listener(|this, _: &ArchiveTask, _, cx| match this.current_task(cx) {
+                Some(t) => this.toggle_archived(t, cx),
+                None => this.toast("Open a work item to archive it.", cx),
             }))
-            .child("OpenBoard Online")
-            .when_some(self.overlays.current().cloned(), |d, o| d.child(div().id("overlay").child(format!("{o:?}"))))
+            .on_action(cx.listener(|this, _: &CloseOverlay, window, cx| this.close_overlay(window, cx)))
+            .on_action(cx.listener(|this, _: &SignOut, _, cx| this.sign_out(cx)))
+            .child(side)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .when_some(banner, |d, b| d.child(b))
+                    .child(div().flex_1().min_h(px(0.)).child(main)),
+            )
+            .when_some(overlay, |d, o| d.child(o))
+            .child(toasts)
     }
+}
+
+/// The signed-in person's level in the project, and whether the window can change things now.
+pub fn can_edit(snap: &Snapshot, project: Uuid, writable: bool) -> bool {
+    writable && query::level(snap, project) >= Level::Edit
 }

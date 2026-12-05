@@ -6,5 +6,7 @@ pub mod query;
 pub mod session;
 pub mod store;
 
+#[cfg(any(test, feature = "fixtures"))]
+pub mod fixtures;
 #[cfg(test)]
 mod tests;

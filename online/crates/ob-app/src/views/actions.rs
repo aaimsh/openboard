@@ -1,0 +1,121 @@
+//! Every action the window has, once: its name, its shortcut, its menu. The menu bar, the key
+//! bindings and the command bar are all made from [`COMMANDS`], so an action can't have one
+//! without the others. Shortcuts use `secondary` (Cmd on macOS, Ctrl elsewhere).
+use gpui_kit::{Action, App, KeyBinding, Menu, MenuItem};
+
+gpui_kit::actions!(
+    openboard,
+    [
+        OpenPalette,
+        NewTask,
+        NewProject,
+        GoHome,
+        GoAssigned,
+        GoPinned,
+        ShowBoard,
+        ShowArchive,
+        ShowLabels,
+        TogglePin,
+        ArchiveTask,
+        CloseOverlay,
+        SignOut,
+        Quit,
+    ]
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuName {
+    App,
+    File,
+    Go,
+    View,
+    WorkItem,
+}
+
+impl MenuName {
+    pub const ALL: [MenuName; 5] = [MenuName::App, MenuName::File, MenuName::Go, MenuName::View, MenuName::WorkItem];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            MenuName::App => "OpenBoard Online",
+            MenuName::File => "File",
+            MenuName::Go => "Go",
+            MenuName::View => "View",
+            MenuName::WorkItem => "Work Item",
+        }
+    }
+}
+
+pub struct Command {
+    pub name: &'static str,
+    /// The shortcut, in GPUI's notation.
+    pub keys: &'static str,
+    pub menu: MenuName,
+    pub action: fn() -> Box<dyn Action>,
+    /// Shown in the command bar (Close and Quit are not).
+    pub in_palette: bool,
+}
+
+macro_rules! cmd {
+    ($name:literal, $keys:literal, $menu:ident, $action:ident, $palette:literal) => {
+        Command { name: $name, keys: $keys, menu: MenuName::$menu, action: || Box::new($action), in_palette: $palette }
+    };
+}
+
+pub const COMMANDS: &[Command] = &[
+    cmd!("Sign Out", "secondary-shift-o", App, SignOut, true),
+    cmd!("Quit OpenBoard Online", "secondary-q", App, Quit, false),
+    cmd!("New Work Item…", "secondary-n", File, NewTask, true),
+    cmd!("New Project…", "secondary-shift-n", File, NewProject, true),
+    cmd!("Search…", "secondary-k", File, OpenPalette, false),
+    cmd!("Go to Home", "secondary-1", Go, GoHome, true),
+    cmd!("Show Work Assigned to Me", "secondary-2", Go, GoAssigned, true),
+    cmd!("Show Pinned", "secondary-3", Go, GoPinned, true),
+    cmd!("Board", "alt-secondary-1", View, ShowBoard, true),
+    cmd!("Archive", "alt-secondary-2", View, ShowArchive, true),
+    cmd!("Labels and Modules", "alt-secondary-3", View, ShowLabels, true),
+    cmd!("Close", "escape", View, CloseOverlay, false),
+    cmd!("Pin or Unpin Work Item", "secondary-shift-p", WorkItem, TogglePin, true),
+    cmd!("Archive or Restore Work Item", "secondary-shift-a", WorkItem, ArchiveTask, true),
+];
+
+/// The key context the shell's root element sets.
+pub const CONTEXT: &str = "OpenBoard";
+
+pub fn bind_keys(cx: &mut App) {
+    let context = gpui_kit::KeyBindingContextPredicate::parse(CONTEXT).ok().map(std::rc::Rc::new);
+    let bindings: Vec<KeyBinding> = COMMANDS
+        .iter()
+        .map(|c| {
+            // Quit works everywhere, the sign-in screen too.
+            let context = if c.name.starts_with("Quit") { None } else { context.clone() };
+            KeyBinding::load(c.keys, (c.action)(), context, false, None, cx).expect("a valid shortcut")
+        })
+        .collect();
+    cx.bind_keys(bindings);
+}
+
+pub fn menus() -> Vec<Menu> {
+    MenuName::ALL
+        .iter()
+        .map(|m| {
+            let mut menu = Menu::new(m.title());
+            menu.items = COMMANDS
+                .iter()
+                .filter(|c| c.menu == *m)
+                .map(|c| MenuItem::Action {
+                    name: c.name.into(),
+                    action: (c.action)(),
+                    os_action: None,
+                    checked: false,
+                    disabled: false,
+                })
+                .collect();
+            menu
+        })
+        .collect()
+}
+
+pub fn set_menus(cx: &mut App) {
+    cx.set_menus(menus());
+}

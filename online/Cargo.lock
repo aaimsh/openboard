@@ -5004,6 +5004,8 @@ dependencies = [
  "gpui-kit",
  "gpui-pre-apple",
  "image",
+ "ob-client",
+ "ob-sdk",
  "ob-shared",
  "pulldown-cmark",
  "serde",

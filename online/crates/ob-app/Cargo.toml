@@ -11,6 +11,8 @@ path = "src/main.rs"
 
 [dependencies]
 ob-shared.workspace = true
+ob-sdk.workspace = true
+ob-client.workspace = true
 gpui-kit = { version = "=0.12.0" }
 gpui-bidi = "=0.1.2"
 unicode-bidi.workspace = true
@@ -23,6 +25,7 @@ serde_json.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+ob-client = { workspace = true, features = ["fixtures"] }
 futures-util.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 gpui-kit = { version = "=0.12.0", features = ["test-support"] }

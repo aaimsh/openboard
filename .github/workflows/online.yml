@@ -72,9 +72,9 @@ jobs:
           OB_RTL_SHOTS: ${{ github.workspace }}/online/target/rtl-shots
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run -a cargo test --locked -p ob-app --test rtl_shots -- --ignored --test-threads=1
+            xvfb-run -a cargo test --locked -p ob-app --test rtl_shots --test screen_shots -- --ignored --test-threads=1
           else
-            cargo test --locked -p ob-app --test rtl_shots -- --ignored --test-threads=1
+            cargo test --locked -p ob-app --test rtl_shots --test screen_shots -- --ignored --test-threads=1
           fi
       - name: Build the Arabic lab app
         shell: bash

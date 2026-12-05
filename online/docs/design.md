@@ -159,21 +159,36 @@ hashing off the async threads. The server speaks HTTP; Compose offers Caddy for 
   typing; released on end, expiry or disconnect. The save is guarded by `base_version` and the lease;
   a conflict returns the current text and nothing typed is dropped.
 
-## Client (`crates/ob-app/src/`)
+## Client
 
-- `state/`: `session.rs`; `store/` (`reduce.rs` is a pure function over the replica, tested without
-  GPUI; optimistic operations sit in an overlay until the server's event arrives); `nav.rs`;
-  `overlay.rs` (one overlay open at a time); `prefs.rs`.
-- `net/`: Tokio runtime in a GPUI global; `transport.rs` with the real and the scripted transport;
-  `sync.rs` (snapshot, connect, resume, live, backoff).
+The client's state lives in `crates/ob-client` (no GUI), so its rules are tested without a window
+and the server's end-to-end tests drive two real clients (`ob-server/tests/client.rs`):
+
+- `store.rs`: the replica plus the person's pending changes. A change shows at once; the server's
+  answer carries `x-ob-seq` (the seq of the event it wrote), and the change stays shown until the
+  replica reaches that seq. A change whose event never arrives is dropped after 15 s. A refusal
+  takes the change back and says why; a stale notes save keeps both texts.
+- `ops.rs` (every change and its request), `query.rs` (board, Home, archive, search, filters),
+  `session.rs` (snapshot, WebSocket, resume, backoff 1–30 s, 4401 or 401 signs out, changes sent in
+  order). `fixtures` (feature `fixtures`) is the small workspace the tests share.
+
+`crates/ob-app/src/` draws it:
+
+- `app.rs` the window's root: sign-in screens until a session exists, then the shell. A saved token
+  is tried first; offline, the shell opens and keeps trying.
+- `state/`: `ui.rs` (store, view, overlay, filters, toasts), `nav.rs`, `overlay.rs` (one overlay
+  open at a time), `prefs.rs` (server, email, token in a `0600` file; keychain later).
+- `net/`: Tokio runtime in a GPUI global; `live.rs` feeds the session into the window.
 - `text/`: `bidi.rs`, `label.rs`, `field.rs`, `markdown_view.rs`, `markdown_editor.rs`.
-- Views: auth flow (Connect, Login, Join with invite, Setup); shell with title bar, sidebar (Home,
-  Pinned, Projects, Channels, Direct messages, Docs) and content (Home, Project tabs, Channel, Doc,
-  Settings); one overlay.
+- `views/`: `auth`, `shell` (banner, toasts, overlay), `sidebar`, `content` (Home, Assigned,
+  Pinned), `project` (board, filters, archive, labels and modules), `task_sheet`, `new_task`,
+  `new_project`, `palette`, `actions` (one table: name, shortcut, menu, command bar), `style`.
 - Board drag: `on_drag` on the card, `on_drag_move` on each card to pick "before or after me",
   `on_drop` on the lane; the server gets anchors, not indexes.
 - Shortcuts use the `secondary` modifier (Cmd on macOS, Ctrl on Windows). One action per command,
   shared by menu, shortcut, command bar and button.
+- Overlay views get the `Ui` entity directly: they are built while the shell draws, when the shell
+  itself can't be read.
 
 ## Milestones
 

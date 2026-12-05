@@ -1,3 +1,4 @@
-//! The network side: a Tokio runtime beside GPUI, and transports that feed frames into the UI.
+//! The network side: a Tokio runtime beside GPUI, and the bridge that brings the live session's
+//! updates into the window's state.
+pub mod live;
 pub mod runtime;
-pub mod transport;
