@@ -132,6 +132,111 @@ pub fn doc_mention(id: Uuid, title: &str) -> String {
     format!("@[{}](doc:{id})", link_text(title))
 }
 
+/// A person or page mention as the composer shows it, by name (`@Maya Chen`), and as it is
+/// stored (`@[Maya Chen](user:<uuid>)`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Named {
+    pub shown: String,
+    pub stored: String,
+}
+
+impl Named {
+    pub fn person(id: Uuid, name: &str) -> Self {
+        Self { shown: format!("@{}", link_text(name)), stored: person_mention(id, name) }
+    }
+
+    pub fn page(id: Uuid, title: &str) -> Self {
+        Self { shown: format!("@{}", link_text(title)), stored: doc_mention(id, title) }
+    }
+}
+
+/// A message as the composer shows it, to edit: person and page mentions by their names, with
+/// what each name stands for.
+pub fn readable(text: &str) -> (String, Vec<Named>) {
+    let mut out = String::with_capacity(text.len());
+    let mut named: Vec<Named> = Vec::new();
+    let mut at = 0;
+    for found in scan(text) {
+        let n = match &found.mention {
+            Mention::Person { id, name } => Named::person(*id, name),
+            Mention::Doc { id, title } => Named::page(*id, title),
+            Mention::Task { .. } => continue,
+        };
+        out.push_str(&text[at..found.range.start]);
+        out.push_str(&n.shown);
+        at = found.range.end;
+        if !named.contains(&n) {
+            named.push(n);
+        }
+    }
+    out.push_str(&text[at..]);
+    (out, named)
+}
+
+/// The composer's text as stored: each name in `named` written after `@` (outside code, and not
+/// running on into a letter or digit) becomes its mention. When two share a name, the one picked
+/// last wins. A name typed by hand, not picked, stays text.
+pub fn storable(text: &str, named: &[Named]) -> String {
+    // Longest first, so "@Sam Lee" isn't taken for "@Sam".
+    let mut order: Vec<&Named> = named.iter().rev().collect();
+    order.sort_by_key(|n| std::cmp::Reverse(n.shown.len()));
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for (start, piece) in outside_code(text) {
+        let mut i = 0;
+        while i < piece.len() {
+            if piece.as_bytes()[i] != b'@' || !boundary_before(piece, i) {
+                i += 1;
+                continue;
+            }
+            let hit = order.iter().find(|n| {
+                piece[i..].starts_with(n.shown.as_str())
+                    && !piece[i + n.shown.len()..].chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_')
+            });
+            match hit {
+                Some(n) => {
+                    out.push_str(&text[at..start + i]);
+                    out.push_str(&n.stored);
+                    i += n.shown.len();
+                    at = start + i;
+                }
+                None => i += 1,
+            }
+        }
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// An `@` that starts a mention: not inside a word (an email address).
+fn boundary_before(piece: &str, i: usize) -> bool {
+    !piece[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// What the caret is typing after `@`, if it is typing a mention: where the `@` is (a byte offset)
+/// and the words after it, which have no space yet.
+pub fn mention_query(text: &str, caret: usize) -> Option<(usize, &str)> {
+    let before = text.get(..caret)?;
+    let at = before.rfind('@')?;
+    let query = &before[at + 1..];
+    if query.chars().any(|c| c.is_whitespace() || c == '@') || !boundary_before(before, at) {
+        return None;
+    }
+    Some((at, query))
+}
+
+/// The text after picking: the `@query` before the caret replaced by `insert` and a space, and
+/// where the caret goes.
+pub fn complete(text: &str, at: usize, caret: usize, insert: &str) -> (String, usize) {
+    let mut out = String::with_capacity(text.len() + insert.len() + 1);
+    out.push_str(&text[..at]);
+    out.push_str(insert);
+    out.push(' ');
+    let caret_after = out.len();
+    out.push_str(&text[caret..]);
+    (out, caret_after)
+}
+
 /// Brackets would end the link text early, so they are left out.
 fn link_text(text: &str) -> String {
     text.chars().filter(|c| !matches!(c, '[' | ']')).collect()
@@ -345,6 +450,47 @@ mod tests {
         assert_eq!(&text[found[1].range.clone()], maya);
         // An unclosed backtick is just a character.
         assert_eq!(scan("it`s @WEB-4").len(), 1);
+    }
+
+    #[test]
+    fn the_composer_shows_mentions_by_name_and_stores_them_with_their_ids() {
+        let (maya, sam1, sam2, page) = (uid(7), uid(8), uid(9), uid(10));
+        let named = vec![Named::person(maya, "Maya Chen"), Named::person(sam1, "Sam"), Named::page(page, "خطة")];
+        let text = "@Maya Chen and @Sam, see @خطة and @WEB-2. Not @Maya Chenko, `@Sam`, or sam@Sam.";
+        let stored = storable(text, &named);
+        assert_eq!(
+            stored,
+            format!(
+                "{} and {}, see {} and @WEB-2. Not @Maya Chenko, `@Sam`, or sam@Sam.",
+                person_mention(maya, "Maya Chen"),
+                person_mention(sam1, "Sam"),
+                doc_mention(page, "خطة")
+            )
+        );
+        // Back to the composer to edit: the same text, the same names.
+        let (shown, back) = readable(&stored);
+        assert_eq!(shown, text);
+        assert_eq!(back, named);
+        // The longest name wins; of two with one name, the one picked last.
+        let both = vec![Named::person(sam1, "Sam"), Named::person(sam2, "Sam Lee"), Named::person(sam2, "Sam")];
+        assert_eq!(
+            storable("@Sam Lee @Sam", &both),
+            format!("{} {}", person_mention(sam2, "Sam Lee"), person_mention(sam2, "Sam"))
+        );
+        assert_eq!(storable("@Maya Chen", &[]), "@Maya Chen", "a name typed, not picked, is text");
+    }
+
+    #[test]
+    fn typing_after_an_at_sign_asks_for_suggestions_until_a_space() {
+        assert_eq!(mention_query("hi @ma", 6), Some((3, "ma")));
+        assert_eq!(mention_query("hi @", 4), Some((3, "")));
+        assert_eq!(mention_query("hi @مها", "hi @مها".len()), Some((3, "مها")));
+        assert_eq!(mention_query("hi @ma x", 8), None, "a space ends it");
+        assert_eq!(mention_query("mail rami@acme", 14), None, "an email address isn't a mention");
+        assert_eq!(mention_query("@ma", 2), Some((0, "m")), "only what is before the caret");
+        assert_eq!(mention_query("x", 9), None);
+        let (text, caret) = complete("hi @ma there", 3, 6, "@Maya Chen");
+        assert_eq!((text.as_str(), caret), ("hi @Maya Chen  there", 14));
     }
 
     #[test]

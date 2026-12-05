@@ -399,3 +399,73 @@ fn the_people_suggested_after_at_are_those_who_can_read_the_channel() {
     let general = &snap.channels[&uid(GENERAL)];
     assert!(chat::readers(&snap, general).iter().all(|p| p.role != WorkspaceRole::Guest));
 }
+
+#[test]
+fn at_offers_people_who_can_read_it_then_work_items_near_it_open_ones_first() {
+    let mut snap = chat_world(OWNER);
+    // Footer is done; the logo (done already) stays after open ones.
+    snap.tasks.get_mut(&uid(12)).unwrap().lane_id = uid(DONE);
+    let general = snap.channels[&uid(GENERAL)].clone();
+    let pool = chat::mention_people(&snap, &general);
+    let all = chat::suggestions(&snap, &pool, Some(uid(WEB)), "");
+    assert_eq!(all[..2], [chat::Suggestion::Person(uid(MEMBER)), chat::Suggestion::Person(uid(VIEWER))]);
+    let tasks: Vec<String> = all[2..]
+        .iter()
+        .map(|s| match s {
+            chat::Suggestion::Task(id) => ob_client_ref(&snap, *id),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(tasks.len(), chat::SUGGEST_TASKS);
+    assert!(tasks[..2].iter().all(|r| ["WEB-1", "WEB-3"].contains(&r.as_str())), "open ones first: {tasks:?}");
+    assert!(tasks[2..].iter().all(|r| ["WEB-2", "WEB-4"].contains(&r.as_str())), "{tasks:?}");
+
+    // By name or email, folding Arabic; by id or title.
+    assert_eq!(chat::suggestions(&snap, &pool, None, "vera"), [chat::Suggestion::Person(uid(VIEWER))]);
+    assert_eq!(chat::suggestions(&snap, &pool, None, "omar.member@"), [chat::Suggestion::Person(uid(MEMBER))]);
+    assert_eq!(chat::suggestions(&snap, &pool, None, "web-3"), [chat::Suggestion::Task(uid(13))]);
+    assert_eq!(chat::suggestions(&snap, &pool, None, "الصفحه"), [chat::Suggestion::Task(uid(13))]);
+    assert_eq!(chat::suggestions(&snap, &pool, None, "sec-1"), [chat::Suggestion::Task(uid(21))]);
+    // A guest is offered only what they can see.
+    let guest = chat_world(GUEST);
+    assert!(chat::suggestions(&guest, &[], None, "sec").is_empty());
+
+    // Picking writes the name, or the id.
+    let (text, named) = chat::insertion(&snap, chat::Suggestion::Person(uid(VIEWER))).unwrap();
+    assert_eq!(text, "@Vera Viewer");
+    assert_eq!(named.unwrap().stored, ob_shared::chat::person_mention(uid(VIEWER), "Vera Viewer"));
+    assert_eq!(chat::insertion(&snap, chat::Suggestion::Task(uid(13))), Some(("@WEB-3".into(), None)));
+}
+
+fn ob_client_ref(snap: &ob_shared::records::Snapshot, task: uuid::Uuid) -> String {
+    crate::query::task_ref(snap, &snap.tasks[&task])
+}
+
+#[test]
+fn a_work_item_lists_the_notes_that_mention_it_and_refs_resolve_by_key() {
+    let mut snap = chat_world(OWNER);
+    snap.tasks.get_mut(&uid(11)).unwrap().notes = "Blocked by @WEB-3, not `@WEB-3`".into();
+    snap.tasks.get_mut(&uid(12)).unwrap().notes = "see @WEB-30 and @WEB-3.".into();
+    snap.tasks.get_mut(&uid(14)).unwrap().notes = "@WEB-3".into();
+    snap.tasks.get_mut(&uid(14)).unwrap().archived_at = Some(t0());
+    snap.tasks.get_mut(&uid(13)).unwrap().notes = "@WEB-3 myself".into();
+    let target = snap.tasks[&uid(13)].clone();
+    let ids: Vec<uuid::Uuid> = chat::mentioned_in_notes(&snap, &target).iter().map(|t| t.id).collect();
+    assert_eq!(ids.len(), 2);
+    assert!(ids.contains(&uid(11)) && ids.contains(&uid(12)), "not archived ones, not itself");
+    assert_eq!(chat::task_by_ref(&snap, "WEB", 3).map(|t| t.id), Some(uid(13)));
+    assert_eq!(chat::task_by_ref(&snap, "WEB", 99), None);
+    assert_eq!(chat::task_by_ref(&chat_world(GUEST), "SEC", 1), None, "a project the guest can't see");
+}
+
+#[test]
+fn the_new_line_goes_above_the_first_message_by_someone_else_after_the_mark() {
+    let shown = |m: MessageRecord| crate::chat::ShownMessage { record: m, sending: false };
+    let ms: Vec<_> = vec![
+        shown(message(GENERAL, 1, MEMBER, "old")),
+        shown(message(GENERAL, 2, OWNER, "mine")),
+        shown(message(GENERAL, 3, MEMBER, "new")),
+    ];
+    assert_eq!(chat::first_new(&ms, 1, uid(OWNER)), Some(ms[2].record.id), "not my own");
+    assert_eq!(chat::first_new(&ms, 3, uid(OWNER)), None);
+}

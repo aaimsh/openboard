@@ -5,8 +5,10 @@ use std::collections::{BTreeSet, HashMap};
 
 use chrono::{DateTime, Duration, Utc};
 use ob_shared::access::{Level, can_post as rule_can_post};
-use ob_shared::model::{ChannelKind, WorkspaceRole};
-use ob_shared::records::{ChannelRecord, MessageRecord, PersonRecord, Snapshot};
+use ob_shared::chat::{Mention, Named, scan};
+use ob_shared::fold::fold;
+use ob_shared::model::{ChannelKind, TaskStatus, WorkspaceRole};
+use ob_shared::records::{ChannelRecord, MessageRecord, PersonRecord, Snapshot, TaskRecord};
 use ob_shared::wire::{EventEnvelope, EventKind, Live};
 use uuid::Uuid;
 
@@ -383,4 +385,84 @@ pub fn typing_line(snap: &Snapshot, people: &[Uuid]) -> Option<String> {
         [a, b] => Some(format!("{a} and {b} are typing…")),
         _ => Some("Several people are typing…".into()),
     }
+}
+
+/// Where the "New" line goes: above the first message after `mark` by someone else.
+pub fn first_new(messages: &[ShownMessage], mark: i64, me: Uuid) -> Option<Uuid> {
+    messages.iter().find(|m| m.record.seq > mark && m.record.author_id != me).map(|m| m.record.id)
+}
+
+// --- Mentions ---
+
+/// How many people and work items `@` offers at most.
+pub const SUGGEST_PEOPLE: usize = 4;
+pub const SUGGEST_TASKS: usize = 4;
+
+/// Something `@` offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Suggestion {
+    Person(Uuid),
+    Task(Uuid),
+}
+
+/// What `@query` offers, as the prototype's picker does: people from `pool` whose name or email
+/// has it, then work items this person can see (not archived) whose id or title has it, those of
+/// `near` first and open ones before done ones. Pages join in M5.
+pub fn suggestions(snap: &Snapshot, pool: &[&PersonRecord], near: Option<Uuid>, query: &str) -> Vec<Suggestion> {
+    let q = fold(query.trim());
+    let mut out: Vec<Suggestion> = pool
+        .iter()
+        .filter(|p| fold(&format!("{} {}", p.name, p.email)).contains(&q))
+        .take(SUGGEST_PEOPLE)
+        .map(|p| Suggestion::Person(p.id))
+        .collect();
+    let done = |t: &TaskRecord| query::status(snap, t) == TaskStatus::Done;
+    let mut tasks: Vec<&TaskRecord> = snap
+        .tasks
+        .values()
+        .filter(|t| t.archived_at.is_none() && t.number > 0 && snap.projects.contains_key(&t.project_id))
+        .filter(|t| q.is_empty() || fold(&format!("{} {}", query::task_ref(snap, t), t.title)).contains(&q))
+        .collect();
+    tasks.sort_by(|a, b| {
+        let near_a = Some(a.project_id) == near;
+        let near_b = Some(b.project_id) == near;
+        near_b.cmp(&near_a).then(done(a).cmp(&done(b))).then(b.updated_at.cmp(&a.updated_at)).then(a.id.cmp(&b.id))
+    });
+    out.extend(tasks.into_iter().take(SUGGEST_TASKS).map(|t| Suggestion::Task(t.id)));
+    out
+}
+
+/// What picking a suggestion writes, and for a person, the name it stands for.
+pub fn insertion(snap: &Snapshot, s: Suggestion) -> Option<(String, Option<Named>)> {
+    match s {
+        Suggestion::Person(id) => {
+            let n = Named::person(id, &snap.people.get(&id)?.name);
+            Some((n.shown.clone(), Some(n)))
+        }
+        Suggestion::Task(id) => Some((format!("@{}", query::task_ref(snap, snap.tasks.get(&id)?)), None)),
+    }
+}
+
+/// The work item `KEY-N` names, if this person can see it.
+pub fn task_by_ref<'a>(snap: &'a Snapshot, key: &str, number: i64) -> Option<&'a TaskRecord> {
+    let project = snap.projects.values().find(|p| p.key == key)?;
+    snap.tasks.values().find(|t| t.project_id == project.id && t.number == number)
+}
+
+/// The work items whose notes mention `task` (not archived, of projects this person can see):
+/// part of its "Mentioned in" list.
+pub fn mentioned_in_notes<'a>(snap: &'a Snapshot, task: &TaskRecord) -> Vec<&'a TaskRecord> {
+    let Some(project) = snap.projects.get(&task.project_id) else { return vec![] };
+    let mut out: Vec<&TaskRecord> = snap
+        .tasks
+        .values()
+        .filter(|t| t.id != task.id && t.archived_at.is_none() && snap.projects.contains_key(&t.project_id))
+        .filter(|t| {
+            scan(&t.notes).iter().any(|f| {
+                matches!(&f.mention, Mention::Task { key, number } if *key == project.key && *number == task.number)
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(a.id.cmp(&b.id)));
+    out
 }
