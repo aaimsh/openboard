@@ -266,7 +266,8 @@ fn a_guest_joins_by_link_sees_only_her_projects_and_follows_every_access_change(
     assert_eq!(keys(&d.live(Maya).unwrap()), ["DOC", "WEB"]);
 
     // Her session is named after her computer and the app, as the prototype's Account screen shows.
-    d.press(Maya, "ctrl-,");
+    // (Account is Cmd-Option-U since Settings took Cmd-, in M6; this runs on Linux, so Ctrl.)
+    d.press(Maya, "ctrl-alt-u");
     d.until("Maya's sessions are read", |d| d.sessions(Maya).is_some());
     let labels: Vec<String> = d.sessions(Maya).unwrap().into_iter().filter(|s| s.current).map(|s| s.label).collect();
     assert_eq!(labels, [device_label()]);
