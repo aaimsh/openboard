@@ -280,6 +280,64 @@ mod tests {
         assert_eq!(Tint { mode: ThemeMode::Dark, ..t.clone() }.base(false).0.l, 0.13);
     }
 
+    /// `fg` over `ground`, by `fg`'s alpha.
+    fn over(ground: Rgba, fg: Hsla) -> Rgba {
+        let fg: Rgba = fg.into();
+        let lerp = |x: f32, y: f32| x + (y - x) * fg.a;
+        Rgba { r: lerp(ground.r, fg.r), g: lerp(ground.g, fg.g), b: lerp(ground.b, fg.b), a: 1. }
+    }
+
+    /// WCAG's contrast ratio of two opaque colors.
+    fn contrast(a: Rgba, b: Rgba) -> f32 {
+        let lum = |c: Rgba| {
+            let ch = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+            0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b)
+        };
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn on_a_theme_the_sidebars_grey_text_shows_on_every_color_of_the_demos_themes() {
+        // The demo's five themes (samples/sample-data.json), with the app light and dark.
+        let demo = [
+            (vec!["#6E5BF0", "#C45BD8"], ThemeMode::Auto, 60, "indigo"),
+            (vec!["#3D8BF2", "#5FD3C6"], ThemeMode::Auto, 50, "teal"),
+            (vec!["#F2A65A", "#F2D16B", "#E8736B"], ThemeMode::Light, 45, "orange"),
+            (vec!["#E86FA8"], ThemeMode::Auto, 55, "red"),
+            (vec![], ThemeMode::Dark, 30, "gray"),
+        ];
+        for (cs, mode, intensity, color) in demo {
+            let th = theme(&cs, mode, intensity, 0);
+            let t = Tint { stops: stops(&colors(color, &th)), mode, intensity: intensity as f32 / 100., grain: 0. };
+            for app_dark in [false, true] {
+                let dark = t.sidebar_dark(app_dark);
+                style::with_side(dark, true, || {
+                    let (base, base_opacity) = t.base(dark);
+                    let under = over(style::side().into(), base.opacity(base_opacity));
+                    for stop in t.stops {
+                        let ground = over(under, stop.opacity(t.strength(false, dark)));
+                        let (note, count) = (over(ground, style::mute()), over(ground, style::faint()));
+                        assert!(
+                            contrast(note, ground) >= 3.,
+                            "notes on {cs:?} (dark {dark}): {}",
+                            contrast(note, ground)
+                        );
+                        assert!(
+                            contrast(count, ground) >= 2.,
+                            "counts on {cs:?} (dark {dark}): {}",
+                            contrast(count, ground)
+                        );
+                    }
+                });
+            }
+        }
+        // Without a theme the greys are the prototype's.
+        style::with_side(false, false, || {
+            assert_eq!((style::mute(), style::faint()), (hex(0x6b6b76), hex(0xa1a1aa)));
+        });
+    }
+
     #[test]
     fn grain_is_a_fixed_gray_and_alpha_image() {
         let light = grain_pam(false);

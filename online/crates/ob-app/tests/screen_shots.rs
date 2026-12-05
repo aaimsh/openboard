@@ -194,6 +194,20 @@ fn shoot_answering(
     prep: impl FnOnce(&mut Ui) + 'static,
     answer: impl Fn(&Call) -> Option<serde_json::Value>,
 ) {
+    shoot_checking(name, view, overlay, prep, answer, |_, _| {}, |_| {});
+}
+
+/// Like `shoot_answering`; then `act` works the drawn window (a drag in progress, say) before the
+/// picture, and `check` reads the picture's pixels (`[r, g, b, a]`, at twice the window's size).
+fn shoot_checking(
+    name: &str,
+    view: View,
+    overlay: Option<Overlay>,
+    prep: impl FnOnce(&mut Ui) + 'static,
+    answer: impl Fn(&Call) -> Option<serde_json::Value>,
+    act: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
+    check: impl FnOnce(&dyn Fn(u32, u32) -> [u8; 4]),
+) {
     if cfg!(target_os = "windows") {
         eprintln!("skipped: no headless renderer on Windows");
         return;
@@ -254,12 +268,17 @@ fn shoot_answering(
         let _ = cx.capture_screenshot(window.into());
         cx.run_until_parked();
     }
+    cx.update_window(window.into(), |_, w, cx| act(w, cx)).unwrap();
+    cx.run_until_parked();
+    let _ = cx.capture_screenshot(window.into());
+    cx.run_until_parked();
     let image = cx.capture_screenshot(window.into()).expect("screenshot (is a renderer available?)");
     let dir = shots_dir();
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("{name}-{}.png", std::env::consts::OS));
     image.save(&path).unwrap();
     eprintln!("saved {}", path.display());
+    check(&|x, y| image.get_pixel(x, y).0);
 }
 
 #[test]
@@ -782,6 +801,69 @@ fn pinned_by_project() {
 #[ignore = "needs a GPU or software renderer; run with --ignored"]
 fn manage_projects() {
     shoot_with("m6-manage-projects", View::Home, Some(Overlay::ManageProjects), pinned_and_projects);
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn dragging_a_project_in_the_dark() {
+    use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, PlatformInput, point, test::TestWindowExt};
+    // Dark, the mobile app project being dragged above Website in Manage Projects: the line shows
+    // where it lands, and the name it carries reads light on dark.
+    let preview: Rc<std::cell::Cell<(f32, f32)>> = Rc::default();
+    let at = preview.clone();
+    shoot_checking(
+        "m6-drag-dark",
+        View::Home,
+        Some(Overlay::ManageProjects),
+        |ui| {
+            pinned_and_projects(ui);
+            ui.settings.appearance = Appearance::Dark;
+        },
+        |_| None,
+        move |w, cx| {
+            let app = w.find(common::screen::eid(&common::screen::id("manage-project", 300))).bounds();
+            let web = w.find(common::screen::eid(&common::screen::id("manage-project", WEB))).bounds();
+            let (from, to) = (app.center(), web.origin + point(px(60.), px(4.)));
+            let step = |f: f32| point(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f);
+            let modifiers = Modifiers::default();
+            w.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent { position: from, pressed_button: None, modifiers }),
+                cx,
+            );
+            let down = MouseDownEvent {
+                button: MouseButton::Left,
+                position: from,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            };
+            w.dispatch_event(PlatformInput::MouseDown(down), cx);
+            for i in 1..=8 {
+                let moved = MouseMoveEvent {
+                    position: step(i as f32 / 8.),
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers,
+                };
+                w.dispatch_event(PlatformInput::MouseMove(moved), cx);
+            }
+            // The preview keeps the place in the row where the drag began (the first step).
+            let origin = to - (step(1. / 8.) - app.origin);
+            at.set((f32::from(origin.x), f32::from(origin.y)));
+        },
+        move |pixel| {
+            let (x, y) = preview.get();
+            let mut light = 0;
+            for dx in 8..232 {
+                for dy in 6..26 {
+                    let [r, g, b, _] = pixel(((x + dx as f32) * 2.) as u32, ((y + dy as f32) * 2.) as u32);
+                    if 0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32 > 190. {
+                        light += 1;
+                    }
+                }
+            }
+            assert!(light > 40, "the dragged name reads light on dark: {light} light pixels");
+        },
+    );
 }
 
 fn export_file() -> serde_json::Value {

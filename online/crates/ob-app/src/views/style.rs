@@ -18,9 +18,18 @@ pub fn hex(v: u32) -> Hsla {
     rgb(v).into()
 }
 
+/// How everything drawn on this thread (the window's) looks.
+#[derive(Clone, Copy)]
+struct Drawing {
+    dark: bool,
+    accent: Accent,
+    /// Drawn over a project's theme (the sidebar): grey text and lines are the text color, partly
+    /// transparent, so they show on any color.
+    tinted: bool,
+}
+
 thread_local! {
-    /// Dark or light, and the accent, for everything drawn on this thread (the window's).
-    static LOOK: Cell<(bool, Accent)> = const { Cell::new((false, Accent::Indigo)) };
+    static LOOK: Cell<Drawing> = const { Cell::new(Drawing { dark: false, accent: Accent::Indigo, tinted: false }) };
 }
 
 /// The look last given to the kit's theme, which belongs to the app (not to a thread).
@@ -29,25 +38,34 @@ impl gpui_kit::Global for KitLook {}
 
 /// Draws dark or light, with `accent`, from now on.
 pub fn set_look(dark: bool, accent: Accent) {
-    LOOK.with(|l| l.set((dark, accent)));
+    LOOK.with(|l| l.set(Drawing { dark, accent, tinted: false }));
 }
 
-/// Builds what `f` makes in the dark or light look (the sidebar under a dark or light project
-/// theme, the theme editor), then goes back.
+/// Builds what `f` makes in the dark or light look (the theme editor), then goes back.
 pub fn with_dark<R>(dark: bool, f: impl FnOnce() -> R) -> R {
     let saved = LOOK.with(|l| l.get());
-    LOOK.with(|l| l.set((dark, saved.1)));
+    LOOK.with(|l| l.set(Drawing { dark, ..saved }));
+    let out = f();
+    LOOK.with(|l| l.set(saved));
+    out
+}
+
+/// Builds the sidebar: dark or light (a project theme can say which), and `tinted` when the
+/// project's theme is behind it.
+pub fn with_side<R>(dark: bool, tinted: bool, f: impl FnOnce() -> R) -> R {
+    let saved = LOOK.with(|l| l.get());
+    LOOK.with(|l| l.set(Drawing { dark, tinted, ..saved }));
     let out = f();
     LOOK.with(|l| l.set(saved));
     out
 }
 
 pub fn is_dark() -> bool {
-    LOOK.with(|l| l.get().0)
+    LOOK.with(|l| l.get().dark)
 }
 
 pub fn accent_choice() -> Accent {
-    LOOK.with(|l| l.get().1)
+    LOOK.with(|l| l.get().accent)
 }
 
 /// Whether the system draws this window dark.
@@ -106,17 +124,23 @@ pub fn panel() -> Hsla {
 pub fn ink() -> Hsla {
     pick(0x18181b, 0xececf1)
 }
+/// Grey text, lines and hover: the prototype's greys, or over a project's theme the text color
+/// partly transparent (as the Mac app's secondary and tertiary styles), which shows on any color.
+fn grey(light: u32, dark: u32, over_theme: f32) -> Hsla {
+    if LOOK.with(|l| l.get().tinted) { ink().opacity(over_theme) } else { pick(light, dark) }
+}
+
 pub fn mute() -> Hsla {
-    pick(0x6b6b76, 0x9d9da8)
+    grey(0x6b6b76, 0x9d9da8, 0.66)
 }
 pub fn faint() -> Hsla {
-    pick(0xa1a1aa, 0x6b6b74)
+    grey(0xa1a1aa, 0x6b6b74, 0.42)
 }
 pub fn line() -> Hsla {
-    pick(0xe4e4e8, 0x36363c)
+    grey(0xe4e4e8, 0x36363c, 0.1)
 }
 pub fn hover() -> Hsla {
-    pick(0xe9e9ee, 0x303036)
+    grey(0xe9e9ee, 0x303036, 0.07)
 }
 
 /// An accent's color, the same in light and dark.

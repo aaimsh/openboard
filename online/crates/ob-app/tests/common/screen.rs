@@ -139,6 +139,49 @@ impl Screen {
         self.act(move |w, cx, _| w.drag(from, to, cx));
     }
 
+    /// Presses the mouse at `from` and moves it to `to` without letting go: a drag in progress.
+    pub fn drag_hold(&mut self, from: gpui_kit::Point<gpui_kit::Pixels>, to: gpui_kit::Point<gpui_kit::Pixels>) {
+        use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, PlatformInput, point};
+        self.act(move |w, cx, _| {
+            let modifiers = Modifiers::default();
+            let at = |f: f32| point(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f);
+            w.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent { position: from, pressed_button: None, modifiers }),
+                cx,
+            );
+            let down = MouseDownEvent {
+                button: MouseButton::Left,
+                position: from,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            };
+            w.dispatch_event(PlatformInput::MouseDown(down), cx);
+            for step in 1..=8 {
+                let moved = MouseMoveEvent {
+                    position: at(step as f32 / 8.),
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers,
+                };
+                w.dispatch_event(PlatformInput::MouseMove(moved), cx);
+            }
+        });
+    }
+
+    /// Lets go of the mouse at `at`, ending a drag held with `drag_hold`.
+    pub fn release(&mut self, at: gpui_kit::Point<gpui_kit::Pixels>) {
+        use gpui_kit::{Modifiers, MouseButton, MouseUpEvent, PlatformInput};
+        self.act(move |w, cx, _| {
+            let up = MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            };
+            w.dispatch_event(PlatformInput::MouseUp(up), cx);
+        });
+    }
+
     pub fn press(&mut self, key: &str) {
         let k = key.to_string();
         self.act(move |w, cx, _| w.press(&k, cx));

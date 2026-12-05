@@ -1022,7 +1022,7 @@ impl Shell {
                 let ui = self.ui.read(cx);
                 let writable = ui.store.writable();
                 let snap = ui.store.shown()?.clone();
-                manage_projects::sheet(&snap, writable, cx)
+                manage_projects::sheet(&snap, self.reorder, writable, cx)
             }
             Overlay::DeleteProject { id, from_manage } => {
                 let ui = self.ui.read(cx);
@@ -1299,7 +1299,7 @@ impl Render for Shell {
         let wash = tint.filter(|_| themes == ProjectThemes::Window).map(|t| look::layers(&t, true, app_dark));
         let side_dark = side_tint.as_ref().map_or(app_dark, |t| t.sidebar_dark(app_dark));
         let side: AnyElement = if loaded {
-            style::with_dark(side_dark, || {
+            style::with_side(side_dark, side_tint.is_some(), || {
                 let backdrop = side_tint.map(|t| look::layers(&t, false, side_dark));
                 sidebar::view(self, backdrop, cx)
             })

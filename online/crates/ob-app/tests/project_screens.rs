@@ -431,9 +431,17 @@ fn a_pin_dragged_among_its_projects_pins_moves_there_and_nowhere_else() {
     s.drag(footer.center(), header.origin + point(px(60.), px(4.)));
     assert_eq!(s.sent(), vec![Op::MovePin { pin_id: uid(903), after: None, before: Some(uid(901)) }]);
     assert!(s.bounds(&id("pin", 903)).origin.y < s.bounds(&id("pin", 901)).origin.y, "shown at once");
-    // Header onto the lower half of the last one, the module: last.
+    // Header onto the lower half of the last one, the module: last, with the line below it.
     let (header, module) = (s.bounds(&id("pin", 901)), s.bounds(&id("pin", 902)));
-    s.drag(header.center(), module.bottom_left() + point(px(60.), px(-4.)));
+    let to = module.bottom_left() + point(px(60.), px(-4.));
+    s.drag_hold(header.center(), to);
+    let line = s.bounds("drop-line");
+    assert!(
+        line.top() >= module.bottom() - px(1.) && line.bottom() <= module.bottom() + px(4.),
+        "{line:?} below {module:?}"
+    );
+    s.release(to);
+    assert!(!s.shows("drop-line"));
     assert_eq!(s.sent(), vec![Op::MovePin { pin_id: uid(901), after: Some(uid(902)), before: None }]);
     // Dropped where it already is, or on another project's pin: nothing moves, nothing opens.
     let (module, plan) = (s.bounds(&id("pin", 902)), s.bounds(&id("pin", 904)));
@@ -472,7 +480,14 @@ fn manage_projects_reorders_them_by_drag_for_everyone_but_guests() {
     s.press(&format!("alt-{SECONDARY}-p"));
     assert_eq!(s.overlay(), Some(Overlay::ManageProjects));
     let (web, ops) = (s.bounds(&id("manage-project", WEB)), s.bounds(&id("manage-project", 300)));
-    s.drag(ops.center(), web.origin + point(px(60.), px(4.)));
+    // While dragging, a line shows where it lands: above Website.
+    let to = web.origin + point(px(60.), px(4.));
+    assert!(!s.shows("drop-line"));
+    s.drag_hold(ops.center(), to);
+    let line = s.bounds("drop-line");
+    assert!(line.bottom() <= web.top() + px(1.) && line.top() >= web.top() - px(4.), "{line:?} above {web:?}");
+    s.release(to);
+    assert!(!s.shows("drop-line"), "gone once dropped");
     assert_eq!(s.sent(), vec![Op::MoveProject { id: uid(300), after: None, before: Some(uid(WEB)) }]);
     assert!(s.bounds(&id("manage-project", 300)).origin.y < s.bounds(&id("manage-project", WEB)).origin.y);
     assert!(s.bounds(&id("nav-project", 300)).origin.y < s.bounds(&id("nav-project", WEB)).origin.y, "sidebar too");
@@ -624,6 +639,8 @@ fn import_is_for_the_owner_and_admins_and_wants_a_json_file() {
     m.go_to(View::Settings);
     assert!(m.shows("settings") && !m.shows("settings-import"));
     let mut s = open(OWNER, world(OWNER), View::Settings);
+    // A button of its own width, not a bar across the row.
+    assert!(s.bounds("settings-import").size.width < px(140.), "{:?}", s.bounds("settings-import"));
     s.click("settings-import");
     pick(&mut s, Some(export_on_disk("notes.txt", "Buy milk")));
     assert_eq!(s.overlay(), None);

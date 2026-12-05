@@ -42,6 +42,8 @@ impl Render for DragPreview {
             .border_color(style::accent())
             .rounded(px(8.))
             .shadow_md()
+            // Drawn apart from the window's content, so it sets its own text color too.
+            .text_color(style::ink())
             .font_family(crate::text::fonts::FAMILY)
             .text_size(px(13.))
             .child(label(self.0.clone()))

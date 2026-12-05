@@ -14,19 +14,21 @@ use ob_shared::records::{ProjectRecord, Snapshot};
 use uuid::Uuid;
 
 use super::look;
-use super::reorder::{self, DraggedRow, List};
+use super::reorder::{self, DraggedRow, Hint, List};
 use super::shell::{Shell, sheet_frame};
 use super::style::{self, Look, button};
 use crate::icons;
 use crate::text::label;
 
-pub fn sheet(snap: &Snapshot, writable: bool, cx: &mut Context<Shell>) -> AnyElement {
+/// `hint` is where a project being dragged would land.
+pub fn sheet(snap: &Snapshot, hint: Option<Hint>, writable: bool, cx: &mut Context<Shell>) -> AnyElement {
     let (active, archived) = query::projects(snap);
     let movable = writable && query::my_role(snap) != Some(WorkspaceRole::Guest);
     let ids: Vec<Uuid> = active.iter().map(|p| p.id).collect();
     let active_rows: Vec<AnyElement> =
-        active.iter().map(|p| project_row(snap, p, movable.then_some(&ids), writable, cx)).collect();
-    let archived_rows: Vec<AnyElement> = archived.iter().map(|p| project_row(snap, p, None, writable, cx)).collect();
+        active.iter().map(|p| project_row(snap, p, movable.then_some(&ids), hint, writable, cx)).collect();
+    let archived_rows: Vec<AnyElement> =
+        archived.iter().map(|p| project_row(snap, p, None, None, writable, cx)).collect();
     let list = List::Projects;
     let active_part = div()
         .id("manage-active")
@@ -101,6 +103,7 @@ fn project_row(
     snap: &Snapshot,
     p: &ProjectRecord,
     order: Option<&Vec<Uuid>>,
+    hint: Option<Hint>,
     writable: bool,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
@@ -111,6 +114,8 @@ fn project_row(
     div()
         .id(ElementId::Name(format!("manage-project-{id}").into()))
         .test_support()
+        .relative()
+        .children(reorder::marker(hint, List::Projects, id, cx))
         .flex()
         .items_center()
         .gap_2()

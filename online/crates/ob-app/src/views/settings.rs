@@ -230,8 +230,11 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
                         "Data",
                         vec![setting(
                             "Import",
-                            button("settings-import", "Import…", Look::Plain, true)
-                                .on_click(cx.listener(|this, _, _, cx| this.import_file(cx))),
+                            // In a row, so the button keeps its own width.
+                            div().flex().child(
+                                button("settings-import", "Import…", Look::Plain, true)
+                                    .on_click(cx.listener(|this, _, _, cx| this.import_file(cx))),
+                            ),
                             Some(
                                 "An export file from OpenBoard for Mac or another workspace: merged into this workspace, or replacing every project in it, for everyone.",
                             ),

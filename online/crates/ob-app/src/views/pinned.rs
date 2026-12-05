@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::content::{page, task_row};
 use super::look;
-use super::reorder::{self, DraggedRow, List};
+use super::reorder::{self, DraggedRow, Hint, List};
 use super::shell::Shell;
 use super::style::{self, Look, button, row};
 use crate::state::nav::{Tab, View};
@@ -41,13 +41,23 @@ pub fn view(shell: &mut Shell, snap: &Snapshot, today: NaiveDate, cx: &mut Conte
         );
     }
     let any = !groups.is_empty();
+    let rows = Rows { today, writable, hint: shell.reorder };
     for ((project, pins), theme) in groups.into_iter().zip(themes) {
-        body.push(group(snap, project, &theme, pins, today, writable, cx));
+        body.push(group(snap, project, &theme, pins, rows, cx));
     }
     if any && writable {
         body.push(style::note("Drag a pin to change its place among its project's pins.").pt_2().into_any_element());
     }
     page("Pinned", Some("Pins are yours alone. Anyone who can view a project can pin from it."), body)
+}
+
+/// What every pin's row needs: the day, whether changes can be sent, and where a pin being dragged
+/// would land.
+#[derive(Clone, Copy)]
+struct Rows {
+    today: NaiveDate,
+    writable: bool,
+    hint: Option<Hint>,
 }
 
 /// One project's pins under its name; the drop target for them.
@@ -56,8 +66,7 @@ fn group(
     project: &ProjectRecord,
     theme: &ob_shared::records::Theme,
     pins: Vec<(&PinRecord, Pinned<'_>)>,
-    today: NaiveDate,
-    writable: bool,
+    rows: Rows,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let id = project.id;
@@ -70,8 +79,8 @@ fn group(
         )
         .when(project.archived_at.is_some(), |d| d.child(style::note("archived")))
         .on_click(cx.listener(move |this, _, _, cx| this.go(View::Project { id, tab: Tab::Board }, cx)));
-    let rows: Vec<AnyElement> =
-        pins.into_iter().map(|(pin, item)| pin_row(snap, pin, item, (list, &ids), today, writable, cx)).collect();
+    let pin_rows: Vec<AnyElement> =
+        pins.into_iter().map(|(pin, item)| pin_row(snap, pin, item, (list, &ids), rows, cx)).collect();
     div()
         .id(ElementId::Name(format!("pinned-project-{id}").into()))
         .test_support()
@@ -82,7 +91,7 @@ fn group(
         .mt_2()
         .rounded(px(8.))
         .child(header)
-        .children(rows)
+        .children(pin_rows)
         .on_drop(cx.listener(move |this, dragged: &DraggedRow, _, cx| this.drop_row(list, dragged, cx)))
         .can_drop(move |dragged, _, _| dragged.downcast_ref::<DraggedRow>().is_some_and(|d| d.list == list))
         .drag_over::<DraggedRow>(move |s, d, _, _| if d.list == list { s.bg(style::selected()) } else { s })
@@ -95,8 +104,7 @@ fn pin_row(
     pin: &PinRecord,
     item: Pinned<'_>,
     (list, ids): (List, &[Uuid]),
-    today: NaiveDate,
-    writable: bool,
+    Rows { today, writable, hint }: Rows,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let id = pin.id;
@@ -108,6 +116,8 @@ fn pin_row(
     div()
         .id(ElementId::Name(format!("pin-{id}").into()))
         .test_support()
+        .relative()
+        .children(reorder::marker(hint, list, id, cx))
         .flex()
         .items_center()
         .gap_1()

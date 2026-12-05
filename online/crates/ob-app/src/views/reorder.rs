@@ -1,10 +1,14 @@
 //! Dragging a row of a list to a new place (a project's pins on Pinned, the projects in Manage
 //! Projects): where a row dropped on another lands, as the anchors its move sends.
-use gpui_kit::{App, AppContext as _, DragMoveEvent, Entity, Window};
+use gpui_kit::{
+    AnyElement, App, AppContext as _, DragMoveEvent, Entity, InteractiveElement as _, IntoElement as _, Styled as _,
+    TestSupportExt as _, Window, div, prelude::FluentBuilder as _, px,
+};
 use uuid::Uuid;
 
 use super::project::DragPreview;
 use super::shell::Shell;
+use super::style;
 
 /// A list whose rows can be dragged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,8 +84,38 @@ pub fn tracker(
         }
         let below = e.event.position.y >= e.bounds.center().y;
         let hint = Hint { list, anchors: drop_anchors(&ids, dragged, target, below) };
-        shell.update(cx, |sh, _| sh.reorder = Some(hint));
+        shell.update(cx, |sh, cx| {
+            if sh.reorder != Some(hint) {
+                sh.reorder = Some(hint);
+                cx.notify();
+            }
+        });
     }
+}
+
+/// The line that shows where the row being dragged lands, drawn on `row` (which must be relative):
+/// above the row it goes before, or below the row it goes after when it goes last.
+pub fn marker(hint: Option<Hint>, list: List, row: Uuid, cx: &App) -> Option<AnyElement> {
+    if !cx.has_active_drag() {
+        return None;
+    }
+    let (after, before) = hint.filter(|h| h.list == list)?.anchors?;
+    let top = before == Some(row);
+    let bottom = before.is_none() && after == Some(row);
+    (top || bottom).then(|| {
+        div()
+            .id("drop-line")
+            .test_support()
+            .absolute()
+            .left(px(4.))
+            .right(px(4.))
+            .h(px(2.))
+            .rounded_full()
+            .bg(style::accent())
+            .when(top, |d| d.top(px(-2.)))
+            .when(bottom, |d| d.bottom(px(-2.)))
+            .into_any_element()
+    })
 }
 
 #[cfg(test)]

@@ -184,6 +184,16 @@ jobs:
           [ "$(pages maya@acme.test)" = 9 ]
           [ "$(pages rami@contractor.test)" = 2 ]
           [ "$(pages noura@client.test)" = 1 ]
+          # M6: the sample's icons in the workspace's order, a theme, and Maya's two pins.
+          login maya@acme.test >/dev/null
+          token=$(jq -r .token "$OB_TRY_DIR/login.json")
+          ws=$(jq -r '.workspaces[0].id' "$OB_TRY_DIR/login.json")
+          curl -fsS -H "authorization: Bearer $token" "$api/workspaces/$ws/snapshot" >"$OB_TRY_DIR/snapshot.json"
+          icons=$(jq -r '[.projects[]] | sort_by(.position) | map(.key + ":" + .icon) | join(",")' "$OB_TRY_DIR/snapshot.json")
+          [ "$icons" = "OB:hammer,WEB:globe,HOME:house,JP:graduationcap,BLOG:doc.text" ]
+          home=$(jq -c '[.projects[] | select(.key == "HOME")][0].theme' "$OB_TRY_DIR/snapshot.json")
+          [ "$home" = '{"colors":["#F2A65A","#F2D16B","#E8736B"],"mode":"light","intensity":45,"grain":30}' ]
+          [ "$(jq -r '[.pins[].kind] | sort | join(",")' "$OB_TRY_DIR/snapshot.json")" = "module,task" ]
       - name: Stop, start again with the data kept, reset
         run: |
           scripts/try.sh stop
