@@ -1,6 +1,6 @@
 //! The demo workspace `scripts/try.sh` makes (`ob_sdk::demo`): the requirements prototype's people,
-//! access, assignees, Arabic tasks and pins, made through the API. The expected values are copied
-//! from the prototype (`prototype/data.js`), not from the demo's own tables.
+//! access, assignees, Arabic tasks, pins and chat, made through the API. The expected values are
+//! copied from the prototype (`prototype/data.js`), not from the demo's own tables.
 mod common;
 
 use std::collections::BTreeSet;
@@ -9,8 +9,9 @@ use chrono::NaiveDate;
 use common::TestServer;
 use ob_sdk::demo::{self, Filled, PASSWORD};
 use ob_sdk::{Client, SdkError};
-use ob_shared::model::{Priority, ProjectRole, TaskKind, Visibility, WorkspaceRole};
-use ob_shared::records::{Snapshot, TaskRecord};
+use ob_shared::chat::person_mention;
+use ob_shared::model::{ChannelKind, Priority, ProjectRole, TaskKind, Visibility, WorkspaceRole};
+use ob_shared::records::{ChannelRecord, MessageRecord, Snapshot, TaskRecord};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -79,6 +80,52 @@ impl Seen {
 
     fn lane_len(&self, t: &TaskRecord) -> usize {
         self.s.tasks.values().filter(|x| x.lane_id == t.lane_id && x.archived_at.is_none()).count()
+    }
+
+    fn person_id(&self, name: &str) -> Uuid {
+        self.s.people.values().find(|p| p.name == name).unwrap_or_else(|| panic!("no {name}")).id
+    }
+
+    /// A channel by its name, or a direct message by the other person's name.
+    fn channel(&self, name: &str) -> &ChannelRecord {
+        let dm_with = |c: &ChannelRecord| {
+            let other = self.s.channel_members.iter().find(|m| m.channel_id == c.id && m.user_id != self.s.me);
+            other.map(|m| self.s.people[&m.user_id].name.as_str())
+        };
+        self.s
+            .channels
+            .values()
+            .find(|c| if c.kind == ChannelKind::Dm { dm_with(c) == Some(name) } else { c.name == name })
+            .unwrap_or_else(|| panic!("no channel {name}"))
+    }
+
+    /// The channels this person sees, by name (direct messages by the other person's name).
+    fn channel_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .s
+            .channels
+            .values()
+            .map(|c| match c.kind {
+                ChannelKind::Dm => {
+                    let other = self.s.channel_members.iter().find(|m| m.channel_id == c.id && m.user_id != self.s.me);
+                    format!("dm {}", other.map_or("?", |m| self.s.people[&m.user_id].name.as_str()))
+                }
+                _ => c.name.clone(),
+            })
+            .collect();
+        names.sort();
+        names
+    }
+
+    async fn messages(&self, channel: &str) -> Vec<MessageRecord> {
+        let id = self.channel(channel).id;
+        self.client.get(&format!("/channels/{id}/messages?limit=200")).await.unwrap()
+    }
+
+    /// Unread messages and, of those, the ones that mention this person.
+    fn unread(&self, channel: &str) -> (i64, usize) {
+        let r = &self.s.reads[&self.channel(channel).id];
+        (r.unread, r.mentions.len())
     }
 
     async fn search(&self, q: &str) -> Vec<String> {
@@ -310,4 +357,92 @@ async fn due_dates_move_with_the_day_the_demo_is_made() {
     assert_eq!(due("WEB-14"), Some(day("2026-12-09")));
     assert_eq!(due("WEB-15"), Some(day("2026-12-20")));
     assert_eq!(due("HOME-13"), Some(day("2026-12-12")));
+}
+
+#[tokio::test]
+async fn the_demo_workspace_has_the_prototypes_chat() {
+    let server = TestServer::start().await;
+    demo::fill(&server.base, &server.setup_token, SAMPLE, day("2026-12-05")).await.unwrap();
+    let maya = Seen::sign_in(&server, "maya@acme.test").await;
+
+    // The prototype's channels: two public, a private one for Maya and Omar, a channel per
+    // project (named after its key, its topic the project's name), and Maya's direct messages.
+    assert_eq!(
+        maya.channel_names(),
+        ["blog", "dm Omar Haddad", "dm Rami Kassem", "general", "home", "jp", "leadership", "ob", "random", "web"]
+    );
+    let general = maya.channel("general");
+    assert_eq!((general.kind, general.topic.as_str()), (ChannelKind::Public, "Company-wide news and questions"));
+    assert_eq!(maya.channel("random").topic, "Off-topic");
+    let leads = maya.channel("leadership");
+    assert_eq!((leads.kind, leads.topic.as_str()), (ChannelKind::Private, "Hiring, budget, clients"));
+    let mut inside: Vec<&str> = maya
+        .s
+        .channel_members
+        .iter()
+        .filter(|m| m.channel_id == leads.id)
+        .map(|m| maya.s.people[&m.user_id].name.as_str())
+        .collect();
+    inside.sort();
+    assert_eq!(inside, ["Maya Chen", "Omar Haddad"]);
+    assert_eq!(maya.channel("ob").topic, maya.s.projects[&maya.project("OB")].name);
+
+    // Messages, in the prototype's order, by the people it names.
+    let said = |ms: &[MessageRecord]| -> Vec<(String, String)> {
+        ms.iter().map(|m| (maya.s.people[&m.author_id].name.clone(), m.body.clone())).collect()
+    };
+    let mention = |name: &str| person_mention(maya.person_id(name), name);
+    let general_said = said(&maya.messages("general").await);
+    assert_eq!(general_said.len(), 7);
+    assert_eq!(general_said[0].0, "Maya Chen");
+    assert_eq!(general_said[2], ("Tom Price".into(), "Last day for me on Friday. Thanks all!".into()));
+    assert_eq!(
+        general_said[4],
+        ("Lina Saleh".into(), format!("{} can you look at the release checklist before lunch?", mention("Maya Chen")))
+    );
+    assert!(general_said[6].1.starts_with("Status: the Arabic About page @WEB-14 is close."));
+    let counts = [("random", 2), ("leadership", 2), ("ob", 3), ("web", 5), ("home", 3), ("jp", 1), ("blog", 0)];
+    for (channel, n) in counts {
+        assert_eq!(maya.messages(channel).await.len(), n, "{channel}");
+    }
+    let ob = maya.messages("ob").await;
+    assert_eq!(ob[1].body, "Found a crash in `import` with an empty lane, filed as OB-7.");
+    assert!(ob[1].edited_at.is_some(), "shown as edited");
+    assert_eq!(
+        ob[2].body,
+        format!("{} {} release candidate on Tuesday?", mention("Jonas Weber"), mention("Lina Saleh"))
+    );
+    let web = said(&maya.messages("web").await);
+    assert_eq!(web[1], ("Rami Kassem".into(), "تمام، سأبدأ بالترجمة اليوم. The Arabic version will be WEB-14.".into()));
+    assert_eq!(said(&maya.messages("Omar Haddad").await).len(), 2);
+    assert_eq!(
+        said(&maya.messages("Rami Kassem").await),
+        [("Maya Chen".to_string(), "Welcome aboard Rami.".to_string())]
+    );
+
+    // What Maya has read: the prototype's marks (general up to Jonas's standup note). Where it
+    // leaves something unread before her own reply (web, Omar's direct message), her reply has
+    // read it: posting reads what came before.
+    assert_eq!(maya.unread("general"), (3, 1), "Lina's question mentions her");
+    assert_eq!(maya.unread("random"), (2, 0));
+    assert_eq!(maya.unread("leadership"), (0, 0));
+    assert_eq!(maya.unread("ob"), (0, 0));
+    assert_eq!(maya.unread("web"), (0, 0));
+    assert_eq!(maya.unread("home"), (3, 0));
+    assert_eq!(maya.unread("jp"), (1, 0));
+    assert_eq!(maya.unread("Omar Haddad"), (0, 0));
+
+    // The guests see their projects' channels and their own direct messages, nothing else.
+    let rami = Seen::sign_in(&server, "rami@contractor.test").await;
+    assert_eq!(rami.channel_names(), ["dm Lina Saleh", "dm Maya Chen", "web"]);
+    assert_eq!(rami.unread("web"), (1, 0), "Maya's note after his last message");
+    assert_eq!(rami.unread("Lina Saleh"), (0, 0));
+    let noura = Seen::sign_in(&server, "noura@client.test").await;
+    assert_eq!(noura.channel_names(), ["dm Jonas Weber", "home"]);
+    assert_eq!(noura.unread("home"), (1, 1), "Jonas answered her by name");
+    let lina = Seen::sign_in(&server, "lina@acme.test").await;
+    assert_eq!(lina.unread("web"), (3, 1), "Rami asked her to review");
+    assert_eq!(lina.unread("general"), (0, 0), "her status note came after Omar's reminder");
+    let omar = Seen::sign_in(&server, "omar@acme.test").await;
+    assert_eq!(omar.unread("general"), (1, 0));
 }

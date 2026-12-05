@@ -1,14 +1,15 @@
 //! The demo workspace of the requirements prototype, so the app can be tried with the same data:
 //! Acme Studio with the sample projects (`samples/sample-data.json`), seven people in every role,
-//! two private projects, two guests, assignees, Arabic tasks, pins and a pending invite.
+//! two private projects, two guests, assignees, Arabic tasks, pins, a pending invite, and chat:
+//! channels, direct messages, messages and read marks.
 //!
 //! Everything is made through the API by the person who would do it, so the server's rules apply
 //! on the way. `scripts/try.sh` runs it through `examples/demo.rs`; `ob-server/tests/demo.rs`
-//! checks the result against the prototype. Chat and docs join here when their milestones land.
+//! checks the result against the prototype. Pages (docs) join here with their milestone.
 use std::collections::HashMap;
 
 use chrono::NaiveDate;
-use ob_shared::records::{Snapshot, TaskRecord};
+use ob_shared::records::{ChannelRecord, MessageRecord, Snapshot, TaskRecord};
 use reqwest::Method;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -238,6 +239,132 @@ pub const NEW_TASKS: &[NewTask] = &[
 /// Pins besides the owner's, which come with the sample file (OB-1 and the module Board).
 pub const PINS: &[(&str, &str)] = &[("rami", "WEB-14")];
 
+/// A channel besides each project's own, which the server makes with the project.
+pub struct DemoChannel {
+    pub name: &'static str,
+    /// `public` or `private`.
+    pub kind: &'static str,
+    pub topic: &'static str,
+    pub by: &'static str,
+    /// The others in a private channel.
+    pub members: &'static [&'static str],
+}
+
+pub const CHANNELS: &[DemoChannel] = &[
+    DemoChannel { name: "general", kind: "public", topic: "Company-wide news and questions", by: "maya", members: &[] },
+    DemoChannel { name: "random", kind: "public", topic: "Off-topic", by: "maya", members: &[] },
+    DemoChannel {
+        name: "leadership",
+        kind: "private",
+        topic: "Hiring, budget, clients",
+        by: "maya",
+        members: &["omar"],
+    },
+];
+
+/// Direct messages: who starts it (the one who wrote first), and with whom.
+pub const DMS: &[(&str, &str)] =
+    &[("omar", "maya"), ("rami", "lina"), ("maya", "rami"), ("noura", "jonas"), ("jonas", "lina")];
+
+/// A message of the prototype. `channel` is a channel's name (a project's is its key in lower
+/// case) or `a/b` for the direct message between `a` and `b`. In `body`, `@name` mentions a
+/// person by the tables' short name and `@[Title](doc:...)` a page.
+pub struct DemoMessage {
+    pub channel: &'static str,
+    pub by: &'static str,
+    /// How long before the prototype's now it was written: the order they are posted in.
+    pub minutes_ago: i64,
+    pub body: &'static str,
+    /// For a message the prototype shows as edited: what it said first.
+    pub first: &'static str,
+}
+
+const fn m(channel: &'static str, by: &'static str, minutes_ago: i64, body: &'static str) -> DemoMessage {
+    DemoMessage { channel, by, minutes_ago, body, first: "" }
+}
+
+/// The prototype's messages, in its order (the read marks below count in it).
+pub const MESSAGES: &[DemoMessage] = &[
+    m(
+        "general",
+        "maya",
+        900,
+        "Welcome to **OpenBoard Online**, everyone. Boards, chat and docs now live in one place.",
+    ),
+    m(
+        "general",
+        "omar",
+        880,
+        "Invites for Rami and Noura went out. Both are **guests**, so they only see their own projects.",
+    ),
+    m("general", "tom", 870, "Last day for me on Friday. Thanks all!"),
+    m("general", "jonas", 300, "Standup notes are in the doc *Team handbook › Onboarding*."),
+    m("general", "lina", 40, "@maya can you look at the release checklist before lunch?"),
+    m("general", "omar", 12, "Reminder: office closed on the 18th."),
+    m(
+        "general",
+        "lina",
+        8,
+        "Status: the Arabic About page @WEB-14 is close. Launch steps are in @[Release checklist](doc:d-rel).",
+    ),
+    m("random", "jonas", 600, "Anyone up for coffee at 3?"),
+    m("random", "lina", 590, "Yes ☕"),
+    m(
+        "leadership",
+        "omar",
+        700,
+        "Budget for Q1 is in the HOME doc, but that is a client project. Keep the numbers here.",
+    ),
+    m("leadership", "maya", 20, "Agreed. @omar let us review on Monday."),
+    m("ob", "jonas", 400, "Moved OB-12 to In Progress. Drop animation looks good on the M3 Mac."),
+    DemoMessage {
+        channel: "ob",
+        by: "lina",
+        minutes_ago: 120,
+        body: "Found a crash in `import` with an empty lane, filed as OB-7.",
+        first: "Found a crash in `import` with an empty lane.",
+    },
+    m("ob", "maya", 15, "@jonas @lina release candidate on Tuesday?"),
+    m("web", "lina", 500, "@rami the About page copy is final in English, see WEB-9."),
+    m("web", "rami", 480, "تمام، سأبدأ بالترجمة اليوم. The Arabic version will be WEB-14."),
+    m("web", "rami", 30, "المسودة جاهزة في صفحة «صفحة من نحن — مسودة». الرجاء المراجعة يا @lina"),
+    m("web", "rami", 10, "Moved @WEB-14 to review. Draft: @[صفحة من نحن — مسودة](doc:d-about-ar)"),
+    m(
+        "web",
+        "maya",
+        6,
+        "Looks great. One fix: keep **WEB-12** and the URL https://example.com/ar in Latin order inside the Arabic sentence.",
+    ),
+    m("home", "jonas", 800, "Plumber booked for Wednesday 9:00."),
+    m("home", "noura", 300, "شكراً يا يوناس. هل يمكن إضافة صورة البلاط الجديد؟"),
+    m("home", "jonas", 50, "@noura added to HOME-13. Delivery in about ١٠ أيام."),
+    m("jp", "omar", 1000, "頑張って! N4 mock test is on the board."),
+    m("maya/omar", "omar", 200, "Do we keep Tom's tasks assigned after he leaves?"),
+    m("maya/omar", "maya", 190, "No, deactivating him unassigns his open tasks. His history stays."),
+    m("lina/rami", "rami", 100, "Hi Lina, quick question about the hero image sizes."),
+    m("lina/rami", "lina", 95, "Use 1600px wide, WebP. Details in WEB-7."),
+    m("maya/rami", "maya", 2000, "Welcome aboard Rami."),
+    m("jonas/noura", "noura", 60, "مرحباً، متى يصل الدش الجديد؟"),
+    m("jonas/noura", "jonas", 55, "Thursday. سأرسل لك التفاصيل."),
+    m("jonas/lina", "jonas", 5, "Lunch?"),
+];
+
+/// The prototype's read marks: who has read up to which message (an index into [`MESSAGES`]).
+/// Everything else after someone's own last message is unread for them; posting reads what came
+/// before, so a mark before one's own reply changes nothing.
+pub const READS: &[(&str, usize)] = &[
+    ("maya", 3),
+    ("maya", 12),
+    ("maya", 16),
+    ("maya", 10),
+    ("omar", 5),
+    ("lina", 4),
+    ("lina", 15),
+    ("rami", 16),
+    ("rami", 26),
+    ("noura", 20),
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Filled {
     /// The server was new; the demo workspace is made.
@@ -355,6 +482,8 @@ pub async fn fill(server: &str, setup_token: &str, sample: &str, today: NaiveDat
             .map_err(failed(&format!("pinning {reference}")))?;
     }
 
+    chat(ws, &people, &snapshot).await?;
+
     // An invite nobody has used yet: Omar's, for a guest who may read HOME.
     let body = json!({ "role": "guest", "projects": [{ "project_id": index.project("HOME")?, "role": "viewer" }] });
     let _: Value = people["omar"]
@@ -369,6 +498,112 @@ pub async fn fill(server: &str, setup_token: &str, sample: &str, today: NaiveDat
             .map_err(failed(&format!("deactivating {}", person.name)))?;
     }
     Ok(Filled::Made)
+}
+
+/// The channels, direct messages, messages and read marks, made by the people who would.
+async fn chat(ws: Uuid, people: &HashMap<&str, (Client, Uuid)>, snapshot: &Snapshot) -> Result<(), String> {
+    let mut channels: HashMap<String, Uuid> = HashMap::new();
+    // Each project's channel comes with it, named after its key.
+    for c in snapshot.channels.values() {
+        channels.insert(c.name.clone(), c.id);
+    }
+    for c in CHANNELS {
+        let members = c.members.iter().map(|who| people[who].1).collect::<Vec<_>>();
+        let body = json!({ "kind": c.kind, "name": c.name, "topic": c.topic, "members": members });
+        let made: ChannelRecord = people[c.by]
+            .0
+            .post(&format!("/workspaces/{ws}/channels"), &body)
+            .await
+            .map_err(failed(&format!("making #{}", c.name)))?;
+        channels.insert(c.name.to_string(), made.id);
+    }
+    for (from, to) in DMS {
+        let made: ChannelRecord = people[from]
+            .0
+            .post(&format!("/workspaces/{ws}/dms"), &json!({ "user_id": people[to].1 }))
+            .await
+            .map_err(failed(&format!("{from} writing to {to}")))?;
+        channels.insert(dm_name(from, to), made.id);
+    }
+
+    // Oldest first, so each channel's order is the prototype's.
+    let mut order: Vec<usize> = (0..MESSAGES.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(MESSAGES[i].minutes_ago));
+    let mut posted: HashMap<usize, (Uuid, i64)> = HashMap::new();
+    for i in order {
+        let message = &MESSAGES[i];
+        let channel = channel_id(&channels, message.channel)?;
+        let client = &people.get(message.by).ok_or_else(|| format!("no {}", message.by))?.0;
+        let first = if message.first.is_empty() { message.body } else { message.first };
+        let record: MessageRecord = client
+            .post(&format!("/channels/{channel}/messages"), &json!({ "body": written(first, people) }))
+            .await
+            .map_err(failed(&format!("posting message {i}")))?;
+        if !message.first.is_empty() {
+            let _: MessageRecord = client
+                .patch(&format!("/messages/{}", record.id), &json!({ "body": written(message.body, people) }))
+                .await
+                .map_err(failed(&format!("editing message {i}")))?;
+        }
+        posted.insert(i, (channel, record.seq));
+    }
+    for (who, i) in READS {
+        let (channel, seq) = posted.get(i).ok_or_else(|| format!("no message {i}"))?;
+        let _: Value = people[who]
+            .0
+            .post(&format!("/channels/{channel}/read"), &json!({ "seq": seq }))
+            .await
+            .map_err(failed(&format!("{who} reading message {i}")))?;
+    }
+    Ok(())
+}
+
+/// The name the tables give the direct message between `a` and `b`.
+fn dm_name(a: &str, b: &str) -> String {
+    let (low, high) = if a <= b { (a, b) } else { (b, a) };
+    format!("{low}/{high}")
+}
+
+fn channel_id(channels: &HashMap<String, Uuid>, name: &str) -> Result<Uuid, String> {
+    let key = match name.split_once('/') {
+        Some((a, b)) => dm_name(a, b),
+        None => name.to_string(),
+    };
+    channels.get(&key).copied().ok_or_else(|| format!("no channel {name}"))
+}
+
+/// A message as stored: `@name` as a mention of that person; a page's mention as its title, until
+/// pages exist.
+fn written(body: &str, people: &HashMap<&str, (Client, Uuid)>) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(at) = rest.find('@') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        if let Some(page) = after.strip_prefix('[')
+            && let Some((title, tail)) = page.split_once("](doc:")
+            && let Some((_, tail)) = tail.split_once(')')
+        {
+            out.push_str(title);
+            rest = tail;
+            continue;
+        }
+        let word_end = after.find(|c: char| !c.is_alphanumeric()).unwrap_or(after.len());
+        let word = &after[..word_end];
+        let starts_word = !out.chars().last().is_some_and(char::is_alphanumeric);
+        match PEOPLE.iter().find(|p| p.key == word).filter(|_| starts_word) {
+            Some(p) => {
+                out.push_str(&ob_shared::chat::person_mention(people[p.key].1, p.name));
+                rest = &after[word_end..];
+            }
+            None => {
+                out.push('@');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Who can sign in, for the terminal.
@@ -486,5 +721,31 @@ mod tests {
             let inviter = keys.iter().position(|k| *k == p.invited_by).unwrap();
             assert!(inviter < i, "{} is invited by someone who joins later", p.name);
         }
+        let chat = CHANNELS
+            .iter()
+            .flat_map(|c| std::iter::once(c.by).chain(c.members.iter().copied()))
+            .chain(DMS.iter().flat_map(|(a, b)| [*a, *b]))
+            .chain(MESSAGES.iter().map(|m| m.by))
+            .chain(READS.iter().map(|(who, _)| *who));
+        for who in chat {
+            assert!(keys.contains(&who), "{who}");
+        }
+        for (_, i) in READS {
+            assert!(*i < MESSAGES.len());
+        }
+    }
+
+    #[test]
+    fn messages_name_people_by_mention_and_pages_by_title_until_pages_exist() {
+        let client = Client::new("http://localhost:1");
+        let people: HashMap<&str, (Client, Uuid)> =
+            PEOPLE.iter().enumerate().map(|(i, p)| (p.key, (client.clone(), Uuid::from_u128(i as u128 + 1)))).collect();
+        let maya = ob_shared::chat::person_mention(Uuid::from_u128(1), "Maya Chen");
+        let lina = ob_shared::chat::person_mention(Uuid::from_u128(3), "Lina Saleh");
+        assert_eq!(written("@maya can you look", &people), format!("{maya} can you look"));
+        assert_eq!(written("يا @lina", &people), format!("يا {lina}"));
+        assert_eq!(written("@WEB-14 and mail@maya.test", &people), "@WEB-14 and mail@maya.test");
+        assert_eq!(written("steps in @[Release checklist](doc:d-rel).", &people), "steps in Release checklist.");
+        assert_eq!(written("@mayan @", &people), "@mayan @", "only whole names");
     }
 }
