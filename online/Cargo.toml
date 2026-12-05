@@ -1,0 +1,50 @@
+[workspace]
+resolver = "3"
+members = ["crates/ob-shared", "crates/ob-server", "crates/ob-sdk", "crates/ob-app", "crates/ob-cli", "vendor/gpui-bidi"]
+# The server, SDK and command build without the GUI system packages.
+default-members = ["crates/ob-shared", "crates/ob-server", "crates/ob-sdk", "crates/ob-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+ob-shared = { path = "crates/ob-shared" }
+ob-sdk = { path = "crates/ob-sdk" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", default-features = false, features = ["serde", "clock", "std"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal"] }
+axum = { version = "0.8.9", features = ["ws", "macros"] }
+tower = "0.5"
+tower-http = { version = "0.7.1", features = ["limit", "timeout", "trace"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "migrate", "macros"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+tokio-tungstenite = "0.30"
+futures-util = "0.3"
+argon2 = "0.6.0"
+sha2 = "0.10"
+rand = "0.9"
+base64 = "0.22"
+fractional_index = "2.0.2"
+unicode-bidi = "0.3.18"
+unicode-normalization = "0.1"
+pulldown-cmark = { version = "0.13.6", default-features = false }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+
+# gpui-bidi 0.1.2 (MIT) with OpenBoard's patches; see vendor/README.md.
+[patch.crates-io]
+gpui-bidi = { path = "vendor/gpui-bidi" }
+gpui-base = { path = "vendor/gpui-base" }

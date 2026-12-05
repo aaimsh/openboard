@@ -1,0 +1,14 @@
+[package]
+name = "ob-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ob"
+path = "src/main.rs"
+
+[dependencies]
+ob-shared.workspace = true
+ob-sdk.workspace = true

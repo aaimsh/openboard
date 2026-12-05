@@ -1,0 +1,90 @@
+# OpenBoard Online (online/): the server against Postgres 16, and the desktop client on Linux,
+# macOS and Windows. Runs only when online/ or this file changes; ci.yml covers the Mac app's core.
+name: Online
+
+on:
+  push:
+    paths: ["online/**", ".github/workflows/online.yml"]
+  pull_request:
+    paths: ["online/**", ".github/workflows/online.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: online
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: online
+          key: server
+      - name: Formatting
+        run: cargo fmt --all --check
+      - name: Lints
+        run: cargo clippy --locked --workspace --exclude ob-app --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --locked --workspace --exclude ob-app
+      - name: User text goes through the wrappers
+        run: scripts/check-text-wrappers.sh
+
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: online
+          key: app
+      - name: GPUI system packages
+        if: runner.os == 'Linux'
+        run: scripts/gpui-deps.sh
+      - name: Lints
+        shell: bash
+        run: cargo clippy --locked -p ob-app --all-targets -- -D warnings
+      - name: Logic and text-system tests
+        shell: bash
+        run: cargo test --locked -p ob-app
+      - name: Render tests (screenshots)
+        shell: bash
+        env:
+          OB_RTL_SHOTS: ${{ github.workspace }}/online/target/rtl-shots
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a cargo test --locked -p ob-app --test rtl_shots -- --ignored --test-threads=1
+          else
+            cargo test --locked -p ob-app --test rtl_shots -- --ignored --test-threads=1
+          fi
+      - name: Build the Arabic lab app
+        shell: bash
+        run: cargo build --locked -p ob-app --example rtl_lab --release
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rtl-${{ runner.os }}
+          path: |
+            online/target/rtl-shots
+            online/target/release/examples/rtl_lab
+            online/target/release/examples/rtl_lab.exe
+          if-no-files-found: ignore
