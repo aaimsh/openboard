@@ -5,6 +5,7 @@ pub mod auth;
 pub mod demo;
 pub mod rest;
 pub mod sync;
+mod tls;
 pub mod ws;
 
 pub use rest::{Client, SdkError};

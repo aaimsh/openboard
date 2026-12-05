@@ -90,8 +90,9 @@ impl OpenBoard {
                             None => this.signed_out(cx),
                         },
                         // Can't reach the server now: open anyway; the shell shows it's offline
-                        // and keeps trying.
-                        Err(SdkError::Network(_)) => match this.prefs.workspace {
+                        // and keeps trying. (Nor when this computer can't check its certificate:
+                        // the session isn't at fault, so it is kept.)
+                        Err(SdkError::Network(_) | SdkError::Tls(_)) => match this.prefs.workspace {
                             Some(ws) => this.open_shell(client, ws, cx),
                             None => this.signed_out(cx),
                         },

@@ -6,7 +6,7 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
 use uuid::Uuid;
 
 use crate::rest::{Client, SdkError};
@@ -48,14 +48,20 @@ impl Client {
             "x-ob-client",
             HeaderValue::from_str(self.version()).map_err(|e| SdkError::Network(e.to_string()))?,
         );
-        match tokio_tungstenite::connect_async(request).await {
+        // The same trust as the REST calls (see `tls`).
+        let connector = if ws_base.starts_with("wss://") {
+            Connector::Rustls(crate::tls::config().map_err(SdkError::Tls)?)
+        } else {
+            Connector::Plain
+        };
+        match tokio_tungstenite::connect_async_tls_with_config(request, None, false, Some(connector)).await {
             Ok((stream, _)) => Ok(Connection { stream }),
             Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
                 let status = response.status().as_u16();
                 let body = response.body().as_deref().map(String::from_utf8_lossy).unwrap_or_default().into_owned();
                 Err(SdkError::from_status(status, &body))
             }
-            Err(e) => Err(SdkError::Network(e.to_string())),
+            Err(e) => Err(crate::rest::network(&e)),
         }
     }
 }

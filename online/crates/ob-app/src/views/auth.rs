@@ -58,6 +58,9 @@ pub fn message(e: &SdkError, server: &str) -> String {
         SdkError::Network(_) => format!("Couldn't reach a server at {server}. Check the address and your connection."),
         SdkError::Api(_) => e.to_string(),
         SdkError::Decode(_) => format!("{server} doesn't look like an OpenBoard Online server."),
+        SdkError::Tls(why) => format!(
+            "Couldn't check {server}'s certificate: this computer's trusted certificates couldn't be loaded ({why})."
+        ),
     }
 }
 
@@ -387,5 +390,15 @@ mod tests {
     fn a_typed_server_gets_https_unless_it_says_otherwise() {
         assert_eq!(normalized_server(" board.acme.test/ "), "https://board.acme.test");
         assert_eq!(normalized_server("http://127.0.0.1:8787"), "http://127.0.0.1:8787");
+    }
+
+    #[test]
+    fn a_certificate_that_cant_be_checked_is_not_called_an_unreachable_server() {
+        let why = "No CA certificates were loaded from the system".to_string();
+        assert_eq!(
+            message(&SdkError::Tls(why), "https://board.acme.test"),
+            "Couldn't check https://board.acme.test's certificate: this computer's trusted certificates couldn't \
+             be loaded (No CA certificates were loaded from the system)."
+        );
     }
 }

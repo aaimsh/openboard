@@ -28,6 +28,39 @@ pub enum SdkError {
     Network(String),
     #[error("unexpected answer from the server: {0}")]
     Decode(String),
+    /// A secure (`https://`) server, when this computer's trusted certificates couldn't be
+    /// loaded: its certificate can't be checked, so nothing is sent.
+    #[error("this computer's trusted certificates couldn't be loaded, so secure servers can't be checked: {0}")]
+    Tls(String),
+}
+
+/// A failed request in words, with its causes: reqwest's own message names only the address
+/// ("error sending request for url (…)"); the cause says why (refused, a bad certificate).
+pub(crate) fn network(e: &dyn std::error::Error) -> SdkError {
+    let mut text = e.to_string();
+    let mut source = e.source();
+    while let Some(cause) = source {
+        let cause_text = cause.to_string();
+        if !text.contains(&cause_text) {
+            text.push_str(": ");
+            text.push_str(&cause_text);
+        }
+        source = cause.source();
+    }
+    SdkError::Network(text)
+}
+
+/// The HTTP client: it trusts what [`crate::tls`] trusts. Without that trust (the computer's
+/// certificates couldn't be loaded), one that trusts nothing, for plain `http://` servers; secure
+/// ones are refused before anything is sent. (`reqwest::Client::new` would panic instead.)
+fn http_client() -> reqwest::Client {
+    let builder = reqwest::Client::builder();
+    let builder = match crate::tls::config() {
+        Ok(config) => builder.tls_backend_preconfigured(rustls::ClientConfig::clone(&config)),
+        Err(_) => builder.tls_certs_only(std::iter::empty()),
+    };
+    // Its TLS is made already and nothing else here reads the system, so this doesn't fail.
+    builder.build().expect("the HTTP client builds")
 }
 
 impl SdkError {
@@ -85,7 +118,7 @@ impl Client {
     /// `base` is the server's address, such as `http://127.0.0.1:8787`.
     pub fn new(base: impl Into<String>) -> Self {
         Self {
-            http: reqwest::Client::new(),
+            http: http_client(),
             base: base.into().trim_end_matches('/').to_string(),
             token: None,
             version: CLIENT_VERSION.to_string(),
@@ -142,6 +175,7 @@ impl Client {
         body: Option<Vec<u8>>,
     ) -> Result<(StatusCode, Value, Option<i64>), SdkError> {
         let url = format!("{}/api/v1{}", self.base, path);
+        crate::tls::check(&url)?;
         let mut req = self.http.request(method, url).header("x-ob-client", &self.version);
         if let Some(token) = &self.token {
             req = req.bearer_auth(token);
@@ -149,10 +183,10 @@ impl Client {
         if let Some(body) = body {
             req = req.header("content-type", "application/json").body(body);
         }
-        let res = req.send().await.map_err(|e| SdkError::Network(e.to_string()))?;
+        let res = req.send().await.map_err(|e| network(&e))?;
         let status = res.status();
         let seq = res.headers().get(SEQ_HEADER).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
-        let bytes = res.bytes().await.map_err(|e| SdkError::Network(e.to_string()))?;
+        let bytes = res.bytes().await.map_err(|e| network(&e))?;
         let value = if bytes.is_empty() {
             Value::Null
         } else {

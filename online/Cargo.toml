@@ -26,7 +26,12 @@ tower-http = { version = "0.7.1", features = ["limit", "timeout", "trace"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "migrate", "macros"] }
 futures-util = "0.3"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
-tokio-tungstenite = "0.30"
+# TLS for wss://. The SDK hands it the same rustls setup as reqwest (ob-sdk/src/tls.rs), so the
+# feature's own roots are never used.
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
+rustls = { version = "0.23.48", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
+rustls-platform-verifier = "0.7.1"
+tokio-rustls = { version = "0.26.6", default-features = false }
 argon2 = "0.6.0"
 sha2 = "0.10"
 rand = "0.9"

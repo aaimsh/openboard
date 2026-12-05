@@ -294,6 +294,9 @@ fn refusal_notice(op: &Op, e: &SdkError) -> Notice {
         SdkError::Api(_) => e.to_string(),
         SdkError::Network(_) => "The server could not be reached; the change was not saved.".to_string(),
         SdkError::Decode(_) => "The server's answer was not understood; the change may not be saved.".to_string(),
+        SdkError::Tls(_) => {
+            "The server's certificate can't be checked on this computer; the change was not saved.".to_string()
+        }
     };
     Notice::Refused { message }
 }
@@ -304,5 +307,6 @@ pub fn error_text(e: &SdkError) -> String {
         SdkError::Api(_) => e.to_string(),
         SdkError::Network(_) => "The server could not be reached. Try again when the connection is back.".to_string(),
         SdkError::Decode(_) => "The server's answer was not understood.".to_string(),
+        SdkError::Tls(_) => "The server's certificate can't be checked on this computer.".to_string(),
     }
 }
