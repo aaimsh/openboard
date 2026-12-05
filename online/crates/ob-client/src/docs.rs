@@ -240,11 +240,13 @@ impl Editing {
         }
     }
 
-    /// Takes `text` as the page's text at `version` (followed, or a conflict settled).
+    /// Takes `text` as the page's text at `version` (followed, or a conflict settled). It is not
+    /// this person's save, so the page shows its version until they save again.
     fn replace(&mut self, text: String, version: i64) {
         self.saved = text.clone();
         self.text = text;
         self.base = version;
+        self.saved_any = false;
         self.replaced += 1;
     }
 }

@@ -341,6 +341,32 @@ fn someone_elses_save_is_followed_when_nothing_typed_waits() {
     assert_eq!(sent(&s.tick(ms(800))), vec!["save v2 Their text, mine"]);
 }
 
+/// Someone else's newer text, taken after this person's own save, is not this person's save: the
+/// page shows its version ("v3"), not "Saved · v3".
+#[test]
+fn after_someone_elses_save_the_state_is_their_version_not_saved_by_this_person() {
+    let mut s = live(MEMBER);
+    let doc = uid(HANDBOOK);
+    s.start_editing(doc, t0());
+    s.type_doc(doc, "Mine".into(), ms(0));
+    let cmds = s.tick(ms(800));
+    s.receive(Update::Done { op: save_op(&cmds), result: Ok(Some(11)) }, ms(900));
+    assert_eq!(s.doc_editing(doc).unwrap().state(true), SaveState::Saved(2));
+    let mut theirs = shown(&s).docs[&doc].clone();
+    theirs.content = "Their text".into();
+    theirs.version = 3;
+    s.receive(Update::Event(Box::new(doc_event(12, OWNER, "doc.content", &theirs))), ms(40_000));
+    let e = s.doc_editing(doc).unwrap();
+    assert_eq!((e.text.as_str(), e.base), ("Their text", 3));
+    assert_eq!(e.state(true), SaveState::Unchanged, "shown as the page's version");
+    // Typing on and saving makes it this person's save again.
+    s.type_doc(doc, "Their text, mine".into(), ms(41_000));
+    let cmds = s.tick(ms(42_000));
+    assert_eq!(sent(&cmds), vec!["save v3 Their text, mine"]);
+    s.receive(Update::Done { op: save_op(&cmds), result: Ok(Some(13)) }, ms(42_100));
+    assert_eq!(s.doc_editing(doc).unwrap().state(true), SaveState::Saved(4));
+}
+
 #[test]
 fn a_page_archived_while_typing_stops_the_editor_and_keeps_the_text() {
     let mut s = live(MEMBER);
