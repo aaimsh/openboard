@@ -110,8 +110,37 @@ With a second window for Rami, the guest (`online/scripts/try.sh open rami`):
 - Mention Rami from Maya's window: the message arrives in Rami's window at once, highlighted. While
   one of them types, the other sees "… is typing…".
 
-Not in the app yet: docs (M5), the Mac app extras such as the list view and themes (M6), and the
-`ob` command (M7).
+## What to try (M5)
+
+As Maya:
+
+- The sidebar's Docs lists the workspace's pages as a tree: Team handbook with Onboarding and How
+  we use OpenBoard under it, and the Arabic writing guide. A project's pages are on its Docs tab
+  (Cmd-Option-2).
+- Open Team handbook: the editor is on the left, the page as it reads on the right. Type: it
+  saves 0.7 s after you stop ("Saving…", then "Saved · v3"). View (Cmd-Shift-E) shows only the
+  page.
+- History (Cmd-Shift-H) lists who saved when; Restore puts an older text back as a new version.
+- New Page (Cmd-Option-N) makes "Untitled" with its title selected: type a title, press Return,
+  then write. Move… (Cmd-Option-M) puts a page under another; Archive (Cmd-Option-A) makes it
+  read-only, and Restore brings it back.
+- `@` offers pages after people and work items, in messages, notes and pages. A page chip opens
+  the page, and each page lists where it is mentioned at its end.
+- The Arabic page "دليل الكتابة بالعربية": each paragraph reads in its own direction, in the editor
+  and on the page. Cmd-K finds it with `الكتابة`.
+
+With a second window for Lina (`online/scripts/try.sh open lina`):
+
+- Open Team handbook in both windows and type in Maya's: Lina's window shows the text as it is
+  typed, with "Maya Chen is editing … (30 s)" and no editor. 30 s after Maya stops, both windows
+  say so, and Lina can edit.
+- On OpenBoard App's Docs tab, the page someone is typing in says "… is editing".
+
+In a window for Rami, the guest (`online/scripts/try.sh open rami`): no workspace pages, and
+Personal Website's Docs tab has its two pages.
+
+Not in the app yet: the Mac app extras such as the list view and themes (M6), and the `ob`
+command (M7).
 
 ## Settings
 
