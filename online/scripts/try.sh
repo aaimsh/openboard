@@ -247,7 +247,12 @@ open_app() {
   fi
   OB_APP_DIR="$dir" nohup "$BIN/openboard-online" >>"$DIR/app-$name.log" 2>&1 &
   echo $! >"$dir/app.pid"
-  say "Opened the app for $email (password: openboard-demo)."
+  if grep -qF -- " $email " "$DIR/people.txt" 2>/dev/null; then
+    say "Opened the app for $email (password: openboard-demo)."
+  else
+    # Someone new, such as a guest to invite: they join with a link someone gives them.
+    say "Opened the app for $email: join with an invite link (I have an invite or reset link)."
+  fi
 }
 
 # Closes this script's app windows. With "rebuilt", only those opened before the app was last

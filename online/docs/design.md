@@ -126,7 +126,7 @@ last, with nothing after it but COMMIT).
 | Area | Endpoints |
 |---|---|
 | Meta | `GET /meta`, `POST /setup` (needs the setup token, runs once), `/healthz`, `/readyz`, `GET /join` |
-| Auth | `POST /auth/login`, `/auth/logout`; `GET/PATCH /me`; `POST /me/password`; `GET/DELETE /me/sessions…`; `GET /invites/{token}`, `POST /invites/{token}/accept`; `POST /password-resets/{token}` |
+| Auth | `POST /auth/login`, `/auth/logout`; `GET/PATCH /me`; `POST /me/password`; `GET/DELETE /me/sessions…`; `GET /invites/{token}`, `POST /invites/{token}/accept`; `GET/POST /password-resets/{token}` |
 | Workspace | `GET/PATCH /workspaces/{ws}`; `…/snapshot`; `…/events?after=`; `…/ws`; `…/search?q=`; `…/audit`; `POST …/import` |
 | Members, invites | `GET …/members`; `PATCH …/members/{user}`; `POST …/members/{user}/deactivate`, `/reactivate`, `/password-reset`; `POST …/transfer-ownership`; `GET/POST …/invites`; `DELETE …/invites/{id}` |
 | Projects | `GET/POST …/projects`; `…/projects/suggest-key`; `GET/PATCH/DELETE /projects/{id}`; `POST /projects/{id}/move`, `/archive`, `/unarchive`; `/projects/{id}/snapshot`; `/projects/{id}/members…` |

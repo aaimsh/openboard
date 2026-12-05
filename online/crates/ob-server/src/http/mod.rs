@@ -26,7 +26,7 @@ pub fn router(state: AppState) -> Router {
         .route("/me/sessions/{id}", delete(auth::delete_session))
         .route("/invites/{token}", get(invites::show))
         .route("/invites/{token}/accept", post(invites::accept))
-        .route("/password-resets/{token}", post(auth::use_reset))
+        .route("/password-resets/{token}", get(auth::show_reset).post(auth::use_reset))
         .route("/workspaces/{ws}/members", get(members::list))
         .route("/workspaces/{ws}/members/{user}", patch(members::set_role))
         .route("/workspaces/{ws}/members/{user}/deactivate", post(members::deactivate))

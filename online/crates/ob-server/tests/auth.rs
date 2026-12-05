@@ -180,6 +180,29 @@ async fn admin_reset_link_works_once() {
     assert_eq!(expired.unwrap_err().status(), Some(410));
 }
 
+/// The reset screen says whose password the link sets, before it is used; a used or expired link
+/// says it no longer works, as using it would.
+#[tokio::test]
+async fn a_reset_link_names_whose_password_it_sets() {
+    let w = World::new().await;
+    let (_, member_id) = w.join("Mia Member", "member", &[]).await;
+    let link: Value =
+        w.owner.post(&format!("/workspaces/{}/members/{member_id}/password-reset", w.ws), &json!({})).await.unwrap();
+    let token = link["token"].as_str().unwrap();
+    let shown: Value = w.anon().get(&format!("/password-resets/{token}")).await.unwrap();
+    assert_eq!(shown, json!({ "name": "Mia Member" }));
+    let wrong = w.anon().get::<Value>("/password-resets/not-a-real-token").await.unwrap_err();
+    assert_eq!(wrong.status(), Some(410));
+
+    w.anon()
+        .post::<_, Value>(&format!("/password-resets/{token}"), &json!({ "password": "brand new pass" }))
+        .await
+        .unwrap();
+    let used = w.anon().get::<Value>(&format!("/password-resets/{token}")).await.unwrap_err();
+    assert_eq!(used.status(), Some(410));
+    assert_eq!(used.code(), Some("link_used"));
+}
+
 /// The Account screen lists sessions by the device they were made on, however they were made:
 /// setup, sign-in, an invite or a reset link.
 #[tokio::test]

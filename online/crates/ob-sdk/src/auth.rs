@@ -47,12 +47,31 @@ pub struct Me {
     pub workspaces: Vec<WorkspaceRef>,
 }
 
-/// `GET /invites/{token}`: who invited you, to what, and as what.
+/// `GET /invites/{token}`: who invited you, to what, as what, and to which projects.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct InviteInfo {
     pub workspace_name: String,
     pub role: String,
     pub invited_by: String,
+    /// The inviter's avatar colour.
+    #[serde(default)]
+    pub invited_by_color: String,
+    /// In the sidebar's order.
+    #[serde(default)]
+    pub projects: Vec<InviteProjectInfo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct InviteProjectInfo {
+    pub name: String,
+    /// `manager`, `editor` or `viewer`.
+    pub role: String,
+}
+
+/// `GET /password-resets/{token}`: whose password the link sets.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ResetInfo {
+    pub name: String,
 }
 
 impl Client {
@@ -102,6 +121,10 @@ impl Client {
     ) -> Result<SignedIn, SdkError> {
         let body = json!({ "name": name, "email": email, "password": password, "device": self.device() });
         self.post(&format!("/invites/{}/accept", path_part(token)), &body).await
+    }
+
+    pub async fn reset_info(&self, token: &str) -> Result<ResetInfo, SdkError> {
+        self.get(&format!("/password-resets/{}", path_part(token))).await
     }
 
     pub async fn use_reset(&self, token: &str, password: &str) -> Result<SignedIn, SdkError> {

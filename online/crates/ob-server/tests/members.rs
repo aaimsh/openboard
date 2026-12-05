@@ -268,6 +268,38 @@ async fn invite_audits_name_the_projects_and_the_inviter() {
     );
 }
 
+/// The Join screen, before anyone accepts: who invited you (and their avatar's colour), to which
+/// workspace, as what, and to which projects in which role, in the sidebar's order. A link that
+/// was used shows nothing.
+#[tokio::test]
+async fn the_join_screen_learns_who_invited_and_to_which_projects() {
+    let w = World::new().await;
+    let web = id(&w.project(&w.owner, "Website").await);
+    let docs = id(&w.private_project(&w.owner, "Docs").await);
+    let made = invite(&w, &w.owner, "guest", &[(docs, "viewer"), (web, "editor")], 1).await;
+    let token = made["token"].as_str().unwrap();
+    let me: Value = w.owner.get("/me").await.unwrap();
+    let shown: Value = w.anon().get(&format!("/invites/{token}")).await.unwrap();
+    assert_eq!(
+        shown,
+        json!({
+            "workspace_name": "Team",
+            "role": "guest",
+            "invited_by": "Olivia Owner",
+            "invited_by_color": me["user"]["color"],
+            "projects": [{ "name": "Website", "role": "editor" }, { "name": "Docs", "role": "viewer" }],
+        })
+    );
+    // A member invite may name no projects.
+    let plain = invite(&w, &w.owner, "member", &[], 1).await;
+    let shown: Value = w.anon().get(&format!("/invites/{}", plain["token"].as_str().unwrap())).await.unwrap();
+    assert_eq!(shown["projects"], json!([]));
+
+    accept(&w, token, "Gus Guest").await;
+    let used = w.anon().get::<Value>(&format!("/invites/{token}")).await.unwrap_err();
+    assert_eq!(used.status(), Some(410));
+}
+
 fn names(s: &Snapshot) -> Vec<String> {
     let mut v: Vec<String> = s.people.values().map(|p| p.name.clone()).collect();
     v.sort();

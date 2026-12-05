@@ -114,13 +114,18 @@ pub fn priority_mark(p: Priority) -> (&'static str, Hsla) {
 
 /// A round avatar with the person's initials, in their color.
 pub fn avatar(p: &PersonRecord, size: f32) -> impl IntoElement {
-    let initials = ob_client::query::initials(&p.name);
+    avatar_of(&p.name, &p.color, p.deactivated, size)
+}
+
+/// An avatar from a name and a color, for someone who isn't a record yet (an invite's sender).
+pub fn avatar_of(name: &str, color: &str, faded: bool, size: f32) -> impl IntoElement {
+    let initials = ob_client::query::initials(name);
     div()
         .flex_none()
         .size(px(size))
         .rounded_full()
-        .bg(named(&p.color))
-        .when(p.deactivated, |d| d.opacity(0.45))
+        .bg(named(color))
+        .when(faded, |d| d.opacity(0.45))
         .text_color(hex(0xffffff))
         .text_size(px(size * 0.42))
         .flex()
@@ -175,13 +180,23 @@ pub type Clickable = gpui_kit::base::ObservedElement<Stateful<gpui_kit::Div>>;
 
 /// A button with the app's own wording (never user text: that goes in through `label`).
 pub fn button(id: impl Into<ElementId>, text: impl Into<SharedString>, look: Look, enabled: bool) -> Clickable {
+    let text: SharedString = text.into();
+    button_frame(id, look, enabled).child(text)
+}
+
+/// A button whose words include user text ("Join Acme Studio"): shown through `label`, so a name
+/// in Arabic reads right.
+pub fn button_label(id: impl Into<ElementId>, text: impl Into<SharedString>, look: Look, enabled: bool) -> Clickable {
+    button_frame(id, look, enabled).child(label(text))
+}
+
+fn button_frame(id: impl Into<ElementId>, look: Look, enabled: bool) -> Clickable {
     let (bg_c, fg, border) = match look {
         Look::Primary => (accent(), hex(0xffffff), accent()),
         Look::Plain => (bg(), ink(), line()),
         Look::Ghost => (Hsla::transparent_black(), ink(), Hsla::transparent_black()),
         Look::Danger => (bg(), red(), line()),
     };
-    let text: SharedString = text.into();
     div()
         .id(id)
         .test_support()
@@ -200,7 +215,6 @@ pub fn button(id: impl Into<ElementId>, text: impl Into<SharedString>, look: Loo
         .text_size(px(13.))
         .when(!enabled, |d| d.opacity(0.45))
         .when(enabled, |d| d.cursor_pointer().hover(|s| s.opacity(0.85)))
-        .child(text)
 }
 
 /// A clickable row (sidebar items, list rows, picker options).

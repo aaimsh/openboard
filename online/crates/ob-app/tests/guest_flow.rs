@@ -28,6 +28,7 @@ use ob_client::calls::SessionRow;
 use ob_client::query;
 use ob_client::store::Conn;
 use ob_sdk::Client;
+use ob_sdk::auth::{InviteInfo, InviteProjectInfo};
 use ob_server::testing::TestServer;
 use ob_shared::access::Level;
 use ob_shared::model::WorkspaceRole;
@@ -149,6 +150,18 @@ impl Desk {
     fn step(&mut self, who: Who) -> Option<Step> {
         let auth = self.auth(who)?;
         Some(self.cx.read(|cx| auth.read(cx).step))
+    }
+
+    /// What the Join step learned from the link: who sent it, to what, and to which projects.
+    fn invite(&mut self, who: Who) -> Option<InviteInfo> {
+        let auth = self.auth(who)?;
+        self.cx.read(|cx| auth.read(cx).invite.as_ref().map(|(_, info)| info.clone()))
+    }
+
+    /// Whose password the reset step sets.
+    fn reset_for(&mut self, who: Who) -> Option<String> {
+        let auth = self.auth(who)?;
+        self.cx.read(|cx| auth.read(cx).reset.as_ref().map(|(_, info)| info.name.clone()))
     }
 
     fn ui(&mut self, who: Who) -> Option<Entity<Ui>> {
@@ -276,6 +289,13 @@ fn a_guest_joins_by_link_sees_only_her_projects_and_follows_every_access_change(
     d.paste_in(Noura, |a| a.link.clone());
     d.click(Noura, "auth-submit");
     d.until("the invite is read", |d| d.step(Noura) == Some(Step::Join));
+    let invite = d.invite(Noura).unwrap();
+    assert_eq!(
+        (invite.invited_by.as_str(), invite.workspace_name.as_str(), invite.role.as_str()),
+        ("Maya Owner", "Acme", "guest")
+    );
+    assert_eq!(invite.projects, [InviteProjectInfo { name: "Website".into(), role: "editor".into() }]);
+    assert!(d.shows(Noura, "join-projects"), "the projects the link gives are listed");
     d.type_in(Noura, |a| a.name.clone(), "نورة الحربي");
     d.type_in(Noura, |a| a.email.clone(), "noura@client.test");
     d.type_in(Noura, |a| a.password.clone(), "noura's long password");
@@ -343,7 +363,9 @@ fn a_guest_joins_by_link_sees_only_her_projects_and_follows_every_access_change(
     d.click(Noura, "auth-link");
     d.paste_in(Noura, |a| a.link.clone());
     d.click(Noura, "auth-submit");
-    assert_eq!(d.step(Noura), Some(Step::Reset));
+    d.until("the reset link is read", |d| d.step(Noura) == Some(Step::Reset));
+    assert_eq!(d.reset_for(Noura).as_deref(), Some("نورة الحربي"), "the link says whose password it sets");
+    assert!(d.shows(Noura, "reset-for"));
     d.type_in(Noura, |a| a.password.clone(), "noura's new password");
     d.click(Noura, "auth-submit");
     d.until("Noura is back", |d| d.live(Noura).is_some());

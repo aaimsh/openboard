@@ -55,8 +55,27 @@ The server makes all of it through its own API, as the person who would do it
 - Offline: stop just the server (`kill $(cat ~/.openboard-online-try/server.pid)`); the app says
   it's offline and holds changes back. `try.sh` starts the server again.
 
-Not in the app yet: members, invites and project access screens (M3), chat (M4), docs (M5), the
-Mac app extras such as the list view and themes (M6), and the `ob` command (M7).
+## What to try (M3)
+
+As Maya (or Omar, the admin):
+
+- Members (Cmd-4): change someone's role, deactivate them and reactivate them, make a reset link.
+- Invite a guest: Invite People (Cmd-Shift-I), pick a project and its role, Create link, Copy.
+  Open a window for the new person, `online/scripts/try.sh open sara@client.test` (any new
+  email), choose "I have an invite or reset link", paste, Continue, and join. The join screen
+  says who invited them and to which projects; they see only those.
+- A project's Members & Access tab (Cmd-Option-4 on it): add the guest to another project or
+  change their role; their window follows within a second or two.
+- Assign them a work item: it shows under Assigned to me (Cmd-2) in their window.
+- Deactivate them: their window goes back to sign-in and says why; their open work items are
+  unassigned. Reactivate them, make a reset link, and paste it in their window: it says whose
+  password it sets.
+- Invites (Cmd-5) and the Audit Log (Cmd-6): every change of access, with who made it.
+- Account (Cmd-, or your name at the bottom of the sidebar): rename yourself, change your
+  password, sign out your other sessions.
+
+Not in the app yet: chat (M4), docs (M5), the Mac app extras such as the list view and themes
+(M6), and the `ob` command (M7).
 
 ## Settings
 

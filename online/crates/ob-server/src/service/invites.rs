@@ -193,11 +193,30 @@ async fn usable_invite(conn: &mut sqlx::PgConnection, token: &str, lock: bool) -
     })
 }
 
-/// What the Join screen shows before someone accepts.
+/// What the Join screen shows before someone accepts: who invited them (and their avatar's
+/// colour), to which workspace, as what, and to which projects in which role, in the sidebar's
+/// order.
 pub async fn show(State(state): State<AppState>, Path(token): Path<String>) -> ApiResult<Json<serde_json::Value>> {
     let mut conn = state.pool.acquire().await?;
-    let (_, _, role, workspace, inviter, _) = usable_invite(&mut conn, &token, false).await?;
-    Ok(Json(json!({ "workspace_name": workspace, "role": role, "invited_by": inviter })))
+    let (invite_id, _, role, workspace, inviter, inviter_id) = usable_invite(&mut conn, &token, false).await?;
+    let color: String =
+        sqlx::query_scalar("SELECT color FROM app_user WHERE id = $1").bind(inviter_id).fetch_one(&mut *conn).await?;
+    let projects: Vec<(String, String)> = sqlx::query_as(
+        "SELECT p.name, ip.role FROM invite_project ip JOIN project p ON p.id = ip.project_id
+         WHERE ip.invite_id = $1 ORDER BY p.position",
+    )
+    .bind(invite_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let projects: Vec<serde_json::Value> =
+        projects.into_iter().map(|(name, role)| json!({ "name": name, "role": role })).collect();
+    Ok(Json(json!({
+        "workspace_name": workspace,
+        "role": role,
+        "invited_by": inviter,
+        "invited_by_color": color,
+        "projects": projects,
+    })))
 }
 
 #[derive(Deserialize)]

@@ -422,6 +422,25 @@ pub struct ResetBody {
     pub device: String,
 }
 
+fn link_used() -> ApiError {
+    ApiError::new(StatusCode::GONE, "link_used", "This link was used or has expired. Ask an admin for a new one.")
+}
+
+/// What the reset screen shows before the link is used: whose password it sets.
+pub async fn show_reset(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let name: Option<String> = sqlx::query_scalar(
+        "SELECT u.name FROM password_reset r JOIN app_user u ON u.id = r.user_id
+         WHERE r.token_hash = $1 AND r.used_at IS NULL AND r.expires_at > now()",
+    )
+    .bind(token_hash(&token))
+    .fetch_optional(&state.pool)
+    .await?;
+    Ok(Json(json!({ "name": name.ok_or_else(link_used)? })))
+}
+
 /// Uses a reset link: sets the password, signs out every session, and signs in here.
 pub async fn use_reset(
     State(state): State<AppState>,
@@ -438,9 +457,7 @@ pub async fn use_reset(
     .bind(token_hash(&token))
     .fetch_optional(&mut *tx)
     .await?;
-    let user_id = user_id.ok_or_else(|| {
-        ApiError::new(StatusCode::GONE, "link_used", "This link was used or has expired. Ask an admin for a new one.")
-    })?;
+    let user_id = user_id.ok_or_else(link_used)?;
     sqlx::query("UPDATE app_user SET password_hash = $2 WHERE id = $1")
         .bind(user_id)
         .bind(hash)

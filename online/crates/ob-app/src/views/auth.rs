@@ -9,12 +9,12 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use ob_sdk::auth::{InviteInfo, LinkToken, SignedIn, parse_link};
+use ob_sdk::auth::{InviteInfo, LinkToken, ResetInfo, SignedIn, parse_link};
 use ob_sdk::{Client, SdkError};
 
-use super::style::{self, Look, button};
+use super::style::{self, Look};
 use crate::net::runtime;
-use crate::text::{field, label};
+use crate::text::{field, label, wrapped};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -43,8 +43,10 @@ pub struct AuthView {
     pub link: Entity<InputState>,
     /// The server named by a pasted link, which wins over the field.
     link_server: Option<String>,
-    invite: Option<(String, InviteInfo)>,
-    reset: Option<String>,
+    /// The invite a pasted link names, with its token, once the server described it.
+    pub invite: Option<(String, InviteInfo)>,
+    /// The reset link's token and whose password it sets.
+    pub reset: Option<(String, ResetInfo)>,
     pub error: Option<String>,
     /// Why this screen came back (the server ended the session), until the person acts.
     pub notice: Option<String>,
@@ -79,8 +81,8 @@ impl AuthView {
             step: Step::SignIn,
             server: input("board.example.com", server, false),
             email: input("you@example.com", email, false),
-            password: input("Password (at least 10 characters)", String::new(), true),
-            name: input("Your name", String::new(), false),
+            password: input("Password", String::new(), true),
+            name: input("Name", String::new(), false),
             workspace: input("Workspace name", String::new(), false),
             setup_token: input("Setup token (from the server log)", String::new(), false),
             link: input("https://board.example.com/join#…", String::new(), false),
@@ -178,7 +180,7 @@ impl AuthView {
                 self.call(cx, move |c| async move { c.accept_invite(&token, &name, &email, &password).await });
             }
             Step::Reset => {
-                let Some(token) = self.reset.clone() else { return };
+                let Some((token, _)) = self.reset.clone() else { return };
                 self.call(cx, move |c| async move { c.use_reset(&token, &password).await });
             }
         }
@@ -192,39 +194,44 @@ impl AuthView {
         };
         self.link_server = link_server;
         self.error = None;
-        match token {
-            LinkToken::Reset(t) => {
-                self.step = Step::Reset;
-                self.reset = Some(t);
-                cx.notify();
+        // Both links are checked before their step shows: who sent it and to what, or whose
+        // password it sets. A used or expired link says so here.
+        let server = self.server(cx);
+        let client = Client::new(server.clone());
+        let future = async move {
+            match token {
+                LinkToken::Invite(t) => client.invite(&t).await.map(|info| Preview::Join(t, info)),
+                LinkToken::Reset(t) => client.reset_info(&t).await.map(|info| Preview::Reset(t, info)),
             }
-            LinkToken::Invite(t) => {
-                let server = self.server(cx);
-                let client = Client::new(server.clone());
-                self.busy = true;
-                let me = cx.entity().downgrade();
-                let token = t.clone();
-                runtime::spawn(cx, async move { client.invite(&token).await }, move |result, cx| {
-                    let Some(me) = me.upgrade() else { return };
-                    me.update(cx, |this, cx| {
-                        this.busy = false;
-                        match result {
-                            Ok(info) => {
-                                this.step = Step::Join;
-                                this.invite = Some((t, info));
-                            }
-                            Err(e) if e.status() == Some(404) => {
-                                this.error = Some("This invite link no longer works: it was used, revoked or has expired. Ask an admin for a new one.".into())
-                            }
-                            Err(e) => this.error = Some(message(&e, &server)),
-                        }
-                        cx.notify();
-                    });
-                });
+        };
+        self.busy = true;
+        let me = cx.entity().downgrade();
+        runtime::spawn(cx, future, move |result, cx| {
+            let Some(me) = me.upgrade() else { return };
+            me.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok(Preview::Join(token, info)) => {
+                        this.step = Step::Join;
+                        this.invite = Some((token, info));
+                    }
+                    Ok(Preview::Reset(token, info)) => {
+                        this.step = Step::Reset;
+                        this.reset = Some((token, info));
+                    }
+                    Err(e) => this.error = Some(message(&e, &server)),
+                }
                 cx.notify();
-            }
-        }
+            });
+        });
+        cx.notify();
     }
+}
+
+/// What a pasted link leads to, with its token.
+enum Preview {
+    Join(String, InviteInfo),
+    Reset(String, ResetInfo),
 }
 
 fn labelled(name: &'static str, input: &Entity<InputState>) -> gpui_kit::Div {
@@ -244,7 +251,7 @@ impl Render for AuthView {
                 .on_click(cx.listener(move |this, _, _, cx| this.go(step, cx)))
         };
         let back = link("auth-back", "Back to sign in", Step::SignIn, cx);
-        let mut form = div().w(px(400.)).flex().flex_col().gap_3().when_some(self.notice.clone(), |d, n| {
+        let mut form = div().w(px(420.)).flex().flex_col().gap_3().when_some(self.notice.clone(), |d, n| {
             d.child(
                 div()
                     .id("auth-notice")
@@ -257,10 +264,10 @@ impl Render for AuthView {
                     .child(n),
             )
         });
-        let main_label;
+        let main_label: String;
         match self.step {
             Step::SignIn => {
-                main_label = "Sign in";
+                main_label = "Sign in".into();
                 form = form
                     .child(
                         div()
@@ -276,7 +283,7 @@ impl Render for AuthView {
                     .child(labelled("Password", &self.password));
             }
             Step::Link => {
-                main_label = "Continue";
+                main_label = "Continue".into();
                 form = form
                     .child(div().text_size(px(24.)).font_weight(gpui_kit::FontWeight::SEMIBOLD).child("Use a link"))
                     .child(style::note("Paste the invite link or password reset link someone gave you."))
@@ -284,36 +291,65 @@ impl Render for AuthView {
                     .child(labelled("Server (if the link has none)", &self.server));
             }
             Step::Join => {
-                main_label = "Join";
-                let (role, by, ws) = self
-                    .invite
-                    .as_ref()
-                    .map(|(_, i)| (i.role.clone(), i.invited_by.clone(), i.workspace_name.clone()))
-                    .unwrap_or_default();
-                form = form
+                let Some((_, info)) = &self.invite else { return div().into_any_element() };
+                main_label = format!("Join {}", info.workspace_name);
+                let guest = info.role == "guest";
+                // As the prototype: the sender's avatar, "… invited you to" and the workspace in bold.
+                let header = div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(style::avatar_of(&info.invited_by, &info.invited_by_color, false, 30.))
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
-                            .gap_1()
-                            .child(label(by))
-                            .child(style::note("invited you to"))
-                            .child(label(ws)),
-                    )
-                    .child(div().text_size(px(24.)).font_weight(gpui_kit::FontWeight::SEMIBOLD).child(
-                        if role == "guest" { "Join as a guest".to_string() } else { format!("Join as a {role}") },
-                    ))
-                    .when(role == "guest", |d| {
-                        d.child(style::note(
-                            "As a guest you see only the projects you were added to and the people on them.",
-                        ))
+                            .items_center()
+                            .gap_x(px(4.))
+                            .min_w(px(0.))
+                            .text_color(style::mute())
+                            .child(label(info.invited_by.clone()))
+                            .child("invited you to")
+                            .child(
+                                div()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .child(label(info.workspace_name.clone())),
+                            ),
+                    );
+                let projects = div().id("join-projects").test_support().flex().flex_col().gap_1().pl(px(6.)).children(
+                    info.projects.iter().map(|p| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().text_color(style::mute()).child("•"))
+                            .child(label(p.name.clone()))
+                            .child(style::tag("", p.role.clone()))
+                    }),
+                );
+                form = form
+                    .child(header)
+                    .child(div().text_size(px(24.)).font_weight(gpui_kit::FontWeight::SEMIBOLD).child(if guest {
+                        "Join as a guest".to_string()
+                    } else {
+                        format!("Join as a {}", info.role)
+                    }))
+                    .when(!info.projects.is_empty(), |d| {
+                        // Channels join this sentence with chat (M4).
+                        d.child(style::note(if guest {
+                            "You will see only these projects and the people on them:"
+                        } else {
+                            "You are also added to:"
+                        }))
+                        .child(projects)
                     })
                     .child(labelled("Your name", &self.name))
                     .child(labelled("Email", &self.email))
                     .child(labelled("Password (at least 10 characters)", &self.password));
             }
             Step::Reset => {
-                main_label = "Save and sign in";
+                let Some((_, info)) = &self.reset else { return div().into_any_element() };
+                main_label = "Save and sign in".into();
                 form = form
                     .child(
                         div()
@@ -321,13 +357,16 @@ impl Render for AuthView {
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .child("Choose a new password"),
                     )
-                    .child(style::note(
-                        "This link works once and for 24 hours. Every other session of yours is signed out.",
+                    .child(div().id("reset-for").test_support().text_size(px(12.)).text_color(style::mute()).child(
+                        wrapped(format!(
+                            "For {}. This link works once and for 24 hours. Your other sessions are signed out.",
+                            info.name
+                        )),
                     ))
-                    .child(labelled("New password", &self.password));
+                    .child(labelled("New password (at least 10 characters)", &self.password));
             }
             Step::Setup => {
-                main_label = "Create workspace";
+                main_label = "Create workspace".into();
                 form = form
                     .child(
                         div()
@@ -349,8 +388,13 @@ impl Render for AuthView {
                 d.child(div().id("auth-error").text_size(px(13.)).text_color(style::red()).child(label(e)))
             })
             .child(
-                button("auth-submit", if self.busy { "Working…" } else { main_label }, Look::Primary, !self.busy)
-                    .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
+                style::button_label(
+                    "auth-submit",
+                    if self.busy { "Working…".to_string() } else { main_label },
+                    Look::Primary,
+                    !self.busy,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
             );
         form = match self.step {
             Step::SignIn => form
@@ -366,19 +410,31 @@ impl Render for AuthView {
                 ),
             _ => form.child(back),
         };
+        // As the prototype: a card in the middle of the window, which scrolls when it is taller.
         div()
             .id("auth")
             .test_support()
             .size_full()
             .overflow_y_scroll()
             .flex()
-            .justify_center()
-            .pt(px(80.))
+            .flex_col()
+            .items_center()
             .bg(style::bg())
             .text_color(style::ink())
             .font_family(crate::text::fonts::FAMILY)
             .text_size(px(14.))
-            .child(form)
+            .child(div().flex_1().min_h(px(24.)))
+            .child(
+                form.flex_none()
+                    .p(px(28.))
+                    .border_1()
+                    .border_color(style::line())
+                    .rounded(px(16.))
+                    .bg(style::panel())
+                    .shadow_lg(),
+            )
+            .child(div().flex_1().min_h(px(24.)))
+            .into_any_element()
     }
 }
 

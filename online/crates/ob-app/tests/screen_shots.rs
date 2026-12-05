@@ -10,9 +10,11 @@ use gpui_kit::{AppContext, HeadlessAppContext, base::Root, px, size};
 use ob_app::state::nav::{Tab, View};
 use ob_app::state::overlay::Overlay;
 use ob_app::state::ui::Ui;
+use ob_app::views::auth::{AuthView, Step};
 use ob_app::views::shell::Shell;
 use ob_client::fixtures::*;
 use ob_client::store::{Conn, Update};
+use ob_sdk::auth::{InviteInfo, InviteProjectInfo, ResetInfo};
 use ob_shared::model::{Priority, ProjectRole, TaskKind, WorkspaceRole};
 use ob_shared::records::{InviteProjectRecord, InviteRecord, ProjectMemberRecord, Snapshot};
 
@@ -190,5 +192,76 @@ fn account() {
             { "id": uid(71), "label": "Mac · OpenBoard Online 0.1", "created_at": t0(), "last_used_at": t0() - chrono::Duration::days(2), "current": false },
         ]);
         ui.receive(ob_client::store::Update::Answer { id: 1, result: Ok(sessions) }, t0());
+    });
+}
+
+/// The sign-in window at one of its steps, as `prep` sets it.
+fn shoot_auth(name: &str, prep: impl FnOnce(&mut AuthView) + 'static) {
+    if cfg!(target_os = "windows") {
+        eprintln!("skipped: no headless renderer on Windows");
+        return;
+    }
+    let text_system = common::platform_text_system();
+    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(gpui_kit::assets::Assets), || {
+        gpui_kit::platform::current_headless_renderer()
+    });
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        ob_app::text::init(cx);
+    });
+    let window = cx
+        .open_window(size(px(1360.), px(820.)), move |window, cx| {
+            let auth = cx.new(|cx| {
+                let mut auth = AuthView::new("https://board.acme.test".into(), "sara@client.test".into(), window, cx);
+                prep(&mut auth);
+                auth
+            });
+            cx.new(|cx| Root::new(auth, window, cx))
+        })
+        .expect("window");
+    cx.run_until_parked();
+    let _ = cx.capture_screenshot(window.into());
+    cx.run_until_parked();
+    let image = cx.capture_screenshot(window.into()).expect("screenshot (is a renderer available?)");
+    let dir = shots_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}-{}.png", std::env::consts::OS));
+    image.save(&path).unwrap();
+    eprintln!("saved {}", path.display());
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn sign_in() {
+    shoot_auth("m3-sign-in", |_| {});
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn join_as_a_guest() {
+    shoot_auth("m3-join", |auth| {
+        auth.step = Step::Join;
+        auth.invite = Some((
+            "k3Fz9Q".into(),
+            InviteInfo {
+                workspace_name: "Acme Studio".into(),
+                role: "guest".into(),
+                invited_by: "Maya Chen".into(),
+                invited_by_color: "indigo".into(),
+                projects: vec![
+                    InviteProjectInfo { name: "Personal Website".into(), role: "editor".into() },
+                    InviteProjectInfo { name: "ترجمة الموقع".into(), role: "viewer".into() },
+                ],
+            },
+        ));
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn reset_password() {
+    shoot_auth("m3-reset", |auth| {
+        auth.step = Step::Reset;
+        auth.reset = Some(("Qm9vZDNkYXk".into(), ResetInfo { name: "نورة الحربي".into() }));
     });
 }
