@@ -91,6 +91,18 @@ fn clicking_a_card_opens_its_sheet_and_escape_closes_it() {
     assert!(!s.shows("task-sheet"));
 }
 
+/// The scrim takes a click outside the sheet: it closes the sheet and nothing under it is clicked
+/// too (it used to reach the sidebar under it as well).
+#[test]
+fn a_click_outside_a_sheet_closes_it_and_reaches_nothing_under_it() {
+    let mut s = board(OWNER);
+    s.click(&id("card", 12));
+    assert_eq!(s.overlay(), Some(Overlay::Task(uid(12))));
+    s.click("nav-settings");
+    assert_eq!(s.overlay(), None);
+    assert_eq!(s.view(), View::Project { id: uid(WEB), tab: Tab::Board }, "the click stopped at the scrim");
+}
+
 #[test]
 fn the_sheet_changes_priority_through_its_picker() {
     let mut s = board(OWNER);

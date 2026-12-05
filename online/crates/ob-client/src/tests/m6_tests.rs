@@ -327,6 +327,25 @@ fn a_projects_look_and_key_change_at_once_and_only_what_changed_is_sent() {
 }
 
 #[test]
+fn a_new_project_shows_the_servers_look_at_once_its_icon_and_the_default_theme() {
+    let mut s = live_with(world(OWNER));
+    let id = uuid::Uuid::new_v4();
+    let new = crate::ops::NewProject {
+        id,
+        name: "Mobile".into(),
+        key: String::new(),
+        visibility: ob_shared::model::Visibility::Open,
+        color: "teal".into(),
+    };
+    s.begin(Op::CreateProject(new), t0()).unwrap();
+    let p = &s.shown().unwrap().projects[&id];
+    assert_eq!(p.icon, ob_shared::model::DEFAULT_PROJECT_ICON);
+    // As the server makes it: no colors (the project color shows), Auto, the default intensity.
+    let theme = Theme { intensity: ob_shared::model::DEFAULT_THEME_INTENSITY, ..Theme::default() };
+    assert_eq!(p.theme, theme);
+}
+
+#[test]
 fn an_import_goes_to_the_workspace_with_its_mode_and_who_sees_new_projects() {
     let file = json!({ "format": "openboard", "version": 8, "projects": [] });
     let call = Call::Import { mode: ImportMode::Replace, visibility: Visibility::Private, file: file.clone() };

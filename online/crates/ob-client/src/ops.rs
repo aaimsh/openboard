@@ -672,7 +672,8 @@ impl Op {
                         notes: String::new(),
                         icon: ob_shared::model::DEFAULT_PROJECT_ICON.into(),
                         color: p.color.clone(),
-                        theme: Theme::default(),
+                        // The server's: no colors, Auto, the default intensity.
+                        theme: Theme { intensity: ob_shared::model::DEFAULT_THEME_INTENSITY, ..Theme::default() },
                         visibility: p.visibility,
                         position,
                         created_at: now,

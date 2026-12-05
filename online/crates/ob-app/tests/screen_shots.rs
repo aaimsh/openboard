@@ -21,8 +21,8 @@ use ob_client::query::DoneWindow;
 use ob_client::store::{Cmd, Conn, Update};
 use ob_sdk::auth::{InviteInfo, InviteProjectInfo, ResetInfo};
 use ob_shared::chat::person_mention;
-use ob_shared::model::{Priority, ProjectRole, TaskKind, WorkspaceRole};
-use ob_shared::records::{InviteProjectRecord, InviteRecord, MessageRecord, ProjectMemberRecord, Snapshot};
+use ob_shared::model::{Priority, ProjectRole, TaskKind, ThemeMode, WorkspaceRole};
+use ob_shared::records::{InviteProjectRecord, InviteRecord, MessageRecord, ProjectMemberRecord, Snapshot, Theme};
 use ob_shared::wire::Live;
 
 fn shots_dir() -> std::path::PathBuf {
@@ -656,5 +656,77 @@ fn board_as_a_list() {
     shoot_with("m6-list", View::Project { id: uid(WEB), tab: Tab::Board }, None, |ui| {
         ui.settings.layout = Layout::List;
         ui.settings.done_window = DoneWindow::Month;
+    });
+}
+
+// --- M6: the Overview, Project Settings, the icon picker, the theme editor, themes ---
+
+/// WEB with a description, an icon and a three-color theme with grain.
+fn themed(ui: &mut Ui, icon: &str, theme: Theme) {
+    let mut snap = ui.store.shown().cloned().expect("loaded");
+    let web = snap.projects.get_mut(&uid(WEB)).unwrap();
+    web.icon = icon.into();
+    web.theme = theme;
+    web.notes = "The public website, in English and Arabic: الموقع العام بالعربية والإنجليزية.".into();
+    ui.receive(Update::Snapshot(Box::new(snap)), t0());
+}
+
+fn three_colors() -> Theme {
+    Theme {
+        colors: vec!["#6E5BF0".into(), "#C45BD8".into(), "#F76B15".into()],
+        mode: ThemeMode::Auto,
+        intensity: 60,
+        grain: 40,
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn overview() {
+    shoot_with("m6-overview", View::Project { id: uid(WEB), tab: Tab::Overview }, None, |ui| {
+        themed(ui, "hammer.fill", three_colors());
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn project_settings() {
+    shoot_with(
+        "m6-project-settings",
+        View::Project { id: uid(WEB), tab: Tab::Board },
+        Some(Overlay::ProjectSettings(uid(WEB))),
+        |ui| themed(ui, "hammer.fill", three_colors()),
+    );
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn icon_picker_on_emoji() {
+    shoot_with(
+        "m6-icon-picker",
+        View::Project { id: uid(WEB), tab: Tab::Board },
+        Some(Overlay::ProjectIcon(uid(WEB))),
+        |ui| themed(ui, "🚀", three_colors()),
+    );
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn theme_editor() {
+    shoot_with(
+        "m6-theme-editor",
+        View::Project { id: uid(WEB), tab: Tab::Board },
+        Some(Overlay::Theme(uid(WEB))),
+        |ui| themed(ui, "🚀", three_colors()),
+    );
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn dark_themed_sidebar_in_a_light_window() {
+    shoot_with("m6-theme-dark-sidebar", View::Project { id: uid(WEB), tab: Tab::Board }, None, |ui| {
+        let theme =
+            Theme { colors: vec!["#12A594".into(), "#0090FF".into()], mode: ThemeMode::Dark, intensity: 80, grain: 70 };
+        themed(ui, "leaf.fill", theme);
     });
 }

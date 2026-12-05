@@ -3,9 +3,11 @@
 //! `ThemeBackground`: a light or dark base, the colors from top to bottom, and grain).
 use std::sync::{Arc, OnceLock};
 
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
-    AnyElement, App, Background, Bounds, Corners, Hsla, Image, ImageFormat, IntoElement, ParentElement, Pixels, Rgba,
-    Styled, Window, canvas, div, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px, size, svg,
+    AnyElement, App, Background, Bounds, Corners, Hsla, Image, ImageFormat, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Rgba, Styled, Window, canvas, div, linear_color_stop, linear_gradient, point,
+    prelude::FluentBuilder as _, px, size, svg,
 };
 use ob_shared::model::ThemeMode;
 use ob_shared::records::{ProjectRecord, Theme};
@@ -142,6 +144,8 @@ pub fn layers(t: &Tint, wash: bool, dark: bool) -> AnyElement {
     let (base, base_opacity) = t.base(dark);
     let grain = t.grain_opacity(wash, dark);
     div()
+        .id(if wash { "theme-tint-window" } else { "theme-tint-sidebar" })
+        .test_support()
         .absolute()
         .inset_0()
         .overflow_hidden()

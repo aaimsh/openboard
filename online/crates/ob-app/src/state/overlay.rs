@@ -58,6 +58,19 @@ pub enum Overlay {
     },
     /// Where a page goes: the top of its place, or under another of its pages.
     MoveDoc(Uuid),
+    /// A project's name, key, notes and icon.
+    ProjectSettings(Uuid),
+    /// A project's icon picker, under its icon in the project's header: each pick is saved.
+    ProjectIcon(Uuid),
+    /// The theme editor beside the sidebar: each change shows at once and is saved on closing.
+    Theme(Uuid),
+}
+
+impl Overlay {
+    /// Opens over a window that isn't dimmed, so what it changes shows (the Mac app's popovers).
+    pub fn is_popover(&self) -> bool {
+        matches!(self, Overlay::ProjectIcon(_) | Overlay::Theme(_))
+    }
 }
 
 #[derive(Debug, Default)]

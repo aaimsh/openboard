@@ -236,6 +236,24 @@ pub fn tab(shell: &mut Shell, snap: &Snapshot, project: Uuid, writable: bool, cx
         style::note("Only people who manage this project can change access.").mt_3().into_any_element()
     };
 
+    // Archiving, last, as in the prototype: for those who manage the project.
+    let archived = p.archived_at.is_some();
+    let archive = can.then(|| {
+        div().mt(px(18.)).flex().child(
+            button(
+                "project-archive",
+                if archived { "Unarchive project" } else { "Archive project" },
+                Look::Plain,
+                true,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let op =
+                    if archived { Op::UnarchiveProject { id: project } } else { Op::ArchiveProject { id: project } };
+                this.change(op, cx);
+            })),
+        )
+    });
+
     div()
         .id("access")
         .test_support()
@@ -249,6 +267,7 @@ pub fn tab(shell: &mut Shell, snap: &Snapshot, project: Uuid, writable: bool, cx
         .child(style::heading("People and what they can do").mt_3())
         .children(rows)
         .child(footer)
+        .children(archive)
         .into_any_element()
 }
 

@@ -26,6 +26,9 @@ gpui_kit::actions!(
         ShowAccount,
         ShowSettings,
         ToggleLayout,
+        ShowProjectSettings,
+        ChangeIcon,
+        EditTheme,
         TogglePin,
         ArchiveTask,
         NewChannel,
@@ -48,17 +51,19 @@ pub enum MenuName {
     File,
     Go,
     View,
+    Project,
     WorkItem,
     Channel,
     Page,
 }
 
 impl MenuName {
-    pub const ALL: [MenuName; 7] = [
+    pub const ALL: [MenuName; 8] = [
         MenuName::App,
         MenuName::File,
         MenuName::Go,
         MenuName::View,
+        MenuName::Project,
         MenuName::WorkItem,
         MenuName::Channel,
         MenuName::Page,
@@ -70,6 +75,7 @@ impl MenuName {
             MenuName::File => "File",
             MenuName::Go => "Go",
             MenuName::View => "View",
+            MenuName::Project => "Project",
             MenuName::WorkItem => "Work Item",
             MenuName::Channel => "Channel",
             MenuName::Page => "Page",
@@ -119,6 +125,9 @@ pub const COMMANDS: &[Command] = &[
     cmd!("Members & Access", "alt-secondary-6", View, ShowAccess, true),
     cmd!("Kanban or List", "alt-secondary-l", View, ToggleLayout, true),
     cmd!("Close", "escape", View, CloseOverlay, false),
+    cmd!("Project Settings…", "alt-secondary-e", Project, ShowProjectSettings, true),
+    cmd!("Change Icon…", "alt-secondary-i", Project, ChangeIcon, true),
+    cmd!("Edit Theme…", "secondary-shift-t", Project, EditTheme, true),
     cmd!("Pin or Unpin Work Item", "secondary-shift-p", WorkItem, TogglePin, true),
     cmd!("Archive or Restore Work Item", "secondary-shift-a", WorkItem, ArchiveTask, true),
     cmd!("Channel Members…", "secondary-shift-u", Channel, ShowChannelMembers, true),

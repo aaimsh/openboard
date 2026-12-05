@@ -5,9 +5,10 @@ use chrono::{Local, NaiveDate, Utc};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Entity, EventEmitter, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Render, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
+    ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder as _,
+    px,
 };
-use ob_client::ops::Op;
+use ob_client::ops::{Op, ProjectPatch};
 use ob_client::query;
 use ob_client::store::Conn;
 use ob_sdk::Client;
@@ -21,13 +22,16 @@ use super::actions::*;
 use super::chat::{ChannelPane, Reader};
 use super::chat_sheets::{EditChannelSheet, NewChannelSheet};
 use super::docs::PagePane;
+use super::icon_picker::{IconPicker, Picked};
 use super::invite::InviteSheet;
 use super::new_project::NewProjectSheet;
 use super::new_task::NewTaskSheet;
 use super::palette::Palette;
 use super::people::AccountInputs;
+use super::project_settings::ProjectSettingsSheet;
 use super::style::{self, Look, button};
 use super::task_sheet::TaskSheet;
+use super::theme_editor::ThemeEditor;
 use super::{chat_sheets, content, docs, look, people, project, settings, sidebar};
 use crate::state::nav::{Tab, View};
 use crate::state::overlay::Overlay;
@@ -79,6 +83,11 @@ pub struct Shell {
     invite: Option<Entity<InviteSheet>>,
     new_channel: Option<Entity<NewChannelSheet>>,
     edit_channel: Option<Entity<EditChannelSheet>>,
+    pub project_settings: Option<Entity<ProjectSettingsSheet>>,
+    /// Change Icon's picker and the project it is for; each pick is saved.
+    pub icon_picker: Option<(Uuid, Entity<IconPicker>)>,
+    icon_picked: Option<Subscription>,
+    pub theme_editor: Option<Entity<ThemeEditor>>,
     /// The open channel or direct message.
     pub chat: Option<Entity<ChannelPane>>,
     /// The open page.
@@ -110,6 +119,10 @@ impl Shell {
             invite: None,
             new_channel: None,
             edit_channel: None,
+            project_settings: None,
+            icon_picker: None,
+            icon_picked: None,
+            theme_editor: None,
             chat: None,
             page: None,
             watching_activation: false,
@@ -137,6 +150,10 @@ impl Shell {
         // The Account screen's fields start afresh each time it opens.
         self.account = None;
         self.ui.update(cx, |ui, cx| {
+            // A popover belongs to the page it opened on (the theme editor saves as it closes).
+            if ui.overlays.current().is_some_and(Overlay::is_popover) {
+                ui.overlays.close();
+            }
             ui.go(view);
             cx.notify();
         });
@@ -270,6 +287,98 @@ impl Shell {
             Some(id) => self.go(View::Project { id, tab }, cx),
             None => self.toast("Open a project first.", cx),
         }
+    }
+
+    /// The project the Project menu acts on: the one in view, on its tabs or one of its pages.
+    fn menu_project(&self, cx: &App) -> Option<Uuid> {
+        self.ui.read(cx).tinting_project().map(|p| p.id)
+    }
+
+    /// Whether the person can change the project's name, key, icon and theme now; why not if not.
+    fn can_manage(&self, project: Uuid, cx: &App) -> Result<(), &'static str> {
+        let ui = self.ui.read(cx);
+        let Some(snap) = ui.store.shown() else { return Err("Still loading.") };
+        if !ui.store.writable() {
+            return Err("Offline: nothing can be changed until the connection is back.");
+        }
+        // Managers keep manage on an archived project (to unarchive it), so its look too.
+        if query::level(snap, project) >= Level::Manage {
+            Ok(())
+        } else {
+            Err("Only the project's managers can change its settings.")
+        }
+    }
+
+    /// Runs `f` on the project in view, or says why it can't.
+    fn on_menu_project(&mut self, f: fn(&mut Self, Uuid, &mut Context<Self>), cx: &mut Context<Self>) {
+        match self.menu_project(cx) {
+            Some(id) => f(self, id, cx),
+            None => self.toast("Open a project first.", cx),
+        }
+    }
+
+    pub fn project_settings_of(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        match self.can_manage(id, cx) {
+            Ok(()) => self.open(Overlay::ProjectSettings(id), cx),
+            Err(why) => self.toast(why, cx),
+        }
+    }
+
+    /// Change Icon: the picker under the project's icon in its header (from one of its pages, on
+    /// its board first, as the Mac app brings the project forward).
+    pub fn change_icon_of(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        if let Err(why) = self.can_manage(id, cx) {
+            self.toast(why, cx);
+            return;
+        }
+        if !matches!(self.ui.read(cx).view(), View::Project { id: shown, .. } if shown == id) {
+            self.go(View::Project { id, tab: Tab::Board }, cx);
+        }
+        self.open(Overlay::ProjectIcon(id), cx);
+    }
+
+    /// Edit Theme: the editor beside the sidebar, over the project's own window.
+    pub fn edit_theme_of(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        if let Err(why) = self.can_manage(id, cx) {
+            self.toast(why, cx);
+            return;
+        }
+        if self.menu_project(cx) != Some(id) {
+            self.go(View::Project { id, tab: Tab::Board }, cx);
+        }
+        self.open(Overlay::Theme(id), cx);
+    }
+
+    /// A pick in Change Icon, saved at once.
+    fn set_icon(&mut self, id: Uuid, icon: String, cx: &mut Context<Self>) {
+        let same = self.ui.read(cx).store.shown().and_then(|s| s.projects.get(&id)).is_some_and(|p| p.icon == icon);
+        if !same {
+            self.change(
+                Op::UpdateProject { id, patch: ProjectPatch { icon: Some(icon), ..ProjectPatch::default() } },
+                cx,
+            );
+        }
+    }
+
+    /// Lets the theme editor go, saving its theme when it differs from the project's, and stops
+    /// showing its preview.
+    fn leave_theme_editor(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.theme_editor.take() else { return };
+        let (id, theme) = {
+            let e = editor.read(cx);
+            (e.project, e.draft.theme())
+        };
+        let stored = self.ui.read(cx).store.shown().and_then(|s| s.projects.get(&id)).map(|p| p.theme.clone());
+        if stored.is_some_and(|t| t != theme) {
+            self.change(
+                Op::UpdateProject { id, patch: ProjectPatch { theme: Some(theme), ..ProjectPatch::default() } },
+                cx,
+            );
+        }
+        self.ui.update(cx, |ui, cx| {
+            ui.theme_preview = None;
+            cx.notify();
+        });
     }
 
     pub fn toggle_pin(&mut self, task: Uuid, cx: &mut Context<Self>) {
@@ -643,6 +752,47 @@ impl Shell {
             }
             _ => self.edit_channel = None,
         }
+        match &current {
+            Some(Overlay::ProjectSettings(id)) => {
+                if self.project_settings.as_ref().is_none_or(|s| s.read(cx).project != *id) {
+                    let shell = cx.entity();
+                    let ui = self.ui.clone();
+                    let id = *id;
+                    let sheet = cx.new(|cx| ProjectSettingsSheet::new(shell, ui, id, window, cx));
+                    sheet.update(cx, |s, cx| s.focus(window, cx));
+                    self.project_settings = Some(sheet);
+                }
+            }
+            _ => self.project_settings = None,
+        }
+        match &current {
+            Some(Overlay::ProjectIcon(id)) => {
+                if self.icon_picker.as_ref().is_none_or(|(p, _)| p != id) {
+                    let id = *id;
+                    let icon = self.ui.read(cx).store.shown().and_then(|s| s.projects.get(&id)).map(|p| p.icon.clone());
+                    let picker = cx.new(|cx| IconPicker::new(icon.unwrap_or_default(), window, cx));
+                    let picked =
+                        cx.subscribe(&picker, move |this, _, ev: &Picked, cx| this.set_icon(id, ev.0.clone(), cx));
+                    self.icon_picker = Some((id, picker));
+                    self.icon_picked = Some(picked);
+                }
+            }
+            _ => {
+                self.icon_picker = None;
+                self.icon_picked = None;
+            }
+        }
+        match &current {
+            Some(Overlay::Theme(id)) => {
+                if self.theme_editor.as_ref().is_none_or(|e| e.read(cx).project != *id) {
+                    self.leave_theme_editor(cx);
+                    let ui = self.ui.clone();
+                    let id = *id;
+                    self.theme_editor = Some(cx.new(|cx| ThemeEditor::new(ui, id, cx)));
+                }
+            }
+            _ => self.leave_theme_editor(cx),
+        }
     }
 
     fn render_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -689,10 +839,24 @@ impl Shell {
                 let snap = self.ui.read(cx).store.shown()?.clone();
                 docs::move_page(&snap, doc, cx)
             }
+            Overlay::ProjectSettings(_) => self.project_settings.clone()?.into_any_element(),
+            // Under the project's icon, drawn by its header; beside the sidebar when the page isn't
+            // in view.
+            Overlay::ProjectIcon(id) => {
+                let in_header = matches!(self.ui.read(cx).view(), View::Project { id: shown, .. } if shown == id);
+                let picker = self.icon_picker.as_ref().map(|(_, p)| p.clone())?;
+                return Some(popover_catcher((!in_header).then(|| icon_popover(picker)), cx));
+            }
+            Overlay::Theme(_) => {
+                let editor = self.theme_editor.clone()?.into_any_element();
+                return Some(popover_catcher(Some(editor), cx));
+            }
         };
+        // The scrim takes every click outside the sheet: nothing under it is clicked as well.
         let scrim = div()
             .id("scrim")
             .test_support()
+            .occlude()
             .absolute()
             .inset_0()
             .bg(gpui_kit::hsla(0., 0., 0., 0.28))
@@ -821,6 +985,45 @@ impl Shell {
     }
 }
 
+/// What a popover opens over: nothing dimmed, and a click outside it closes it. `body` sits
+/// beside the sidebar.
+fn popover_catcher(body: Option<AnyElement>, cx: &mut Context<Shell>) -> AnyElement {
+    div()
+        .id("scrim")
+        .test_support()
+        .occlude()
+        .absolute()
+        .inset_0()
+        .on_click(cx.listener(|this, _, window, cx| this.close_overlay(window, cx)))
+        .when_some(body, |d, body| {
+            d.child(
+                div()
+                    .id("overlay")
+                    .absolute()
+                    .left(px(sidebar::WIDTH + 8.))
+                    .top(px(56.))
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(body),
+            )
+        })
+        .into_any_element()
+}
+
+/// Change Icon's picker in its popover.
+pub fn icon_popover(picker: Entity<IconPicker>) -> AnyElement {
+    div()
+        .id("icon-popover")
+        .test_support()
+        .occlude()
+        .rounded(px(12.))
+        .bg(style::bg())
+        .border_1()
+        .border_color(style::line())
+        .shadow_lg()
+        .child(picker)
+        .into_any_element()
+}
+
 /// The frame of a sheet over the window.
 pub fn sheet_frame(width: f32) -> gpui_kit::Div {
     div()
@@ -915,7 +1118,7 @@ impl Render for Shell {
                 sidebar::view(self, backdrop, cx)
             })
         } else {
-            div().w(px(248.)).bg(style::side()).into_any_element()
+            div().w(px(sidebar::WIDTH)).bg(style::side()).into_any_element()
         };
         div()
             .key_context(CONTEXT)
@@ -953,6 +1156,11 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ShowAccount, _, cx| this.go(View::Account, cx)))
             .on_action(cx.listener(|this, _: &ShowSettings, _, cx| this.go(View::Settings, cx)))
             .on_action(cx.listener(|this, _: &ToggleLayout, _, cx| this.toggle_layout(cx)))
+            .on_action(
+                cx.listener(|this, _: &ShowProjectSettings, _, cx| this.on_menu_project(Self::project_settings_of, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ChangeIcon, _, cx| this.on_menu_project(Self::change_icon_of, cx)))
+            .on_action(cx.listener(|this, _: &EditTheme, _, cx| this.on_menu_project(Self::edit_theme_of, cx)))
             .on_action(cx.listener(|this, _: &TogglePin, _, cx| match this.current_task(cx) {
                 Some(t) => this.toggle_pin(t, cx),
                 None => this.toast("Open a work item to pin it.", cx),

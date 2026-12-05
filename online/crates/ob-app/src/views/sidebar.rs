@@ -35,6 +35,9 @@ fn grow_label(text: String) -> gpui_kit::Div {
     div().flex_1().min_w(px(0.)).overflow_hidden().child(label(text))
 }
 
+/// The sidebar's width.
+pub const WIDTH: f32 = 248.;
+
 /// A section's "+" button, which runs `action`.
 fn plus(id: &'static str, action: fn() -> Box<dyn gpui_kit::Action>, cx: &mut Context<Shell>) -> impl IntoElement {
     div()
@@ -178,7 +181,7 @@ pub fn view(shell: &mut Shell, backdrop: Option<AnyElement>, cx: &mut Context<Sh
     div()
         .id("sidebar")
         .test_support()
-        .w(px(248.))
+        .w(px(WIDTH))
         .flex_none()
         .h_full()
         .flex()

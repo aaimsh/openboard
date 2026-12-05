@@ -1,10 +1,11 @@
-//! A project: its header and tabs (Board, Docs, Archive, Labels and modules, Members & access). The board's drag picks
+//! A project: its header and tabs (Board, Overview, Docs, Archive, Labels and modules, Members & access). The
+//! board's drag picks
 //! "before or after" the card under the pointer and asks for a move by anchors, never by index
 //! (design rule 4).
 use gpui_kit::{
     Anchor, AnyElement, AppContext, Context, DragMoveEvent, ElementId, Entity, InteractiveElement, IntoElement,
     ParentElement, Render, StatefulInteractiveElement, Styled, TestSupportExt as _, Window, anchored,
-    component::input::InputState, deferred, div, prelude::FluentBuilder as _, px,
+    component::input::InputState, deferred, div, prelude::FluentBuilder as _, px, svg,
 };
 use ob_client::ops::Op;
 use ob_client::query::{self, AssigneeFilter, Filter};
@@ -16,6 +17,7 @@ use uuid::Uuid;
 use super::content::task_row;
 use super::shell::{Dropdown, Shell};
 use super::style::{self, Look, button, row};
+use crate::icons;
 use crate::state::nav::{Tab, View};
 use crate::state::overlay::Overlay;
 use crate::state::settings::{CardFields, Density, Layout, Settings};
@@ -76,6 +78,23 @@ pub fn view(shell: &mut Shell, id: Uuid, tab: Tab, window: &mut Window, cx: &mut
         .on_click(cx.listener(move |this, _, _, cx| this.go(View::Project { id, tab: t }, cx)))
     }));
     let archived = p.archived_at.is_some();
+    // Change Icon's picker opens under the icon, which managers click for it.
+    let picker = match ui.overlays.current() {
+        Some(Overlay::ProjectIcon(shown)) if *shown == id => shell.icon_picker.as_ref().map(|(_, p)| p.clone()),
+        _ => None,
+    };
+    let icon = div()
+        .id("project-icon")
+        .test_support()
+        .relative()
+        .flex_none()
+        .when(manage, |d| d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.change_icon_of(id, cx))))
+        .child(super::look::glyph(&p, &theme, 26.))
+        .when_some(picker, |d, picker| {
+            d.child(div().absolute().top(px(32.)).left_0().child(
+                deferred(anchored().snap_to_window().child(super::shell::icon_popover(picker))).with_priority(2),
+            ))
+        });
     // The project's own channel, which follows its access.
     let channel = snap.channels.values().find(|c| c.project_id == Some(id)).map(|c| (c.id, c.name.clone()));
     let header = div()
@@ -88,7 +107,7 @@ pub fn view(shell: &mut Shell, id: Uuid, tab: Tab, window: &mut Window, cx: &mut
         .border_b_1()
         .border_color(style::line())
         .bg(super::look::header_tint(&p, &theme))
-        .child(super::look::glyph(&p, &theme, 26.))
+        .child(icon)
         .child(
             div()
                 .min_w(px(0.))
@@ -111,13 +130,15 @@ pub fn view(shell: &mut Shell, id: Uuid, tab: Tab, window: &mut Window, cx: &mut
                     .on_click(cx.listener(move |this, _, _, cx| this.go(View::Channel(channel), cx))),
             )
         })
+        // Project Settings… for its managers (archiving is at the end of Members & access, as in
+        // the prototype).
         .when(manage, |d| {
             d.child(
-                button("project-archive", if archived { "Unarchive" } else { "Archive project" }, Look::Plain, true)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let op = if archived { Op::UnarchiveProject { id } } else { Op::ArchiveProject { id } };
-                        this.change(op, cx);
-                    })),
+                button("project-settings", "", Look::Plain, true)
+                    .w(px(28.))
+                    .px_0()
+                    .child(svg().path(icons::ui::SETTINGS).size(px(15.)).text_color(style::ink()))
+                    .on_click(cx.listener(move |this, _, _, cx| this.project_settings_of(id, cx))),
             )
         })
         .child(

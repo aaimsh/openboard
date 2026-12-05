@@ -139,6 +139,7 @@ gpui_kit::assets::icon_assets!(
         CircleCheck,
         Pin,
         PinOff,
+        Settings,
     ]
 );
 
@@ -418,6 +419,7 @@ pub mod ui {
     pub const PEOPLE: &str = "icons/users.svg";
     pub const PIN: &str = "icons/pin.svg";
     pub const UNPIN: &str = "icons/pin-off.svg";
+    pub const SETTINGS: &str = "icons/settings.svg";
 }
 
 /// The Lucide drawing of an SF Symbols name, with or without `.fill`.

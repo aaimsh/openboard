@@ -134,6 +134,11 @@ impl Screen {
         });
     }
 
+    /// Presses the mouse at `from`, moves it to `to` and lets go there.
+    pub fn drag(&mut self, from: gpui_kit::Point<gpui_kit::Pixels>, to: gpui_kit::Point<gpui_kit::Pixels>) {
+        self.act(move |w, cx, _| w.drag(from, to, cx));
+    }
+
     pub fn press(&mut self, key: &str) {
         let k = key.to_string();
         self.act(move |w, cx, _| w.press(&k, cx));
