@@ -27,13 +27,18 @@ hand). `cargo fmt --check` and `clippy -D warnings` are clean.
 
 | Surface | Rung | Linux (here) | macOS | Windows |
 |---|---|---|---|---|
-| Labels, wrapped text, Markdown view | 1 (wrappers) | all D checks pass | CI | CI |
-| Single-line field, Markdown editor | 2 (gpui-bidi + gpui-base patch) | all E checks pass | CI | CI |
+| Labels, wrapped text, Markdown view | 1 (wrappers) | all D checks pass | all pass (CI); owner's check passed | not checked (owner's call) |
+| Single-line field, Markdown editor | 2 (gpui-bidi + gpui-base patch) | all E checks pass | all pass (CI) | not checked (owner's call) |
 
 - Stock kit failed E1, E2, E3, E4, E5, E6 and E8, so editing needs rung 2. The patch is small:
   `gpui-base` 162 lines added in 4 files, `gpui-bidi` 211 lines (mostly tests). No rung 3 work.
-- Decision: **rung 2, gate passes on Linux.** It passes in full when the macOS and Windows CI runs are
-  green and your keyboard check on a Mac and a PC is done (`rtl-spike.md`, manual checklist).
+- Decision (updated 2026-12-05): **rung 2, gate passes on Linux and macOS.** On a Mac, the real
+  Core Text run first showed harakat drawn inside their letters (a sign bug in GPUI's Apple text
+  code). That is fixed in a vendored `gpui-pre-apple`, and check D9 now covers it. After that, every
+  D and E check passed in CI, and the owner checked the lab app on a Mac. Windows had two DirectWrite
+  bugs in GPUI's Windows backend (reversed letters, wrong paragraph side). Both are patched in a
+  vendored `gpui-pre-windows`, but the Windows checks were not finished: the owner chose to skip
+  them, so Windows is **not verified**. See `vendor/README.md`.
 - Time: about 1 day of the 7-day box for rung 2.
 
 ## What could not be verified here
@@ -64,4 +69,4 @@ hand). `cargo fmt --check` and `clippy -D warnings` are clean.
    and `rtl-windows` downloads hold the built app).
 2. Confirm or change the three defaults above.
 
-Next: M1 (server core) starts now. No screens are built until the gate passes on macOS and Windows.
+Next: M1 (server core), then M2 (screens), which the owner cleared on 2026-12-05 with Windows unchecked.

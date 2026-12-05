@@ -16,6 +16,10 @@ lower.
 
 ## Result
 
+**Update 2026-12-05.** Passes on Linux and macOS (CI and the owner's check on a Mac, after the
+harakat fix). Windows is patched but not verified: the owner chose to skip the Windows checks.
+See `m0-report.md`.
+
 **Rung 2.** Rungs 0 and 1 fail editing (below). With the rung 2 patches every D and E check passes on
 Linux with the real text system (cosmic-text, the bundled IBM Plex Sans Arabic) and the screenshot
 was reviewed by eye. The same tests run on macOS (CoreText) and Windows (DirectWrite) in CI
