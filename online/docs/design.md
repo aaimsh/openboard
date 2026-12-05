@@ -142,15 +142,17 @@ hashing off the async threads. The server speaks HTTP; Compose offers Caddy for 
 ## Events and WebSocket
 
 - Each mutating transaction ends by raising `workspace.event_seq` and inserting its `event` rows, so
-  `seq` is gapless and in commit order. One dispatcher per workspace reads them in order and delivers.
+  `seq` is gapless and in commit order. A commit wakes the workspace's connections; each reads the
+  new events through one SQL filter of the person's access at that moment (`realtime/deliver.rs`).
 - The snapshot is read in one repeatable-read transaction and returns `event_seq`: snapshot plus
   later events equals current state.
 - Connect: `GET /api/v1/workspaces/{ws}/ws`. The server sends `hello {conn_id, head_seq}`; the client
   sends `resume {after_seq}`; the server replays, or sends `resync` when the cursor is too old.
 - Envelope: `{"t":"ev","seq":…,"at":…,"actor":…,"scope":…,"scope_id":…,"kind":"task.updated","data":{…}}`.
   Unknown kinds are ignored.
-- Delivery is filtered by the connection's access, which the dispatcher updates as it processes
-  membership events in order. Access changes arrive as `access.project_granted` / `revoked`.
+- Delivery is filtered by the person's access when it is delivered, so a revoked project stops at
+  once and a granted one starts with its next event; a guest gets `member.*` only for people they
+  can see. Events older than 7 days are pruned by seq; an older cursor gets `resync`. Access changes arrive as `access.project_granted` / `revoked`.
 - Presence, typing and doc frames carry no seq and are never replayed.
 - Ping every 25 s; a slow consumer is closed and resumes. Client backoff 0.5 s to 30 s.
 - Doc lease: `doc.edit.begin` → `granted` or `denied`; taken when typing starts; 30 s, renewed by

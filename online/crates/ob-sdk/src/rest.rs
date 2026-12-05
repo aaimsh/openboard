@@ -28,6 +28,23 @@ pub enum SdkError {
 }
 
 impl SdkError {
+    /// The error a refused request carries, from its status and body.
+    pub fn from_status(status: u16, body: &str) -> Self {
+        let value = serde_json::from_str(body).unwrap_or_else(|_| Value::String(body.to_string()));
+        Self::from_body(status, &value)
+    }
+
+    fn from_body(status: u16, value: &Value) -> Self {
+        let error = &value["error"];
+        SdkError::Api(Box::new(ApiFailure {
+            status,
+            code: error["code"].as_str().unwrap_or("unknown").to_string(),
+            message: error["message"].as_str().map(str::to_string).unwrap_or_else(|| value.to_string()),
+            field: error["field"].as_str().map(str::to_string),
+            details: error.get("details").cloned(),
+        }))
+    }
+
     pub fn status(&self) -> Option<u16> {
         match self {
             SdkError::Api(failure) => Some(failure.status),
@@ -87,6 +104,10 @@ impl Client {
         self.token.as_deref()
     }
 
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
     pub async fn send_raw(
         &self,
         method: Method,
@@ -113,14 +134,7 @@ impl Client {
         if status.is_success() {
             return Ok((status, value));
         }
-        let error = &value["error"];
-        Err(SdkError::Api(Box::new(ApiFailure {
-            status: status.as_u16(),
-            code: error["code"].as_str().unwrap_or("unknown").to_string(),
-            message: error["message"].as_str().map(str::to_string).unwrap_or_else(|| value.to_string()),
-            field: error["field"].as_str().map(str::to_string),
-            details: error.get("details").cloned(),
-        })))
+        Err(SdkError::from_body(status.as_u16(), &value))
     }
 
     pub async fn send<B: Serialize, T: DeserializeOwned>(
