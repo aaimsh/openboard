@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui_kit::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    TestSupportExt as _, deferred, div, prelude::FluentBuilder as _, px,
+    TestSupportExt as _, anchored, deferred, div, point, prelude::FluentBuilder as _, px,
 };
 
 use super::shell::{Dropdown, Shell};
@@ -71,26 +71,27 @@ pub fn select(
                 },
             )
         });
-        deferred(
-            div()
-                .id("select-menu")
-                .test_support()
-                .absolute()
-                .top(px(32.))
-                .left_0()
-                .min_w(px(170.))
-                .max_h(px(300.))
-                .overflow_y_scroll()
-                .p_1()
-                .rounded(px(8.))
-                .bg(style::bg())
-                .border_1()
-                .border_color(style::line())
-                .shadow_lg()
-                .text_size(px(13.))
-                .children(options),
-        )
-        .with_priority(1)
+        // Under the button, or above it when there's no room below (GPUI flips the anchor), and
+        // always inside the window.
+        let options = div()
+            .id("select-menu")
+            .test_support()
+            .min_w(px(170.))
+            .max_h(px(300.))
+            .overflow_y_scroll()
+            .p_1()
+            .rounded(px(8.))
+            .bg(style::bg())
+            .border_1()
+            .border_color(style::line())
+            .shadow_lg()
+            .text_size(px(13.))
+            .children(options);
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .child(deferred(anchored().offset(point(px(0.), px(32.))).child(options)).with_priority(1))
     });
     div().relative().flex_none().child(trigger).when_some(menu, |d, m| d.child(m)).into_any_element()
 }

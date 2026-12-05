@@ -454,6 +454,30 @@ fn people_are_added_to_a_project_with_a_role() {
     assert_eq!(s.toasts(), vec![GUEST_NOT_MANAGER]);
 }
 
+/// A select near the window's bottom opens upward, so all its options show (the access tab's
+/// "add someone" row, in a short window).
+#[test]
+fn a_select_near_the_bottom_of_the_window_opens_upward() {
+    let view = View::Project { id: uid(SECRET), tab: Tab::Access };
+    let mut s = open_in(OWNER, world(OWNER), view, gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(520.)));
+    s.click("add-person");
+    let (button, menu, window) =
+        s.cx.update_window(s.window, |_, w, _| {
+            (w.find(eid("add-person")).bounds(), w.find(eid("select-menu")).bounds(), w.viewport_size())
+        })
+        .unwrap();
+    assert!(menu.bottom() <= window.height, "inside the window: {menu:?} in {window:?}");
+    assert!(menu.bottom() <= button.top(), "above its button: {menu:?}, button {button:?}");
+    // One near the top still opens downward.
+    let mut s = access(OWNER, SECRET);
+    s.click("add-person");
+    let (button, menu) = s
+        .cx
+        .update_window(s.window, |_, w, _| (w.find(eid("add-person")).bounds(), w.find(eid("select-menu")).bounds()))
+        .unwrap();
+    assert!(menu.top() >= button.bottom(), "below its button: {menu:?}, button {button:?}");
+}
+
 #[test]
 fn people_who_do_not_manage_a_project_read_its_access() {
     let mut s = access(MEMBER, WEB);

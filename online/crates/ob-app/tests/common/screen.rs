@@ -39,6 +39,11 @@ pub fn id(prefix: &str, n: u128) -> String {
 }
 
 pub fn open(me: u128, snap: Snapshot, view: View) -> Screen {
+    open_in(me, snap, view, size(px(1400.), px(900.)))
+}
+
+/// Like `open`, in a window of `window_size`.
+pub fn open_in(me: u128, snap: Snapshot, view: View, window_size: gpui_kit::Size<gpui_kit::Pixels>) -> Screen {
     let mut cx = real_text_cx();
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -57,8 +62,7 @@ pub fn open(me: u128, snap: Snapshot, view: View) -> Screen {
     });
     let _ = me;
     let u = ui.clone();
-    let (window, shell) =
-        open_window(&mut cx, size(px(1400.), px(900.)), move |_, cx| cx.new(|cx| Shell::new(u, None, cx)));
+    let (window, shell) = open_window(&mut cx, window_size, move |_, cx| cx.new(|cx| Shell::new(u, None, cx)));
     let window: AnyWindowHandle = window.into();
     // Nothing is given focus here, as in the app after signing in: the shell takes it itself.
     let mut s = Screen { cx, window, shell, ui, cmds, ops: vec![], calls: vec![] };

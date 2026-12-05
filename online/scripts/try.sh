@@ -247,7 +247,9 @@ open_app() {
   fi
   OB_APP_DIR="$dir" nohup "$BIN/openboard-online" >>"$DIR/app-$name.log" 2>&1 &
   echo $! >"$dir/app.pid"
-  if grep -qF -- " $email " "$DIR/people.txt" 2>/dev/null; then
+  if grep -q '"token": *"' "$dir/session.json" 2>/dev/null; then
+    say "Opened the app for $email, still signed in."
+  elif grep -qF -- " $email " "$DIR/people.txt" 2>/dev/null; then
     say "Opened the app for $email (password: openboard-demo)."
   else
     # Someone new, such as a guest to invite: they join with a link someone gives them.
