@@ -41,6 +41,10 @@ DirectWrite line layout (`src/direct_write.rs`, `DrawGlyphRun`).
   every run out left to right from the running width, so Arabic words came out with their letters
   in reverse order. Right-to-left runs are returned in visual (x-ascending) order with logical
   indices, as the macOS and Linux shapers return them, and a line's runs are sorted by x.
+- A line whose first strong letter is right-to-left is laid out as a right-to-left paragraph (as
+  Core Text and cosmic-text do): measured left to right, then given that width and laid out from
+  its right edge. Upstream always used a left-to-right paragraph, so `راجع WEB-12 اليوم` put its
+  first word on the left.
 - Found by the Arabic display checks (D2, D4) and editing checks (E2 to E5, E7, E8) on the Windows
   CI runner, once the tests used the real DirectWrite text system.
 

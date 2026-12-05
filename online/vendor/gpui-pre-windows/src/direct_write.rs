@@ -572,6 +572,19 @@ impl DirectWriteState {
                 break_ligatures = !break_ligatures;
             }
 
+            // OpenBoard patch: a line whose first strong letter is right-to-left is a
+            // right-to-left paragraph, as Core Text and cosmic-text decide, so its runs are
+            // ordered from the right ("راجع WEB-12 اليوم" puts "راجع" on the right). The layout
+            // is first measured left to right, then given that width and laid out from its right
+            // edge, so glyphs keep x in [0, width].
+            if first_strong_is_rtl(text) {
+                text_layout.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                let mut metrics = DWRITE_TEXT_METRICS::default();
+                text_layout.GetMetrics(&mut metrics)?;
+                text_layout.SetMaxWidth(metrics.widthIncludingTrailingWhitespace)?;
+                text_layout.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT)?;
+            }
+
             let mut runs = Vec::new();
             let mut renderer_context = RendererContext {
                 text_system: self,
@@ -2098,3 +2111,39 @@ mod tests {
         assert_eq!(next, None);
     }
 }
+
+/// OpenBoard patch: whether the first strongly directional character (Unicode bidi classes R
+/// and AL against L) reads right to left. Digits, spaces, punctuation and marks are not strong.
+fn first_strong_is_rtl(text: &str) -> bool {
+    for c in text.chars() {
+        if !c.is_alphabetic() {
+            continue;
+        }
+        let rtl = matches!(
+            c as u32,
+            0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF
+        );
+        // Combining marks are alphabetic in Unicode but not strong; skip them.
+        if matches!(c as u32, 0x0610..=0x061A | 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06ED) {
+            continue;
+        }
+        return rtl;
+    }
+    false
+}
+
+#[cfg(test)]
+mod openboard_tests {
+    use super::first_strong_is_rtl;
+
+    #[test]
+    fn paragraph_direction_follows_the_first_strong_letter() {
+        assert!(first_strong_is_rtl("راجع WEB-12 اليوم"));
+        assert!(first_strong_is_rtl("12 مهمة"));
+        assert!(first_strong_is_rtl("\u{064e}مَ"));
+        assert!(!first_strong_is_rtl("Ship the تصميم page"));
+        assert!(!first_strong_is_rtl("123 - ..."));
+        assert!(!first_strong_is_rtl(""));
+    }
+}
+
