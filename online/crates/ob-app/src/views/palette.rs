@@ -1,6 +1,8 @@
 //! The command bar (⌘K / Ctrl+K): commands, then projects, work items and modules the person
-//! can see, with the Mac app's search scoring. Arabic search ignores tashkeel and alef forms.
-//! ↑↓ choose, Return opens, Esc closes.
+//! can see, with the Mac app's search scoring, then channels and people (choosing someone opens a
+//! direct message), then messages, which the server finds. Arabic search ignores tashkeel and alef
+//! forms. ↑↓ choose, Return opens, Esc closes.
+use chrono::Utc;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
     AppContext, Context, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, Render,
@@ -10,11 +12,11 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use ob_client::query;
+use ob_client::{chat, query};
 use ob_shared::access::Level;
 use ob_shared::fold::fold;
-use ob_shared::model::WorkspaceRole;
-use ob_shared::records::Snapshot;
+use ob_shared::model::{ChannelKind, WorkspaceRole};
+use ob_shared::records::{MessageRecord, Snapshot};
 use uuid::Uuid;
 
 use super::actions::MenuName;
@@ -32,6 +34,11 @@ pub enum Item {
     Project(Uuid),
     Task(Uuid),
     Module(Uuid),
+    Channel(Uuid),
+    /// Someone to message.
+    Person(Uuid),
+    /// A message the server found.
+    Message(Uuid),
 }
 
 impl Item {
@@ -41,6 +48,9 @@ impl Item {
             Item::Project(_) => "Projects",
             Item::Task(_) => "Work items",
             Item::Module(_) => "Modules",
+            Item::Channel(_) => "Channels",
+            Item::Person(_) => "People",
+            Item::Message(_) => "Messages",
         }
     }
 }
@@ -60,6 +70,16 @@ fn available(c: &Command, snap: &Snapshot, view: View) -> bool {
     }
     if matches!(name, "Invite People…" | "Members" | "Invites" | "Audit Log") {
         return query::my_role(snap).is_some_and(WorkspaceRole::is_staff);
+    }
+    let channel = match view {
+        View::Channel(id) => snap.channels.get(&id),
+        _ => None,
+    };
+    match name {
+        "New Channel…" => return chat::can_create_channel(snap),
+        "Channel Members…" => return channel.is_some_and(|c| c.kind == ChannelKind::Private),
+        "Edit Channel…" => return channel.is_some_and(|c| chat::can_edit_channel(snap, c.id)),
+        _ => {}
     }
     // Pin and archive act on the open work item; the command bar replaces it.
     !name.contains("Work Item") || name.starts_with("New")
@@ -84,7 +104,39 @@ pub fn items(snap: &Snapshot, view: View, q: &str) -> Vec<Item> {
     out.extend(r.projects.iter().map(|p| Item::Project(p.id)));
     out.extend(r.tasks.iter().map(|t| Item::Task(t.id)));
     out.extend(r.modules.iter().map(|m| Item::Module(m.id)));
+    let (named, dms) = chat::sidebar(snap);
+    out.extend(
+        named
+            .into_iter()
+            .chain(dms)
+            .filter(|c| fold(&chat::title(snap, c)).contains(&folded))
+            .map(|c| Item::Channel(c.id)),
+    );
+    out.extend(
+        chat::dm_candidates(snap)
+            .into_iter()
+            .filter(|p| fold(&format!("{} {}", p.name, p.email)).contains(&folded))
+            .map(|p| Item::Person(p.id)),
+    );
     out
+}
+
+/// The messages the server found for `q`, in channels the window still has, not deleted.
+pub fn messages<'a>(snap: &Snapshot, found: &'a [MessageRecord]) -> Vec<&'a MessageRecord> {
+    found.iter().filter(|m| m.deleted_at.is_none() && snap.channels.contains_key(&m.channel_id)).collect()
+}
+
+/// A message found, on one line: where it is, who wrote it and the start of its text, mentions by
+/// name.
+pub fn message_line(snap: &Snapshot, m: &MessageRecord) -> String {
+    let place = snap.channels.get(&m.channel_id).map_or_else(String::new, |c| match c.kind {
+        ChannelKind::Dm => chat::title(snap, c),
+        _ => format!("#{}", c.name),
+    });
+    let who = snap.people.get(&m.author_id).map_or("Someone", |p| p.name.as_str());
+    let text = ob_shared::chat::plain_text(&m.body).split_whitespace().collect::<Vec<_>>().join(" ");
+    let short: String = text.chars().take(120).collect();
+    format!("{place} · {who}: {short}")
 }
 
 pub struct Palette {
@@ -97,11 +149,14 @@ pub struct Palette {
 impl Palette {
     pub fn new(shell: Entity<Shell>, ui: Entity<Ui>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search work items, projects, modules… or type a command")
+            InputState::new(window, cx)
+                .placeholder("Search work items, projects, channels, people, messages… or type a command")
         });
-        cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| match ev {
+        cx.subscribe_in(&input, window, |this, input, ev: &InputEvent, window, cx| match ev {
             InputEvent::Change => {
                 this.selected = 0;
+                let q = input.read(cx).value().to_string();
+                this.ui.update(cx, |ui, _| ui.search_messages(&q));
                 cx.notify();
             }
             InputEvent::PressEnter { .. } => this.run(this.selected, window, cx),
@@ -109,6 +164,8 @@ impl Palette {
         })
         .detach();
         let ui = ui.clone();
+        // A search from the last time the bar was open is not this one's.
+        ui.update(cx, |ui, _| ui.message_search = None);
         cx.observe(&ui, |_, _, cx| cx.notify()).detach();
         Self { shell, ui, input, selected: 0 }
     }
@@ -120,11 +177,26 @@ impl Palette {
     pub fn items(&self, cx: &gpui_kit::App) -> Vec<Item> {
         let ui = self.ui.read(cx);
         let Some(snap) = ui.store.shown() else { return vec![] };
-        items(snap, ui.view(), &self.input.read(cx).value())
+        let q = self.input.read(cx).value();
+        let mut out = items(snap, ui.view(), &q);
+        if let Some((asked, found)) = &ui.message_search
+            && *asked == q.trim()
+        {
+            out.extend(messages(snap, found).into_iter().map(|m| Item::Message(m.id)));
+        }
+        out
+    }
+
+    fn found(&self, id: Uuid, cx: &gpui_kit::App) -> Option<MessageRecord> {
+        self.ui.read(cx).message_search.as_ref()?.1.iter().find(|m| m.id == id).cloned()
     }
 
     pub fn run(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(item) = self.items(cx).get(index).copied() else { return };
+        let found = match item {
+            Item::Message(id) => self.found(id, cx),
+            _ => None,
+        };
         self.shell.update(cx, |sh, cx| match item {
             Item::Command(i) => {
                 sh.close_overlay(window, cx);
@@ -136,6 +208,19 @@ impl Palette {
                 let project = sh.ui.read(cx).store.shown().and_then(|s| s.modules.get(&id)).map(|m| m.project_id);
                 if let Some(project) = project {
                     sh.go(View::Project { id: project, tab: Tab::LabelsAndModules }, cx);
+                }
+            }
+            Item::Channel(id) => sh.go(View::Channel(id), cx),
+            Item::Person(id) => {
+                sh.dropdown = None;
+                sh.ui.update(cx, |ui, cx| {
+                    ui.open_dm(id, Utc::now());
+                    cx.notify();
+                });
+            }
+            Item::Message(_) => {
+                if let Some(m) = &found {
+                    sh.go(View::Channel(m.channel_id), cx);
                 }
             }
         });
@@ -174,6 +259,25 @@ impl Render for Palette {
                     Item::Module(id) => {
                         let m = &snap.modules[&id];
                         el.child(style::note("Module")).child(div().flex_1().min_w(px(0.)).child(label(m.name.clone())))
+                    }
+                    Item::Channel(id) => {
+                        let c = &snap.channels[&id];
+                        let mark: gpui_kit::AnyElement = match c.kind {
+                            ChannelKind::Dm => match chat::dm_other(snap, id) {
+                                Some(p) => style::avatar(p, 16.).into_any_element(),
+                                None => div().into_any_element(),
+                            },
+                            kind => super::chat::channel_mark(kind, style::mute()).into_any_element(),
+                        };
+                        el.child(mark).child(div().flex_1().min_w(px(0.)).child(label(chat::title(snap, c))))
+                    }
+                    Item::Person(id) => {
+                        let p = &snap.people[&id];
+                        el.child(style::avatar(p, 16.)).child(div().flex_1().min_w(px(0.)).child(label(p.name.clone())))
+                    }
+                    Item::Message(id) => {
+                        let line = self.found(id, cx).map(|m| message_line(snap, &m)).unwrap_or_default();
+                        el.child(div().flex_1().min_w(px(0.)).overflow_hidden().child(label(line)))
                     }
                 };
                 rows.push(

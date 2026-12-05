@@ -115,7 +115,7 @@ pub async fn search(
 }
 
 /// `%word%`, with LIKE's own characters taken literally.
-fn contains_pattern(word: &str) -> String {
+pub(crate) fn contains_pattern(word: &str) -> String {
     let mut out = String::from("%");
     for c in word.chars() {
         if matches!(c, '\\' | '%' | '_') {

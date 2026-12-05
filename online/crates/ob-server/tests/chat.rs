@@ -705,3 +705,40 @@ async fn search_finds_messages_as_people_read_them_and_never_deleted_ones() {
     assert_eq!(bodies(&search(&w, &w.owner, "review").await)[0], "snake_case review");
     assert_eq!(bodies(&search(&w, &w.owner, "review").await).len(), 2);
 }
+
+#[tokio::test]
+async fn a_work_items_mentions_are_the_messages_that_mention_it_in_channels_the_reader_can_see() {
+    let w = World::new().await;
+    let web = id(&w.private_project(&w.owner, "Website").await);
+    let other = id(&w.private_project(&w.owner, "Other").await);
+    let lane = w.lane(&w.owner, web, "todo").await;
+    let task = id(&w.task(&w.owner, lane, web, "Login page").await);
+    let (member, member_id) = w.join("Mia Member", "member", &[(web, "editor")]).await;
+    let (guest, _) = w.join("Gus Guest", "guest", &[(web, "viewer")]).await;
+    let general = channel(&w, &w.owner, "public", "general", &[]).await;
+    let leads = channel(&w, &w.owner, "private", "leads", &[member_id]).await;
+    let snap = snapshot(&w, &w.owner).await;
+    let (web_channel, other_channel) = (project_channel(&snap, web).id, project_channel(&snap, other).id);
+    let r = format!("@{}-1", snap.projects[&web].key);
+
+    let in_general = post(&w.owner, general.id, &format!("see {r} please")).await;
+    let in_leads = post(&w.owner, leads.id, &format!("{r} is late")).await;
+    let in_project = post(&member, web_channel, &format!("working on {r}")).await;
+    let in_other = post(&w.owner, other_channel, &format!("{r} blocks us")).await;
+    // Not mentions of it: another number, code, an address.
+    post(&w.owner, general.id, &format!("not these: {r}0, `{r}`, a{r}")).await;
+    let gone = post(&w.owner, general.id, &format!("{r} again")).await;
+    w.owner.delete(&format!("/messages/{}", gone.id)).await.unwrap();
+
+    let path = format!("/tasks/{task}/mentions");
+    let ids = |list: Vec<MessageRecord>| list.into_iter().map(|m| m.id).collect::<Vec<_>>();
+    // Newest first, only where each person can read.
+    assert_eq!(ids(w.owner.get(&path).await.unwrap()), vec![in_other.id, in_project.id, in_leads.id, in_general.id]);
+    assert_eq!(ids(member.get(&path).await.unwrap()), vec![in_project.id, in_leads.id, in_general.id]);
+    assert_eq!(ids(guest.get(&path).await.unwrap()), vec![in_project.id]);
+
+    // A work item one can't see is not found.
+    let (outsider, _) = w.join("Ola Outsider", "guest", &[(other, "viewer")]).await;
+    let err = outsider.get::<Value>(&path).await.unwrap_err();
+    assert_eq!(err.status(), Some(404), "{err:?}");
+}

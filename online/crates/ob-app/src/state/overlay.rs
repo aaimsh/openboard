@@ -31,6 +31,14 @@ pub enum Overlay {
         user: Uuid,
         link: String,
     },
+    /// The new channel dialog: name, topic, public or private, and a private one's members.
+    NewChannel,
+    /// Choosing whom to message.
+    NewDm,
+    /// A private channel's members: who is in it, adding people, leaving.
+    ChannelMembers(Uuid),
+    /// A channel's name and topic.
+    EditChannel(Uuid),
 }
 
 #[derive(Debug, Default)]

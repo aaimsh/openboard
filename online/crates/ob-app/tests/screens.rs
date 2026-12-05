@@ -285,11 +285,11 @@ fn every_command_has_a_menu_item_a_shortcut_and_a_place_in_the_command_bar() {
     let first = palette::items(&world(OWNER), View::Project { id: uid(WEB), tab: Tab::Board }, "");
     assert_eq!(first.first(), Some(&Item::Command(COMMANDS.iter().position(|c| c.name == "New Work Item…").unwrap())));
     assert!(matches!(first.last(), Some(Item::Command(n)) if COMMANDS[*n].name == "Sign Out"), "sign out comes last");
-    // On a board every board command is offered.
+    // On a board every board command is offered (the channel commands act on an open channel).
     let snap = world(OWNER);
     let offered = palette::items(&snap, View::Project { id: uid(WEB), tab: Tab::Board }, "");
     for (i, c) in COMMANDS.iter().enumerate() {
-        if c.in_palette && !c.name.contains("Work Item") {
+        if c.in_palette && !c.name.contains("Work Item") && c.menu != MenuName::Channel {
             assert!(offered.contains(&Item::Command(i)), "{} is offered on a board", c.name);
         }
     }

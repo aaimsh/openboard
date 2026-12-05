@@ -111,12 +111,18 @@ pub fn view(shell: &mut Shell, view: View, cx: &mut Context<Shell>) -> AnyElemen
             page("Pinned", Some("Pins are yours alone. Anyone who can view a project can pin from it."), body)
         }
         // Projects and the people screens are drawn by their own modules.
-        View::NotFound | View::Project { .. } | View::Members | View::Invites | View::Audit | View::Account => page(
+        View::NotFound
+        | View::Project { .. }
+        | View::Members
+        | View::Invites
+        | View::Audit
+        | View::Account
+        | View::Channel(_) => page(
             "Not found",
             None,
             vec![
                 empty(
-                    "This doesn't exist, or you don't have access. The server answers the same way in both cases, so hidden projects can't be discovered by guessing links.",
+                    "This doesn't exist, or you don't have access. The server answers the same way in both cases, so hidden projects and channels can't be discovered by guessing links.",
                 ),
                 style::button("go-home", "Go to Home", style::Look::Plain, true)
                     .mt_3()

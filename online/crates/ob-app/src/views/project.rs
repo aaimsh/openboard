@@ -74,6 +74,8 @@ pub fn view(shell: &mut Shell, id: Uuid, tab: Tab, window: &mut Window, cx: &mut
         .on_click(cx.listener(move |this, _, _, cx| this.go(View::Project { id, tab: t }, cx)))
     }));
     let archived = p.archived_at.is_some();
+    // The project's own channel, which follows its access.
+    let channel = snap.channels.values().find(|c| c.project_id == Some(id)).map(|c| (c.id, c.name.clone()));
     let header = div()
         .flex()
         .flex_wrap()
@@ -100,6 +102,12 @@ pub fn view(shell: &mut Shell, id: Uuid, tab: Tab, window: &mut Window, cx: &mut
         .child(style::tag(level.as_str(), format!("You can {}", level.as_str())))
         .child(div().flex_1())
         .child(tabs)
+        .when_some(channel, |d, (channel, name)| {
+            d.child(
+                style::button_label("project-channel", format!("#{name}"), Look::Plain, true)
+                    .on_click(cx.listener(move |this, _, _, cx| this.go(View::Channel(channel), cx))),
+            )
+        })
         .when(manage, |d| {
             d.child(
                 button("project-archive", if archived { "Unarchive" } else { "Archive project" }, Look::Plain, true)

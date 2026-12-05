@@ -40,9 +40,10 @@ pub fn attach(ui: &Entity<Ui>, link: Link, cx: &mut App) {
         loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             let ticked = weak.update(cx, |ui, cx| {
-                let before = (ui.toasts().len(), ui.store.pending_count());
+                // Toasts going, changes dropped, typing that stopped, a channel read.
+                let before = (ui.toasts().len(), ui.store.pending_count(), ui.store.revision);
                 ui.tick(Utc::now());
-                if before != (ui.toasts().len(), ui.store.pending_count()) {
+                if before != (ui.toasts().len(), ui.store.pending_count(), ui.store.revision) {
                     cx.notify();
                 }
             });

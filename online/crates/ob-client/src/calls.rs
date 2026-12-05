@@ -41,7 +41,14 @@ pub enum Call {
         current: String,
         new: String,
     },
+    /// The command bar's search on the server, for the messages in it (the window has the rest).
+    Search {
+        q: String,
+    },
 }
+
+/// How many results of each kind the command bar asks the server for.
+pub const SEARCH_LIMIT: u32 = 8;
 
 /// Passwords stay out of logs.
 impl std::fmt::Debug for Call {
@@ -58,6 +65,7 @@ impl std::fmt::Debug for Call {
             Call::Sessions => f.write_str("Sessions"),
             Call::EndSession { id } => f.debug_struct("EndSession").field("id", id).finish(),
             Call::ChangePassword { .. } => f.write_str("ChangePassword { .. }"),
+            Call::Search { q } => f.debug_struct("Search").field("q", q).finish(),
         }
     }
 }
@@ -84,9 +92,25 @@ impl Call {
             Call::ChangePassword { current, new } => {
                 (M::POST, "/me/password".into(), Some(json!({ "current_password": current, "new_password": new })))
             }
+            Call::Search { q } => {
+                (M::GET, format!("/workspaces/{ws}/search?q={}&limit={SEARCH_LIMIT}", query_value(q)), None)
+            }
         };
         Request { method, path, body }
     }
+}
+
+/// A query string value: everything but letters, digits and `-._~` percent-encoded as UTF-8.
+pub fn query_value(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// The answer to [`Call::CreateInvite`] or [`Call::ResetLink`]: the token, shown once.

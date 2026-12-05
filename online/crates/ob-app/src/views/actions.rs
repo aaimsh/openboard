@@ -23,6 +23,10 @@ gpui_kit::actions!(
         ShowAccount,
         TogglePin,
         ArchiveTask,
+        NewChannel,
+        NewDirectMessage,
+        ShowChannelMembers,
+        EditChannel,
         CloseOverlay,
         SignOut,
         Quit,
@@ -36,10 +40,12 @@ pub enum MenuName {
     Go,
     View,
     WorkItem,
+    Channel,
 }
 
 impl MenuName {
-    pub const ALL: [MenuName; 5] = [MenuName::App, MenuName::File, MenuName::Go, MenuName::View, MenuName::WorkItem];
+    pub const ALL: [MenuName; 6] =
+        [MenuName::App, MenuName::File, MenuName::Go, MenuName::View, MenuName::WorkItem, MenuName::Channel];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -48,6 +54,7 @@ impl MenuName {
             MenuName::Go => "Go",
             MenuName::View => "View",
             MenuName::WorkItem => "Work Item",
+            MenuName::Channel => "Channel",
         }
     }
 }
@@ -74,6 +81,8 @@ pub const COMMANDS: &[Command] = &[
     cmd!("Quit OpenBoard Online", "secondary-q", App, Quit, false),
     cmd!("New Work Item…", "secondary-n", File, NewTask, true),
     cmd!("New Project…", "secondary-shift-n", File, NewProject, true),
+    cmd!("New Channel…", "secondary-shift-c", File, NewChannel, true),
+    cmd!("New Direct Message…", "secondary-shift-m", File, NewDirectMessage, true),
     cmd!("Invite People…", "secondary-shift-i", File, InvitePeople, true),
     cmd!("Search…", "secondary-k", File, OpenPalette, false),
     cmd!("Go to Home", "secondary-1", Go, GoHome, true),
@@ -89,6 +98,8 @@ pub const COMMANDS: &[Command] = &[
     cmd!("Close", "escape", View, CloseOverlay, false),
     cmd!("Pin or Unpin Work Item", "secondary-shift-p", WorkItem, TogglePin, true),
     cmd!("Archive or Restore Work Item", "secondary-shift-a", WorkItem, ArchiveTask, true),
+    cmd!("Channel Members…", "secondary-shift-u", Channel, ShowChannelMembers, true),
+    cmd!("Edit Channel…", "secondary-shift-r", Channel, EditChannel, true),
 ];
 
 /// The key context the shell's root element sets.

@@ -9,6 +9,7 @@ use ob_client::ops::Op;
 use ob_client::query::Filter;
 use ob_client::store::{Cmd, Notice, Store, Update, error_text};
 use ob_sdk::SdkError;
+use ob_shared::records::MessageRecord;
 use serde::de::DeserializeOwned;
 use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
@@ -59,6 +60,17 @@ pub struct Ui {
     pub password_error: Option<String>,
     /// Counts password changes, so the Account screen clears its fields after one.
     pub password_changes: u64,
+    /// The open channel's read mark when it was opened, or when this person last posted in it:
+    /// the messages by others after it show under a "New" line.
+    pub new_since: Option<(Uuid, i64)>,
+    /// The window is not the active one: what it shows doesn't count as read.
+    pub inactive: bool,
+    /// A direct message started here and not confirmed yet: the person it is with, and the id
+    /// made for it. The server may answer with one that already existed (the other person started
+    /// one at the same moment); the window then moves to that one.
+    opening_dm: Option<(Uuid, Uuid)>,
+    /// The palette's message search: the words asked for, and the messages found for them.
+    pub message_search: Option<(String, Vec<MessageRecord>)>,
 }
 
 impl Ui {
@@ -93,6 +105,123 @@ impl Ui {
                 }
             }
         }
+        self.follow_chat(now);
+    }
+
+    /// After anything changed: a direct message being opened is shown once it is there, the open
+    /// channel's messages are asked for when they aren't here (opened, reconnected, reloaded), and
+    /// what it shows is read.
+    fn follow_chat(&mut self, now: DateTime<Utc>) {
+        if let Some((user, made)) = self.opening_dm
+            && let Some(shown) = self.store.shown()
+        {
+            let dm = ob_client::chat::dm_with(shown, user).map(|c| c.id);
+            let confirmed = self.store.replica().is_some_and(|r| r.channels.contains_key(&made));
+            let here = self.view == View::Channel(made);
+            match dm {
+                Some(dm) if dm != made => {
+                    self.opening_dm = None;
+                    if here {
+                        self.go(View::Channel(dm));
+                        return;
+                    }
+                }
+                Some(_) if confirmed => self.opening_dm = None,
+                Some(_) => {}
+                // Refused (the toast says why): back Home rather than "Not found".
+                None => {
+                    self.opening_dm = None;
+                    if here {
+                        self.go(View::Home);
+                        return;
+                    }
+                }
+            }
+        }
+        if let View::Channel(channel) = self.view() {
+            if let Some(cmd) = self.store.load_messages(channel) {
+                self.send(cmd);
+            }
+            self.mark_read(now);
+        }
+    }
+
+    /// Reads the open channel up to its newest message, when the person can see it: the window is
+    /// active and nothing is open over it.
+    pub fn mark_read(&mut self, now: DateTime<Utc>) {
+        let View::Channel(channel) = self.view() else { return };
+        if self.inactive || self.overlays.current().is_some() || !self.store.writable() {
+            return;
+        }
+        let Some(read) = self.store.shown().and_then(|s| s.reads.get(&channel)) else { return };
+        let Some(thread) = self.store.thread(channel).filter(|t| t.loaded) else { return };
+        let newest = thread.messages.last().map_or(0, |m| m.seq);
+        if newest > read.last_read_seq
+            && let Ok(cmd) = self.store.begin(Op::MarkRead { channel_id: channel, seq: newest }, now)
+        {
+            self.send(cmd);
+        }
+    }
+
+    /// Opens a channel: its messages are asked for, and the ones after the read mark show as new.
+    fn open_channel(&mut self, channel: Uuid, now: DateTime<Utc>) {
+        let mark = self.store.shown().and_then(|s| s.reads.get(&channel)).map_or(0, |r| r.last_read_seq);
+        self.new_since = Some((channel, mark));
+        self.follow_chat(now);
+    }
+
+    /// Opens the direct message with `user`, starting it if there is none.
+    pub fn open_dm(&mut self, user: Uuid, now: DateTime<Utc>) {
+        let existing = self.store.shown().and_then(|s| ob_client::chat::dm_with(s, user)).map(|c| c.id);
+        match existing {
+            Some(dm) => self.go(View::Channel(dm)),
+            None => {
+                let id = Uuid::new_v4();
+                if self.change(Op::OpenDm { id, user }, now) {
+                    self.opening_dm = Some((user, id));
+                    self.go(View::Channel(id));
+                }
+            }
+        }
+    }
+
+    /// Sends a message to the open channel. Returns whether it was sent.
+    pub fn post(&mut self, channel: Uuid, body: String, now: DateTime<Utc>) -> bool {
+        let sent = self.change(Op::PostMessage { id: Uuid::new_v4(), channel_id: channel, body }, now);
+        if sent {
+            // What others write after this is new.
+            let newest = self.store.thread(channel).and_then(|t| t.messages.last()).map_or(0, |m| m.seq);
+            self.new_since = Some((channel, newest));
+        }
+        sent
+    }
+
+    /// This person is typing in `channel`: the others are told, every few seconds.
+    pub fn typing(&mut self, channel: Uuid, now: DateTime<Utc>) {
+        if let Some(cmd) = self.store.typing(channel, now) {
+            self.send(cmd);
+        }
+    }
+
+    /// Asks for the messages before the first one shown.
+    pub fn load_older(&mut self, channel: Uuid) {
+        if let Some(cmd) = self.store.load_older(channel) {
+            self.send(cmd);
+        }
+    }
+
+    /// Searches messages for the command bar, unless the same words were asked for last.
+    pub fn search_messages(&mut self, q: &str) {
+        let q = q.trim().to_string();
+        if q.chars().count() < 2 {
+            self.message_search = None;
+            return;
+        }
+        if self.message_search.as_ref().is_some_and(|(asked, _)| *asked == q) {
+            return;
+        }
+        self.message_search = Some((q.clone(), Vec::new()));
+        self.call(Call::Search { q });
     }
 
     /// Makes a change: shown at once and sent, or refused here with a toast. Returns whether it
@@ -129,6 +258,7 @@ impl Ui {
                 self.password_error = None;
                 self.call(Call::Sessions);
             }
+            View::Channel(channel) => self.open_channel(channel, Utc::now()),
             _ => {}
         }
     }
@@ -207,6 +337,17 @@ impl Ui {
                 }
                 Err(e) => self.toast(error_text(&e), now),
             },
+            Call::Search { q } => {
+                let found = result.and_then(decode::<SearchAnswer>);
+                if let Some((asked, messages)) = &mut self.message_search
+                    && *asked == q
+                {
+                    match found {
+                        Ok(a) => *messages = a.messages,
+                        Err(e) => self.toast(error_text(&e), now),
+                    }
+                }
+            }
             Call::ChangePassword { .. } => match result {
                 Ok(_) => {
                     self.password_error = None;
@@ -243,11 +384,21 @@ impl Ui {
         self.toasts.retain(|t| t.id != id);
     }
 
-    /// Time passes: old toasts go, and accepted changes whose event never came are dropped.
+    /// Time passes: old toasts go, accepted changes whose event never came are dropped, typing
+    /// that stopped goes, and the open channel is read once it shows again (an overlay closed).
     pub fn tick(&mut self, now: DateTime<Utc>) {
         self.toasts.retain(|t| now - t.at < TOAST_FOR);
         self.store.tick(now);
+        self.mark_read(now);
     }
+}
+
+/// The part of a search answer the command bar takes from the server: messages, which the
+/// window doesn't keep.
+#[derive(serde::Deserialize)]
+struct SearchAnswer {
+    #[serde(default)]
+    messages: Vec<MessageRecord>,
 }
 
 #[cfg(test)]

@@ -43,6 +43,8 @@ pub enum View {
     Audit,
     /// The signed-in person's name, password and sessions.
     Account,
+    /// A channel or direct message.
+    Channel(Uuid),
     NotFound,
 }
 
@@ -64,6 +66,7 @@ impl View {
         let staff = ob_client::query::my_role(snap).is_some_and(|r| r.is_staff());
         match self {
             View::Project { id, .. } if ob_client::query::level(snap, id) == Level::None => View::NotFound,
+            View::Channel(id) if !snap.channels.contains_key(&id) => View::NotFound,
             v if v.staff_only() && !staff => View::NotFound,
             other => other,
         }
@@ -96,5 +99,17 @@ mod tests {
             assert_eq!(view.resolve(&world(GUEST)), View::NotFound);
         }
         assert_eq!(View::Account.resolve(&world(GUEST)), View::Account, "everyone has an account");
+    }
+
+    #[test]
+    fn a_channel_the_person_cannot_see_is_not_found() {
+        use ob_client::fixtures::{GENERAL, GUEST, LEADS, MEMBER, WEB_CHANNEL, chat_world, uid};
+        let guest = chat_world(GUEST);
+        assert_eq!(View::Channel(uid(WEB_CHANNEL)).resolve(&guest), View::Channel(uid(WEB_CHANNEL)));
+        for hidden in [GENERAL, LEADS] {
+            assert_eq!(View::Channel(uid(hidden)).resolve(&guest), View::NotFound, "guests see only project channels");
+        }
+        assert_eq!(View::Channel(uid(LEADS)).resolve(&chat_world(MEMBER)), View::Channel(uid(LEADS)));
+        assert_eq!(View::Channel(uid(999)).resolve(&chat_world(MEMBER)), View::NotFound);
     }
 }

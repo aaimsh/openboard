@@ -10,8 +10,8 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use ob_shared::access::{can_create_channel, can_post};
-use ob_shared::chat::{channel_name, dm_key, mentioned_people, message_body, plain_text, topic};
+use ob_shared::access::{Level, can_create_channel, can_post};
+use ob_shared::chat::{Mention, channel_name, dm_key, mentioned_people, message_body, plain_text, scan, topic};
 use ob_shared::fold::fold;
 use ob_shared::model::{ChannelKind, WorkspaceRole};
 use ob_shared::records::{
@@ -22,7 +22,7 @@ use serde::Deserialize;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::access::{people_changed, people_views};
+use crate::access::{Owner, people_changed, people_views, require};
 use crate::auth::{Member, Session};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{Events, Scope};
@@ -568,6 +568,50 @@ async fn store_mentions(conn: &mut PgConnection, ws: Uuid, channel: Uuid, messag
     .execute(conn)
     .await?;
     Ok(())
+}
+
+/// How many messages a work item's "Mentioned in" list shows at most.
+pub const MENTIONS_SHOWN: usize = 50;
+
+/// The messages that mention a work item (`@WEB-14`), newest first: in channels the person can
+/// see, not deleted. A work item the person can't see is not found.
+pub async fn task_mentions(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Vec<MessageRecord>>> {
+    let (me, project) = crate::service::structure::edit_owner(&state, session, Owner::Task, id).await?;
+    let mut conn = state.pool.acquire().await?;
+    require(&mut conn, &me, project, Level::View).await?;
+    let (key, number): (String, i64) =
+        sqlx::query_as("SELECT p.key, t.number FROM task t JOIN project p ON p.id = t.project_id WHERE t.id = $1")
+            .bind(id)
+            .fetch_one(&mut *conn)
+            .await?;
+    // The stored text keeps `@KEY-N` as written; the exact check below drops `@KEY-N0`, code and
+    // addresses, so read more than are shown.
+    let pattern = crate::service::search::contains_pattern(&fold(&format!("@{key}-{number}")));
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT m.id FROM message m
+         WHERE m.workspace_id = $1 AND m.channel_id IN (SELECT channel_id FROM ob_visible_channels($1, $2))
+           AND m.deleted_at IS NULL AND m.body_norm LIKE $3
+         ORDER BY m.created_at DESC, m.seq DESC
+         LIMIT $4",
+    )
+    .bind(me.ws)
+    .bind(me.user_id)
+    .bind(pattern)
+    .bind((MENTIONS_SHOWN * 4) as i64)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut found: std::collections::HashMap<Uuid, MessageRecord> =
+        repo::messages_by_id(&mut conn, &ids).await?.into_iter().map(|m| (m.id, m)).collect();
+    let mentions = |m: &MessageRecord| {
+        scan(&m.body)
+            .iter()
+            .any(|f| matches!(&f.mention, Mention::Task { key: k, number: n } if *k == key && *n == number))
+    };
+    Ok(Json(ids.iter().filter_map(|id| found.remove(id)).filter(mentions).take(MENTIONS_SHOWN).collect()))
 }
 
 fn search_text(body: &str) -> String {

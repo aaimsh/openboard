@@ -1,15 +1,17 @@
 //! The sidebar: workspace, search, Home, Assigned to me, Pinned, the projects (archived ones
-//! after, dimmed), the owner's and admins' Workspace section (Members, Invites, Audit log), and
-//! the signed-in person with the connection state, who opens their Account. Channels, direct
-//! messages and docs join it in M4 and M5.
+//! after, dimmed), channels and direct messages (unread ones bold, with a count, or an @ count in
+//! red when they mention the person), the owner's and admins' Workspace section (Members,
+//! Invites, Audit log), and the signed-in person with the connection state, who opens their
+//! Account. Docs join it in M5.
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     div, prelude::FluentBuilder as _, px,
 };
-use ob_client::query;
 use ob_client::store::Conn;
-use ob_shared::model::{Visibility, WorkspaceRole};
+use ob_client::{chat, query};
+use ob_shared::model::{ChannelKind, Visibility, WorkspaceRole};
+use uuid::Uuid;
 
 use super::shell::Shell;
 use super::style::{self, row};
@@ -33,6 +35,78 @@ fn grow_label(text: String) -> gpui_kit::Div {
     div().flex_1().min_w(px(0.)).overflow_hidden().child(label(text))
 }
 
+/// A section's "+" button, which runs `action`.
+fn plus(id: &'static str, action: fn() -> Box<dyn gpui_kit::Action>, cx: &mut Context<Shell>) -> impl IntoElement {
+    div()
+        .id(id)
+        .test_support()
+        .px_1()
+        .cursor_pointer()
+        .child("+")
+        .on_click(cx.listener(move |_, _, window, cx| window.dispatch_action(action(), cx)))
+}
+
+/// What a channel's row shows.
+struct ChannelItem {
+    id: Uuid,
+    kind: ChannelKind,
+    title: String,
+    unread: i64,
+    mentions: usize,
+    /// For a direct message: whether the other person is online.
+    online: Option<bool>,
+}
+
+/// A round mark: green when the person is online, a ring when not.
+pub fn presence(online: bool) -> impl IntoElement {
+    div()
+        .flex_none()
+        .size(px(8.))
+        .rounded_full()
+        .border_1()
+        .border_color(if online { style::hex(0x2f9e44) } else { style::faint() })
+        .when(online, |d| d.bg(style::hex(0x2f9e44)))
+}
+
+/// A count of unread messages, or of the ones that mention the person (red, with @).
+fn badge(unread: i64, mentions: usize) -> Option<impl IntoElement> {
+    let (text, color) = if mentions > 0 {
+        (format!("@{mentions}"), style::red())
+    } else if unread > 0 {
+        (unread.to_string(), style::accent())
+    } else {
+        return None;
+    };
+    Some(
+        div()
+            .flex_none()
+            .px(px(6.))
+            .h(px(17.))
+            .rounded(px(9.))
+            .bg(color)
+            .text_color(style::hex(0xffffff))
+            .text_size(px(11.))
+            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            .flex()
+            .items_center()
+            .child(text),
+    )
+}
+
+fn channel_row(on: bool, item: ChannelItem, cx: &mut Context<Shell>) -> AnyElement {
+    let id = item.id;
+    let mark: AnyElement = match item.online {
+        Some(online) => div().w(px(16.)).flex().justify_center().child(presence(online)).into_any_element(),
+        None => super::chat::channel_mark(item.kind, style::mute()).into_any_element(),
+    };
+    row(ElementId::Name(format!("nav-channel-{id}").into()), on)
+        .child(mark)
+        .child(grow_label(item.title).when(item.unread > 0, |d| d.font_weight(gpui_kit::FontWeight::BOLD)))
+        .when_some(badge(item.unread, item.mentions), |d, b| d.child(b))
+        .on_click(cx.listener(move |this, _, _, cx| this.go(View::Channel(id), cx)))
+        .into_any_element()
+}
+
 pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
     let ui = shell.ui.read(cx);
     let snap = ui.store.shown().expect("loaded");
@@ -47,6 +121,16 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
     let active_people = query::active_count(snap);
     let open_invites = query::open_invites(snap, chrono::Utc::now()).len();
     let workspace = snap.workspace.name.clone();
+    let can_create_channel = chat::can_create_channel(snap);
+    let item = |c: &ob_shared::records::ChannelRecord| {
+        let (unread, mentions) = chat::unread(snap, c.id);
+        let online = (c.kind == ChannelKind::Dm)
+            .then(|| chat::dm_other(snap, c.id).is_some_and(|p| !p.deactivated && ui.store.is_online(p.id)));
+        ChannelItem { id: c.id, kind: c.kind, title: chat::title(snap, c), unread, mentions, online }
+    };
+    let (named, dms) = chat::sidebar(snap);
+    let named: Vec<ChannelItem> = named.into_iter().map(item).collect();
+    let dms: Vec<ChannelItem> = dms.into_iter().map(item).collect();
 
     let nav_item = |id: &'static str, text: &'static str, view: View, n: Option<usize>, cx: &mut Context<Shell>| {
         row(id, current == view)
@@ -70,6 +154,13 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
     }
     if projects.is_empty() {
         projects.push(style::note("No projects you can see.").px(px(8.)).into_any_element());
+    }
+    let channels: Vec<AnyElement> =
+        named.into_iter().map(|c| channel_row(current == View::Channel(c.id), c, cx)).collect();
+    let mut direct: Vec<AnyElement> =
+        dms.into_iter().map(|c| channel_row(current == View::Channel(c.id), c, cx)).collect();
+    if direct.is_empty() {
+        direct.push(style::note("None yet.").px(px(8.)).into_any_element());
     }
 
     let (dot, state) = match conn {
@@ -146,6 +237,16 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
                     )
                 }))
                 .children(projects)
+                .child(section("Channels").when(can_create_channel, |d| {
+                    d.child(div().flex_1()).child(plus("nav-new-channel", || Box::new(super::actions::NewChannel), cx))
+                }))
+                .children(channels)
+                .child(section("Direct messages").child(div().flex_1()).child(plus(
+                    "nav-new-dm",
+                    || Box::new(super::actions::NewDirectMessage),
+                    cx,
+                )))
+                .children(direct)
                 .when(staff, |d| {
                     d.child(section("Workspace"))
                         .child(nav_item("nav-members", "Members", View::Members, Some(active_people), cx))

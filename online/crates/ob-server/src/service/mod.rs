@@ -54,6 +54,7 @@ pub fn routes(api: Router<AppState>) -> Router<AppState> {
         .route("/tasks/{id}/archive", post(tasks::archive))
         .route("/tasks/{id}/restore", post(tasks::restore))
         .route("/tasks/{id}/history", get(tasks::history))
+        .route("/tasks/{id}/mentions", get(chat::task_mentions))
         .route("/pins/{id}", delete(tasks::unpin))
         .route("/pins/{id}/move", post(tasks::move_pin))
         .route("/workspaces/{ws}/channels", get(chat::list).post(chat::create))

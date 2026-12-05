@@ -18,6 +18,8 @@ use uuid::Uuid;
 
 use super::access::AddChoice;
 use super::actions::*;
+use super::chat::ChannelPane;
+use super::chat_sheets::{EditChannelSheet, NewChannelSheet};
 use super::invite::InviteSheet;
 use super::new_project::NewProjectSheet;
 use super::new_task::NewTaskSheet;
@@ -25,7 +27,7 @@ use super::palette::Palette;
 use super::people::AccountInputs;
 use super::style::{self, Look, button};
 use super::task_sheet::TaskSheet;
-use super::{content, people, project, sidebar};
+use super::{chat_sheets, content, people, project, sidebar};
 use crate::state::nav::{Tab, View};
 use crate::state::overlay::Overlay;
 use crate::state::ui::Ui;
@@ -70,6 +72,12 @@ pub struct Shell {
     new_task: Option<Entity<NewTaskSheet>>,
     new_project: Option<Entity<NewProjectSheet>>,
     invite: Option<Entity<InviteSheet>>,
+    new_channel: Option<Entity<NewChannelSheet>>,
+    edit_channel: Option<Entity<EditChannelSheet>>,
+    /// The open channel or direct message.
+    pub chat: Option<Entity<ChannelPane>>,
+    /// Whether the window's activation is followed yet (it needs the window, which `new` hasn't).
+    watching_activation: bool,
     pub(crate) structure: Option<project::StructureInputs>,
     /// The Account screen's fields, while it is open.
     pub account: Option<AccountInputs>,
@@ -93,6 +101,10 @@ impl Shell {
             new_task: None,
             new_project: None,
             invite: None,
+            new_channel: None,
+            edit_channel: None,
+            chat: None,
+            watching_activation: false,
             structure: None,
             account: None,
             access_add: None,
@@ -134,9 +146,17 @@ impl Shell {
         self.dropdown = None;
         self.ui.update(cx, |ui, cx| {
             ui.overlays.close();
+            // An open channel shows again: what it shows is read.
+            ui.mark_read(Utc::now());
             cx.notify();
         });
-        window.focus(&self.focus, cx);
+        // Back to the composer in a channel, else to the window.
+        match self.chat.clone() {
+            Some(pane) if matches!(self.ui.read(cx).view(), View::Channel(_)) => {
+                pane.update(cx, |p, cx| p.focus(window, cx))
+            }
+            _ => window.focus(&self.focus, cx),
+        }
     }
 
     pub fn toggle_dropdown(&mut self, d: Dropdown, cx: &mut Context<Self>) {
@@ -252,6 +272,70 @@ impl Shell {
         cx.emit(SignOutRequested);
     }
 
+    fn new_channel(&mut self, cx: &mut Context<Self>) {
+        let allowed = self.ui.read(cx).store.shown().is_some_and(ob_client::chat::can_create_channel);
+        if !allowed {
+            self.toast("Guests can't create channels.", cx);
+            return;
+        }
+        self.open(Overlay::NewChannel, cx);
+    }
+
+    /// The channel the window is in, if any.
+    fn current_channel(&self, cx: &App) -> Option<Uuid> {
+        match self.ui.read(cx).view() {
+            View::Channel(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    fn channel_members(&mut self, cx: &mut Context<Self>) {
+        let private = self.current_channel(cx).filter(|id| {
+            self.ui
+                .read(cx)
+                .store
+                .shown()
+                .and_then(|s| s.channels.get(id))
+                .is_some_and(|c| c.kind == ob_shared::model::ChannelKind::Private)
+        });
+        match private {
+            Some(id) => self.open(Overlay::ChannelMembers(id), cx),
+            None => self.toast("Open a private channel to see its members.", cx),
+        }
+    }
+
+    fn edit_channel(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.current_channel(cx) else {
+            self.toast("Open a channel to edit it.", cx);
+            return;
+        };
+        let allowed = self.ui.read(cx).store.shown().is_some_and(|s| ob_client::chat::can_edit_channel(s, id));
+        if !allowed {
+            self.toast("Only the channel's maker, the owner and admins can rename it or change its topic.", cx);
+            return;
+        }
+        self.open(Overlay::EditChannel(id), cx);
+    }
+
+    /// Builds the open channel's view when the window goes to a channel.
+    fn sync_content(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.ui.read(cx).view() {
+            View::Channel(id) => {
+                if self.chat.as_ref().is_none_or(|p| p.read(cx).channel != id) {
+                    let shell = cx.entity();
+                    let ui = self.ui.clone();
+                    let pane = cx.new(|cx| ChannelPane::new(shell, ui, id, window, cx));
+                    // The composer takes the keys, unless something is open over the window.
+                    if self.ui.read(cx).overlays.current().is_none() {
+                        pane.update(cx, |p, cx| p.focus(window, cx));
+                    }
+                    self.chat = Some(pane);
+                }
+            }
+            _ => self.chat = None,
+        }
+    }
+
     /// Builds the open overlay's view when it changes.
     fn sync_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.ui.read(cx).overlays.current().cloned();
@@ -314,6 +398,31 @@ impl Shell {
             }
             _ => self.invite = None,
         }
+        match &current {
+            Some(Overlay::NewChannel) => {
+                if self.new_channel.is_none() {
+                    let shell = cx.entity();
+                    let ui = self.ui.clone();
+                    let sheet = cx.new(|cx| NewChannelSheet::new(shell, ui, window, cx));
+                    sheet.update(cx, |s, cx| s.focus(window, cx));
+                    self.new_channel = Some(sheet);
+                }
+            }
+            _ => self.new_channel = None,
+        }
+        match &current {
+            Some(Overlay::EditChannel(id)) => {
+                if self.edit_channel.as_ref().is_none_or(|s| s.read(cx).channel != *id) {
+                    let shell = cx.entity();
+                    let ui = self.ui.clone();
+                    let id = *id;
+                    let sheet = cx.new(|cx| EditChannelSheet::new(shell, ui, id, window, cx));
+                    sheet.update(cx, |s, cx| s.focus(window, cx));
+                    self.edit_channel = Some(sheet);
+                }
+            }
+            _ => self.edit_channel = None,
+        }
     }
 
     fn render_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -331,6 +440,18 @@ impl Shell {
             Overlay::ResetReady { user, link } => {
                 let name = self.ui.read(cx).store.shown().map(|s| people::name_of(s, user)).unwrap_or_default();
                 people::reset_ready(name, link, cx)
+            }
+            Overlay::NewChannel => self.new_channel.clone()?.into_any_element(),
+            Overlay::EditChannel(_) => self.edit_channel.clone()?.into_any_element(),
+            Overlay::NewDm => {
+                let snap = self.ui.read(cx).store.shown()?.clone();
+                chat_sheets::new_dm(&snap, cx)
+            }
+            Overlay::ChannelMembers(id) => {
+                let ui = self.ui.read(cx);
+                let writable = ui.store.writable();
+                let snap = ui.store.shown()?.clone();
+                chat_sheets::channel_members(&snap, id, writable, cx)
             }
         };
         let scrim = div()
@@ -488,7 +609,21 @@ impl Render for Shell {
         if !self.focus.contains_focused(window, cx) {
             window.focus(&self.focus, cx);
         }
+        if !self.watching_activation {
+            self.watching_activation = true;
+            // What the window shows counts as read only while it is the active window.
+            cx.observe_window_activation(window, |this, window, cx| {
+                let active = window.is_window_active();
+                this.ui.update(cx, |ui, cx| {
+                    ui.inactive = !active;
+                    ui.mark_read(Utc::now());
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         self.sync_overlay(window, cx);
+        self.sync_content(window, cx);
         let overlay = self.render_overlay(cx);
         let banner = self.banner(cx);
         let toasts = self.toasts(cx);
@@ -501,6 +636,10 @@ impl Render for Shell {
                 View::Invites => people::invites(self, cx),
                 View::Audit => people::audit(self, cx),
                 View::Account => people::account(self, window, cx),
+                View::Channel(_) => match self.chat.clone() {
+                    Some(pane) => pane.into_any_element(),
+                    None => div().into_any_element(),
+                },
                 other => content::view(self, other, cx),
             }
         } else {
@@ -547,6 +686,10 @@ impl Render for Shell {
                 Some(t) => this.toggle_archived(t, cx),
                 None => this.toast("Open a work item to archive it.", cx),
             }))
+            .on_action(cx.listener(|this, _: &NewChannel, _, cx| this.new_channel(cx)))
+            .on_action(cx.listener(|this, _: &NewDirectMessage, _, cx| this.open(Overlay::NewDm, cx)))
+            .on_action(cx.listener(|this, _: &ShowChannelMembers, _, cx| this.channel_members(cx)))
+            .on_action(cx.listener(|this, _: &EditChannel, _, cx| this.edit_channel(cx)))
             .on_action(cx.listener(|this, _: &CloseOverlay, window, cx| this.close_overlay(window, cx)))
             .on_action(cx.listener(|this, _: &SignOut, _, cx| this.sign_out(cx)))
             .child(side)

@@ -101,6 +101,7 @@ pub fn members(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
     let snap = ui.store.shown().expect("loaded").clone();
     let resetting = ui.calling(|c| matches!(c, Call::ResetLink { .. }));
     let owner = query::my_role(&snap) == Some(WorkspaceRole::Owner);
+    let online: Vec<uuid::Uuid> = snap.people.keys().copied().filter(|u| ui.store.is_online(*u)).collect();
     let cols = [
         (Col::Grow(170.), "Person"),
         (Col::Grow(170.), "Email"),
@@ -142,10 +143,22 @@ pub fn members(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
         };
         let keys: Vec<String> = query::projects_of(&snap, id).into_iter().map(|p| p.key.clone()).collect();
         let projects = if keys.is_empty() { "—".to_string() } else { keys.join(", ") };
+        // As the prototype: deactivated, online (a green mark) or away.
         let status = if deactivated {
             style::tag("none", "deactivated").into_any_element()
+        } else if online.contains(&id) {
+            div()
+                .id(ElementId::Name(format!("online-{id}").into()))
+                .test_support()
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_size(px(12.))
+                .child(super::sidebar::presence(true))
+                .child("online")
+                .into_any_element()
         } else {
-            style::note("active").into_any_element()
+            style::note("away").into_any_element()
         };
         let actions: AnyElement = if locked {
             if role == WorkspaceRole::Owner {

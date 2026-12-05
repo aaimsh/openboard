@@ -469,3 +469,14 @@ fn the_new_line_goes_above_the_first_message_by_someone_else_after_the_mark() {
     assert_eq!(chat::first_new(&ms, 1, uid(OWNER)), Some(ms[2].record.id), "not my own");
     assert_eq!(chat::first_new(&ms, 3, uid(OWNER)), None);
 }
+
+#[test]
+fn the_command_bar_asks_the_server_for_messages_with_the_words_encoded() {
+    use crate::calls::{Call, query_value};
+    assert_eq!(query_value("release notes"), "release%20notes");
+    assert_eq!(query_value("a&b=c#d"), "a%26b%3Dc%23d");
+    assert_eq!(query_value("مرحبا"), "%D9%85%D8%B1%D8%AD%D8%A8%D8%A7");
+    let req = Call::Search { q: "WEB-3 مرحبا".into() }.request_in(uid(9));
+    assert_eq!(req.method, reqwest::Method::GET);
+    assert_eq!(req.path, format!("/workspaces/{}/search?q=WEB-3%20%D9%85%D8%B1%D8%AD%D8%A8%D8%A7&limit=8", uid(9)));
+}

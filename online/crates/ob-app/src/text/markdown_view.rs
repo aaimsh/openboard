@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 
 use super::bidi::Dir;
-use super::markdown::{Block, BlockKind, Inline, Marker, parse};
+use super::markdown::{AsWritten, Block, BlockKind, Inline, Marker, MentionLook, Resolve, parse_with};
 
 /// Colors the view uses. The app passes its theme's; tests use the defaults.
 #[derive(Clone, Copy)]
@@ -17,27 +17,44 @@ pub struct MarkdownColors {
     pub code_background: Hsla,
     pub quote_bar: Hsla,
     pub muted: Hsla,
+    /// A mention: its background and its text, the reader's own, and one of something hidden.
+    pub mention: (Hsla, Hsla),
+    pub mention_me: (Hsla, Hsla),
+    pub mention_hidden: (Hsla, Hsla),
+    /// A work item chip's id and "done".
+    pub mention_detail: Hsla,
 }
 
 impl Default for MarkdownColors {
+    /// The prototype's: `.mention`, `.mention.me` and `.mention.hid`.
     fn default() -> Self {
+        let hex = |v: u32| -> Hsla { gpui_kit::rgb(v).into() };
         Self {
             link: hsla(0.6, 0.8, 0.45, 1.0),
             code_background: hsla(0.0, 0.0, 0.5, 0.15),
             quote_bar: hsla(0.0, 0.0, 0.6, 1.0),
             muted: hsla(0.0, 0.0, 0.45, 1.0),
+            mention: (hex(0xe2e1fb), hex(0x4a43d4)),
+            mention_me: (hex(0xffe8cc), hex(0xa33f00)),
+            mention_hidden: (hex(0xf3f3f5), hex(0x6b6b76)),
+            mention_detail: hex(0x6b6b76),
         }
     }
 }
 
-/// Formatted Markdown.
+/// Formatted Markdown, mentions as written.
 pub fn markdown_view(source: &str) -> MarkdownView {
-    markdown_view_with(source, MarkdownColors::default())
+    markdown_view_in(source, &AsWritten)
 }
 
-pub fn markdown_view_with(source: &str, colors: MarkdownColors) -> MarkdownView {
+/// Formatted Markdown with mentions as the reader sees them.
+pub fn markdown_view_in(source: &str, resolve: &dyn Resolve) -> MarkdownView {
+    markdown_view_with(source, resolve, MarkdownColors::default())
+}
+
+pub fn markdown_view_with(source: &str, resolve: &dyn Resolve, colors: MarkdownColors) -> MarkdownView {
     let mut probes = Vec::new();
-    let blocks = parse(source).into_iter().map(|b| block(b, colors, &mut probes)).collect();
+    let blocks = parse_with(source, resolve).into_iter().map(|b| block(b, colors, &mut probes)).collect();
     MarkdownView { blocks, probes }
 }
 
@@ -50,6 +67,9 @@ pub struct BlockProbe {
     pub marker_text: Option<String>,
     pub body: RtlLayout,
     pub quote_bar: Option<std::rc::Rc<std::cell::Cell<Option<gpui_kit::Bounds<gpui_kit::Pixels>>>>>,
+    /// The block's links and mentions that open something: where they are in its text, and what
+    /// they open.
+    pub links: Vec<(std::ops::Range<usize>, String)>,
 }
 
 pub struct MarkdownView {
@@ -62,6 +82,14 @@ impl MarkdownView {
     pub fn probes(&self) -> Vec<BlockProbe> {
         self.probes.clone()
     }
+}
+
+/// What the link or mention at a point of the window opens, once the text has been drawn.
+pub fn link_at(probes: &[BlockProbe], position: gpui_kit::Point<gpui_kit::Pixels>) -> Option<String> {
+    probes.iter().find_map(|p| {
+        let i = p.body.index_for_position(position).ok()?;
+        p.links.iter().find(|(r, _)| r.contains(&i)).map(|(_, target)| target.clone())
+    })
 }
 
 impl IntoElement for MarkdownView {
@@ -89,9 +117,23 @@ fn highlights(inline: &Inline, colors: MarkdownColors) -> Vec<(std::ops::Range<u
             if span.strike {
                 h.strikethrough = Some(StrikethroughStyle { thickness: px(1.), color: None });
             }
-            if span.link {
+            if span.link && span.mention.is_none() {
                 h.color = Some(colors.link);
                 h.underline = Some(UnderlineStyle { thickness: px(1.), color: Some(colors.link), wavy: false });
+            }
+            if let Some(look) = span.mention {
+                let (background, ink, weight) = match look {
+                    MentionLook::Person => (colors.mention.0, colors.mention.1, FontWeight::SEMIBOLD),
+                    MentionLook::Me => (colors.mention_me.0, colors.mention_me.1, FontWeight::SEMIBOLD),
+                    MentionLook::Object => (colors.mention.0, colors.mention.1, FontWeight::MEDIUM),
+                    MentionLook::ObjectDetail => (colors.mention.0, colors.mention_detail, FontWeight::NORMAL),
+                    MentionLook::Hidden => (colors.mention_hidden.0, colors.mention_hidden.1, FontWeight::MEDIUM),
+                };
+                h.background_color = Some(background);
+                h.color = Some(ink);
+                if !span.bold {
+                    h.font_weight = Some(weight);
+                }
             }
             (range.clone(), h)
         })
@@ -119,8 +161,14 @@ fn marker_text(marker: &Marker) -> &'static str {
 fn block(b: Block, colors: MarkdownColors, probes: &mut Vec<BlockProbe>) -> AnyElement {
     let rtl = b.dir.is_rtl();
     let body_text = text(b.inline.clone(), b.dir, colors);
-    let mut probe =
-        BlockProbe { rtl, marker: None, marker_text: None, body: body_text.layout().clone(), quote_bar: None };
+    let mut probe = BlockProbe {
+        rtl,
+        marker: None,
+        marker_text: None,
+        body: body_text.layout().clone(),
+        quote_bar: None,
+        links: b.inline.links.clone(),
+    };
     let mut body_text = Some(body_text);
     let mut take = || body_text.take().expect("one body");
     let body: AnyElement = match b.kind {

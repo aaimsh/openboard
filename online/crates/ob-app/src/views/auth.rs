@@ -335,9 +335,8 @@ impl Render for AuthView {
                         format!("Join as a {}", info.role)
                     }))
                     .when(!info.projects.is_empty(), |d| {
-                        // Channels join this sentence with chat (M4).
                         d.child(style::note(if guest {
-                            "You will see only these projects and the people on them:"
+                            "You will see only these projects, their channels and the people on them:"
                         } else {
                             "You are also added to:"
                         }))
