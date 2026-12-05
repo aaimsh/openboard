@@ -20,6 +20,9 @@ pub struct Opt {
     /// The option's element id.
     pub id: String,
     pub text: String,
+    /// App wording shown after the text, apart from it ("guest" after a name), so a name in Arabic
+    /// doesn't pull it to its left.
+    pub detail: Option<String>,
     /// The current choice.
     pub on: bool,
     pub enabled: bool,
@@ -33,7 +36,12 @@ impl Opt {
         on: bool,
         pick: impl Fn(&mut Shell, &mut Context<Shell>) + 'static,
     ) -> Self {
-        Self { id: id.into(), text: text.into(), on, enabled: true, pick: Rc::new(pick) }
+        Self { id: id.into(), text: text.into(), detail: None, on, enabled: true, pick: Rc::new(pick) }
+    }
+
+    pub fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
     }
 
     pub fn enabled(mut self, enabled: bool) -> Self {
@@ -52,24 +60,43 @@ pub fn select(
     opts: Vec<Opt>,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    select_with_detail(shell, which, id, text, None, enabled, opts, cx)
+}
+
+/// A select whose current choice has a detail after it, as its options may ([`Opt::detail`]).
+#[allow(clippy::too_many_arguments)]
+pub fn select_with_detail(
+    shell: &Shell,
+    which: Dropdown,
+    id: String,
+    text: String,
+    detail: Option<String>,
+    enabled: bool,
+    opts: Vec<Opt>,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     let open = enabled && shell.dropdown == Some(which);
+    let detail_id = format!("{id}-detail");
     let trigger = button(ElementId::Name(id.into()), "", Look::Plain, enabled)
         .child(div().max_w(px(200.)).overflow_hidden().child(label(text)))
+        .when_some(detail, |b, d| b.child(detail_text(detail_id, d)))
         .child(style::note(if open { "▴" } else { "▾" }))
         .when(enabled, |b| b.on_click(cx.listener(move |this, _, _, cx| this.toggle_dropdown(which, cx))));
     let menu = open.then(|| {
         let options = opts.into_iter().map(|o| {
             let pick = o.pick.clone();
-            row(ElementId::Name(o.id.into()), o.on).when(!o.enabled, |d| d.opacity(0.45)).child(label(o.text)).when(
-                o.enabled,
-                |d| {
+            let detail_id = format!("{}-detail", o.id);
+            row(ElementId::Name(o.id.into()), o.on)
+                .when(!o.enabled, |d| d.opacity(0.45))
+                .child(label(o.text))
+                .when_some(o.detail, |d, t| d.child(detail_text(detail_id, t)))
+                .when(o.enabled, |d| {
                     d.on_click(cx.listener(move |this, _, _, cx| {
                         this.dropdown = None;
                         pick(this, cx);
                         cx.notify();
                     }))
-                },
-            )
+                })
         });
         // Under the button, or above it when there's no room below (GPUI flips the anchor), and
         // always inside the window.
@@ -94,4 +121,9 @@ pub fn select(
             .child(deferred(anchored().offset(point(px(0.), px(32.))).child(options)).with_priority(1))
     });
     div().relative().flex_none().child(trigger).when_some(menu, |d, m| d.child(m)).into_any_element()
+}
+
+/// The detail after a choice, in its own element: the app's words, muted.
+fn detail_text(id: String, text: String) -> impl IntoElement {
+    div().id(ElementId::Name(id.into())).test_support().flex_none().text_color(style::mute()).child(format!("({text})"))
 }

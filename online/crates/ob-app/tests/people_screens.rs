@@ -454,6 +454,18 @@ fn people_are_added_to_a_project_with_a_role() {
     assert_eq!(s.toasts(), vec![GUEST_NOT_MANAGER]);
 }
 
+/// Someone to add shows as their name, through its own label, with their role after it apart:
+/// an Arabic name reads right to left without pulling "(guest)" to its left.
+#[test]
+fn people_to_add_show_their_role_apart_from_their_name() {
+    let mut s = access(OWNER, SECRET);
+    assert!(s.shows("add-person-detail"), "the chosen person's role");
+    s.click("add-person");
+    for who in [GUEST, MEMBER] {
+        assert!(s.shows(&format!("add-person-{}-detail", uid(who))), "{who}");
+    }
+}
+
 /// A select near the window's bottom opens upward, so all its options show (the access tab's
 /// "add someone" row, in a short window).
 #[test]

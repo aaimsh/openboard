@@ -13,7 +13,7 @@ use ob_shared::model::{ProjectRole, Visibility, WorkspaceRole};
 use ob_shared::records::Snapshot;
 use uuid::Uuid;
 
-use super::select::{Opt, select};
+use super::select::{Opt, select, select_with_detail};
 use super::shell::{Dropdown, Shell};
 use super::style::{self, Col, Look, button, cell, table_head, table_row};
 use crate::text::label;
@@ -161,27 +161,23 @@ pub fn tab(shell: &mut Shell, snap: &Snapshot, project: Uuid, writable: bool, cx
         let addable: Vec<(Uuid, String, WorkspaceRole)> =
             query::addable(snap, project).into_iter().map(|p| (p.id, p.name.clone(), p.role)).collect();
         let picked = choice.person_in(snap);
-        let picked_text = picked
-            .and_then(|id| addable.iter().find(|a| a.0 == id))
-            .map_or_else(|| "Nobody else to add".to_string(), |(_, name, role)| format!("{name} ({})", role.as_str()));
+        let picked_person = picked.and_then(|id| addable.iter().find(|a| a.0 == id));
+        let picked_text = picked_person.map_or_else(|| "Nobody else to add".to_string(), |(_, name, _)| name.clone());
+        let picked_role = picked_person.map(|(_, _, role)| role.as_str().to_string());
         let people_opts = addable
             .iter()
             .map(|(id, name, role)| {
                 let id = *id;
-                Opt::new(
-                    format!("add-person-{id}"),
-                    format!("{name} ({})", role.as_str()),
-                    picked == Some(id),
-                    move |sh, cx| {
-                        let mut c = match sh.access_add {
-                            Some(c) if c.project == project => c,
-                            _ => AddChoice::new(project),
-                        };
-                        c.person = Some(id);
-                        sh.access_add = Some(c);
-                        cx.notify();
-                    },
-                )
+                Opt::new(format!("add-person-{id}"), name.clone(), picked == Some(id), move |sh, cx| {
+                    let mut c = match sh.access_add {
+                        Some(c) if c.project == project => c,
+                        _ => AddChoice::new(project),
+                    };
+                    c.person = Some(id);
+                    sh.access_add = Some(c);
+                    cx.notify();
+                })
+                .detail(role.as_str())
             })
             .collect();
         let role_opts = [ProjectRole::Editor, ProjectRole::Viewer, ProjectRole::Manager]
@@ -198,11 +194,12 @@ pub fn tab(shell: &mut Shell, snap: &Snapshot, project: Uuid, writable: bool, cx
                 })
             })
             .collect();
-        let person_select = select(
+        let person_select = select_with_detail(
             shell,
             Dropdown::AddPerson,
             "add-person".into(),
             picked_text,
+            picked_role,
             can && picked.is_some(),
             people_opts,
             cx,
