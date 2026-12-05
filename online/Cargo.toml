@@ -47,3 +47,4 @@ lto = "thin"
 [patch.crates-io]
 gpui-bidi = { path = "vendor/gpui-bidi" }
 gpui-base = { path = "vendor/gpui-base" }
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }

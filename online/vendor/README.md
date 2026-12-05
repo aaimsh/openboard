@@ -1,6 +1,6 @@
 # Vendored crates
 
-Two crates are vendored with small, marked patches (search for `OpenBoard patch`). Both are pulled in
+Three crates are vendored with small, marked patches (search for `OpenBoard patch`). Both are pulled in
 through `[patch.crates-io]` in `../Cargo.toml`, so every crate in the graph uses the patched copy.
 When moving the gpui-kit pin, diff these against the new upstream versions and carry the patches.
 
@@ -31,3 +31,16 @@ The kit's text inputs (`Input`, `Textarea`).
 - `range_rects` (doc-hidden): a test seam that returns the rectangles a range is painted as.
 
 `git diff --no-index` against the published crate shows the whole patch.
+
+## gpui-pre-windows 0.3.15 (Apache-2.0, GPUI's Windows backend)
+
+DirectWrite line layout (`src/direct_write.rs`, `DrawGlyphRun`).
+
+- Glyphs are placed from the run's baseline origin in the run's own direction. DirectWrite hands a
+  right-to-left run over in logical order with its origin at the run's right edge; upstream laid
+  every run out left to right from the running width, so Arabic words came out with their letters
+  in reverse order. Right-to-left runs are returned in visual (x-ascending) order with logical
+  indices, as the macOS and Linux shapers return them, and a line's runs are sorted by x.
+- Found by the Arabic display checks (D2, D4) and editing checks (E2 to E5, E7, E8) on the Windows
+  CI runner, once the tests used the real DirectWrite text system.
+
