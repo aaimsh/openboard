@@ -7,10 +7,20 @@ use serde_json::Value;
 /// The client version sent in `X-OB-Client`.
 pub const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// A refusal from the server, as its error body described it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApiFailure {
+    pub status: u16,
+    pub code: String,
+    pub message: String,
+    pub field: Option<String>,
+    pub details: Option<Value>,
+}
+
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum SdkError {
-    #[error("{message}")]
-    Api { status: u16, code: String, message: String, field: Option<String>, details: Option<Value> },
+    #[error("{}", .0.message)]
+    Api(Box<ApiFailure>),
     #[error("the server could not be reached: {0}")]
     Network(String),
     #[error("unexpected answer from the server: {0}")]
@@ -20,14 +30,22 @@ pub enum SdkError {
 impl SdkError {
     pub fn status(&self) -> Option<u16> {
         match self {
-            SdkError::Api { status, .. } => Some(*status),
+            SdkError::Api(failure) => Some(failure.status),
+            _ => None,
+        }
+    }
+
+    /// The server's details for the refusal, such as the latest notes on a conflict.
+    pub fn details(&self) -> Option<&Value> {
+        match self {
+            SdkError::Api(failure) => failure.details.as_ref(),
             _ => None,
         }
     }
 
     pub fn code(&self) -> Option<&str> {
         match self {
-            SdkError::Api { code, .. } => Some(code),
+            SdkError::Api(failure) => Some(&failure.code),
             _ => None,
         }
     }
@@ -69,7 +87,12 @@ impl Client {
         self.token.as_deref()
     }
 
-    pub async fn send_raw(&self, method: Method, path: &str, body: Option<Vec<u8>>) -> Result<(StatusCode, Value), SdkError> {
+    pub async fn send_raw(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+    ) -> Result<(StatusCode, Value), SdkError> {
         let url = format!("{}/api/v1{}", self.base, path);
         let mut req = self.http.request(method, url).header("x-ob-client", &self.version);
         if let Some(token) = &self.token {
@@ -84,22 +107,28 @@ impl Client {
         let value = if bytes.is_empty() {
             Value::Null
         } else {
-            serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
+            serde_json::from_slice(&bytes)
+                .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
         };
         if status.is_success() {
             return Ok((status, value));
         }
         let error = &value["error"];
-        Err(SdkError::Api {
+        Err(SdkError::Api(Box::new(ApiFailure {
             status: status.as_u16(),
             code: error["code"].as_str().unwrap_or("unknown").to_string(),
             message: error["message"].as_str().map(str::to_string).unwrap_or_else(|| value.to_string()),
             field: error["field"].as_str().map(str::to_string),
             details: error.get("details").cloned(),
-        })
+        })))
     }
 
-    pub async fn send<B: Serialize, T: DeserializeOwned>(&self, method: Method, path: &str, body: Option<&B>) -> Result<T, SdkError> {
+    pub async fn send<B: Serialize, T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&B>,
+    ) -> Result<T, SdkError> {
         let body = body.map(|b| serde_json::to_vec(b).expect("request body serializes"));
         let (_, value) = self.send_raw(method, path, body).await?;
         serde_json::from_value(value).map_err(|e| SdkError::Decode(e.to_string()))

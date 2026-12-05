@@ -34,7 +34,14 @@ pub fn task_search_text(title: &str, notes: &str) -> String {
 }
 
 /// Appends a history entry.
-pub async fn record(conn: &mut PgConnection, task: Uuid, actor: Option<Uuid>, field: &str, old: &str, new: &str) -> ApiResult<()> {
+pub async fn record(
+    conn: &mut PgConnection,
+    task: Uuid,
+    actor: Option<Uuid>,
+    field: &str,
+    old: &str,
+    new: &str,
+) -> ApiResult<()> {
     sqlx::query("INSERT INTO task_change (task_id, actor_id, field, old_value, new_value) VALUES ($1, $2, $3, $4, $5)")
         .bind(task)
         .bind(actor)
@@ -47,15 +54,28 @@ pub async fn record(conn: &mut PgConnection, task: Uuid, actor: Option<Uuid>, fi
 }
 
 /// A title or notes change folds into the same person's entry from under a minute ago.
-async fn record_folding(conn: &mut PgConnection, task: Uuid, actor: Option<Uuid>, field: &str, old: &str, new: &str) -> ApiResult<()> {
+async fn record_folding(
+    conn: &mut PgConnection,
+    task: Uuid,
+    actor: Option<Uuid>,
+    field: &str,
+    old: &str,
+    new: &str,
+) -> ApiResult<()> {
     debug_assert!(folds(field));
-    let latest: Option<(i64, Option<Uuid>, String, DateTime<Utc>, String)> = sqlx::query_as(
+    type ChangeRow = (i64, Option<Uuid>, String, DateTime<Utc>, String);
+    let latest: Option<ChangeRow> = sqlx::query_as(
         "SELECT id, actor_id, field, at, old_value FROM task_change WHERE task_id = $1 ORDER BY id DESC LIMIT 1",
     )
     .bind(task)
     .fetch_optional(&mut *conn)
     .await?;
-    let last = latest.as_ref().map(|(_, actor, field, at, old)| LatestChange { actor: *actor, field, at: *at, old_value: old });
+    let last = latest.as_ref().map(|(_, actor, field, at, old)| LatestChange {
+        actor: *actor,
+        field,
+        at: *at,
+        old_value: old,
+    });
     match record_text(last.as_ref(), actor, field, new, Utc::now()) {
         Record::Append => record(conn, task, actor, field, old, new).await,
         Record::Extend => {
@@ -67,14 +87,22 @@ async fn record_folding(conn: &mut PgConnection, task: Uuid, actor: Option<Uuid>
             Ok(())
         }
         Record::Remove => {
-            sqlx::query("DELETE FROM task_change WHERE id = $1").bind(latest.expect("remove has a latest").0).execute(conn).await?;
+            sqlx::query("DELETE FROM task_change WHERE id = $1")
+                .bind(latest.expect("remove has a latest").0)
+                .execute(conn)
+                .await?;
             Ok(())
         }
     }
 }
 
-async fn lane_in_project(conn: &mut PgConnection, lane: Uuid, project: Uuid) -> ApiResult<ob_shared::records::LaneRecord> {
-    let lane = repo::lane(conn, lane).await.map_err(|_| ApiError::invalid_field("lane_id", "That lane doesn't exist."))?;
+async fn lane_in_project(
+    conn: &mut PgConnection,
+    lane: Uuid,
+    project: Uuid,
+) -> ApiResult<ob_shared::records::LaneRecord> {
+    let lane =
+        repo::lane(conn, lane).await.map_err(|_| ApiError::invalid_field("lane_id", "That lane doesn't exist."))?;
     if lane.project_id != project {
         return Err(ApiError::invalid_field("lane_id", "A task can only move to a lane in its own project."));
     }
@@ -93,7 +121,8 @@ fn parse_due(value: Option<&str>) -> ApiResult<Option<NaiveDate>> {
 
 async fn check_module(conn: &mut PgConnection, module: Option<Uuid>, project: Uuid) -> ApiResult<Option<String>> {
     let Some(module) = module else { return Ok(None) };
-    let row: Option<(Uuid, String)> = sqlx::query_as("SELECT project_id, name FROM module WHERE id = $1").bind(module).fetch_optional(conn).await?;
+    let row: Option<(Uuid, String)> =
+        sqlx::query_as("SELECT project_id, name FROM module WHERE id = $1").bind(module).fetch_optional(conn).await?;
     match row {
         Some((p, name)) if p == project => Ok(Some(name)),
         _ => Err(ApiError::invalid_field("module_id", "A task can only join a module of its own project.")),
@@ -103,7 +132,10 @@ async fn check_module(conn: &mut PgConnection, module: Option<Uuid>, project: Uu
 /// Label names in label order; refuses labels of another project.
 async fn check_labels(conn: &mut PgConnection, labels: &[Uuid], project: Uuid) -> ApiResult<Vec<String>> {
     let rows: Vec<(Uuid, Uuid, String)> =
-        sqlx::query_as("SELECT id, project_id, name FROM label WHERE id = ANY($1) ORDER BY position").bind(labels).fetch_all(conn).await?;
+        sqlx::query_as("SELECT id, project_id, name FROM label WHERE id = ANY($1) ORDER BY position")
+            .bind(labels)
+            .fetch_all(conn)
+            .await?;
     let unique: std::collections::HashSet<Uuid> = labels.iter().copied().collect();
     if rows.len() != unique.len() || rows.iter().any(|(_, p, _)| *p != project) {
         return Err(ApiError::invalid_field("label_ids", "A task can only have labels of its own project."));
@@ -112,7 +144,12 @@ async fn check_labels(conn: &mut PgConnection, labels: &[Uuid], project: Uuid) -
 }
 
 /// The assignee must be an active person who can edit the project.
-async fn check_assignee(conn: &mut PgConnection, ws: Uuid, user: Option<Uuid>, project: Uuid) -> ApiResult<Option<String>> {
+async fn check_assignee(
+    conn: &mut PgConnection,
+    ws: Uuid,
+    user: Option<Uuid>,
+    project: Uuid,
+) -> ApiResult<Option<String>> {
     let Some(user) = user else { return Ok(None) };
     if project_level(conn, ws, user, project).await? < Level::Edit {
         return Err(ApiError::invalid_field("assignee_id", "Only people who can edit this project can be assigned."));
@@ -195,10 +232,11 @@ pub async fn create(
     let mut tx = state.pool.begin().await?;
     require(&mut tx, &me, project, Level::Edit).await?;
     if let Some(id) = body.id {
-        let existing: Option<(Uuid, Option<Uuid>)> = sqlx::query_as("SELECT project_id, created_by FROM task WHERE id = $1")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?;
+        let existing: Option<(Uuid, Option<Uuid>)> =
+            sqlx::query_as("SELECT project_id, created_by FROM task WHERE id = $1")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
         match existing {
             Some((p, by)) if p == project && by == Some(me.user_id) => {
                 return Ok((StatusCode::OK, Json(repo::task(&mut tx, id).await?)));
@@ -208,10 +246,11 @@ pub async fn create(
         }
     }
     // Lock order: project (numbers), then the lane (positions).
-    let number: i64 = sqlx::query_scalar("UPDATE project SET next_number = next_number + 1 WHERE id = $1 RETURNING next_number - 1")
-        .bind(project)
-        .fetch_one(&mut *tx)
-        .await?;
+    let number: i64 =
+        sqlx::query_scalar("UPDATE project SET next_number = next_number + 1 WHERE id = $1 RETURNING next_number - 1")
+            .bind(project)
+            .fetch_one(&mut *tx)
+            .await?;
     let lane = match body.lane_id {
         Some(lane) => lane_in_project(&mut tx, lane, project).await?,
         None => {
@@ -323,15 +362,21 @@ pub struct Change {
 }
 
 /// Newest first.
-pub async fn history(State(state): State<AppState>, session: Session, Path(id): Path<Uuid>) -> ApiResult<Json<Vec<Change>>> {
+pub async fn history(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Vec<Change>>> {
     let (me, project) = edit_owner(&state, session, Owner::Task, id).await?;
     let mut conn = state.pool.acquire().await?;
     require(&mut conn, &me, project, Level::View).await?;
     Ok(Json(
-        sqlx::query_as("SELECT at, actor_id, field, old_value, new_value FROM task_change WHERE task_id = $1 ORDER BY id DESC")
-            .bind(id)
-            .fetch_all(&mut *conn)
-            .await?,
+        sqlx::query_as(
+            "SELECT at, actor_id, field, old_value, new_value FROM task_change WHERE task_id = $1 ORDER BY id DESC",
+        )
+        .bind(id)
+        .fetch_all(&mut *conn)
+        .await?,
     ))
 }
 
@@ -379,8 +424,11 @@ pub async fn update(
     }
     if let Some(notes) = &body.notes {
         if body.notes_version != Some(old.notes_version) {
-            return Err(ApiError::conflict("notes_conflict", "Someone else changed the notes. Your text is kept; compare and save again.")
-                .with_details(json!({ "notes": old.notes, "notes_version": old.notes_version })));
+            return Err(ApiError::conflict(
+                "notes_conflict",
+                "Someone else changed the notes. Your text is kept; compare and save again.",
+            )
+            .with_details(json!({ "notes": old.notes, "notes_version": old.notes_version })));
         }
         if *notes != old.notes {
             sqlx::query("UPDATE task SET notes = $2, notes_version = notes_version + 1 WHERE id = $1")
@@ -402,7 +450,11 @@ pub async fn update(
     if let Some(priority) = body.priority
         && priority != old.priority
     {
-        sqlx::query("UPDATE task SET priority = $2 WHERE id = $1").bind(id).bind(priority.as_str()).execute(&mut *tx).await?;
+        sqlx::query("UPDATE task SET priority = $2 WHERE id = $1")
+            .bind(id)
+            .bind(priority.as_str())
+            .execute(&mut *tx)
+            .await?;
         record(&mut tx, id, actor, "priority", old.priority.display(), priority.display()).await?;
         changed = true;
     }
@@ -474,7 +526,14 @@ pub struct MoveBody {
     pub anchors: Anchors,
 }
 
-async fn move_into(state: &AppState, me: &Member, project: Uuid, id: Uuid, lane: Uuid, anchors: Anchors) -> ApiResult<TaskRecord> {
+async fn move_into(
+    state: &AppState,
+    me: &Member,
+    project: Uuid,
+    id: Uuid,
+    lane: Uuid,
+    anchors: Anchors,
+) -> ApiResult<TaskRecord> {
     let mut tx = state.pool.begin().await?;
     require(&mut tx, me, project, Level::Edit).await?;
     let target = lane_in_project(&mut tx, lane, project).await?;
@@ -531,25 +590,36 @@ pub async fn set_status(
             .bind(body.status.as_str())
             .fetch_optional(&state.pool)
             .await?;
-    let lane = lane.ok_or_else(|| ApiError::invalid_field("status", format!("This project has no {} lane.", body.status.display())))?;
+    let lane = lane.ok_or_else(|| {
+        ApiError::invalid_field("status", format!("This project has no {} lane.", body.status.display()))
+    })?;
     Ok(Json(move_into(&state, &me, project, id, lane, Anchors::default()).await?))
 }
 
 // --- Archive, restore, delete ---
 
 /// Hides a task from the board, lists and search, and removes its pins. Kept until restored.
-pub async fn archive(State(state): State<AppState>, session: Session, Path(id): Path<Uuid>) -> ApiResult<Json<TaskRecord>> {
+pub async fn archive(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<TaskRecord>> {
     let (me, project) = edit_owner(&state, session, Owner::Task, id).await?;
     let mut tx = state.pool.begin().await?;
     require(&mut tx, &me, project, Level::Edit).await?;
-    let done: Option<Uuid> = sqlx::query_scalar("UPDATE task SET archived_at = now(), updated_at = now() WHERE id = $1 AND archived_at IS NULL RETURNING id")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let done: Option<Uuid> = sqlx::query_scalar(
+        "UPDATE task SET archived_at = now(), updated_at = now() WHERE id = $1 AND archived_at IS NULL RETURNING id",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
     let mut events = Events::new(me.ws, Some(me.user_id));
     if done.is_some() {
         record(&mut tx, id, Some(me.user_id), "archived", "", "").await?;
-        let pins: Vec<(Uuid, Uuid)> = sqlx::query_as("DELETE FROM pin WHERE task_id = $1 RETURNING id, user_id").bind(id).fetch_all(&mut *tx).await?;
+        let pins: Vec<(Uuid, Uuid)> = sqlx::query_as("DELETE FROM pin WHERE task_id = $1 RETURNING id, user_id")
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await?;
         events.push(Scope::Project(project), EventKind::TaskUpdated, repo::task(&mut tx, id).await?);
         for (pin, user) in pins {
             events.push(Scope::User(user), EventKind::PinDeleted, Deleted { id: pin });
@@ -560,14 +630,20 @@ pub async fn archive(State(state): State<AppState>, session: Session, Path(id): 
     Ok(Json(task))
 }
 
-pub async fn restore(State(state): State<AppState>, session: Session, Path(id): Path<Uuid>) -> ApiResult<Json<TaskRecord>> {
+pub async fn restore(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<TaskRecord>> {
     let (me, project) = edit_owner(&state, session, Owner::Task, id).await?;
     let mut tx = state.pool.begin().await?;
     require(&mut tx, &me, project, Level::Edit).await?;
-    let done: Option<Uuid> = sqlx::query_scalar("UPDATE task SET archived_at = NULL, updated_at = now() WHERE id = $1 AND archived_at IS NOT NULL RETURNING id")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let done: Option<Uuid> = sqlx::query_scalar(
+        "UPDATE task SET archived_at = NULL, updated_at = now() WHERE id = $1 AND archived_at IS NOT NULL RETURNING id",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
     let mut events = Events::new(me.ws, Some(me.user_id));
     if done.is_some() {
         record(&mut tx, id, Some(me.user_id), "restored", "", "").await?;
@@ -618,13 +694,16 @@ pub async fn pin(
     let project = crate::access::project_of(&mut tx, ws, owner, body.item_id).await?;
     require(&mut tx, &me, project, Level::View).await?;
     if body.kind == PinKind::Task {
-        let archived: bool = sqlx::query_scalar("SELECT archived_at IS NOT NULL FROM task WHERE id = $1").bind(body.item_id).fetch_one(&mut *tx).await?;
+        let archived: bool = sqlx::query_scalar("SELECT archived_at IS NOT NULL FROM task WHERE id = $1")
+            .bind(body.item_id)
+            .fetch_one(&mut *tx)
+            .await?;
         if archived {
             return Err(ApiError::invalid("Archived tasks can't be pinned."));
         }
     }
     let column = if body.kind == PinKind::Task { "task_id" } else { "module_id" };
-    let existing: Option<(Uuid, Uuid, String, Option<Uuid>, Option<Uuid>, String)> =
+    let existing: Option<repo::PinRow> =
         sqlx::query_as(sqlx::AssertSqlSafe(format!("{PIN_ROW} WHERE user_id = $1 AND {column} = $2")))
             .bind(me.user_id)
             .bind(body.item_id)
@@ -633,12 +712,16 @@ pub async fn pin(
     if let Some(row) = existing {
         return Ok((StatusCode::OK, Json(repo::pin_of(row))));
     }
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 12))").bind(me.user_id).execute(&mut *tx).await?;
-    let last: Option<String> = sqlx::query_scalar("SELECT max(position) FROM pin WHERE user_id = $1 AND project_id = $2")
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 12))")
         .bind(me.user_id)
-        .bind(project)
-        .fetch_one(&mut *tx)
+        .execute(&mut *tx)
         .await?;
+    let last: Option<String> =
+        sqlx::query_scalar("SELECT max(position) FROM pin WHERE user_id = $1 AND project_id = $2")
+            .bind(me.user_id)
+            .bind(project)
+            .fetch_one(&mut *tx)
+            .await?;
     let position = ob_shared::position::key_between(last.as_deref(), None)?;
     let id = Uuid::new_v4();
     sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -692,12 +775,16 @@ pub async fn move_pin(
 ) -> ApiResult<Json<PinRecord>> {
     let (me, pin) = own_pin(&state, session, id).await?;
     let mut tx = state.pool.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 12))").bind(me.user_id).execute(&mut *tx).await?;
-    let rows: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, position FROM pin WHERE user_id = $1 AND project_id = $2 ORDER BY position")
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 12))")
         .bind(me.user_id)
-        .bind(pin.project_id)
-        .fetch_all(&mut *tx)
+        .execute(&mut *tx)
         .await?;
+    let rows: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT id, position FROM pin WHERE user_id = $1 AND project_id = $2 ORDER BY position")
+            .bind(me.user_id)
+            .bind(pin.project_id)
+            .fetch_all(&mut *tx)
+            .await?;
     let list: Vec<(Uuid, &str)> = rows.iter().filter(|(x, _)| *x != id).map(|(x, p)| (*x, p.as_str())).collect();
     let position = ob_shared::position::place(&list, anchors.after, anchors.before, true)?;
     sqlx::query("UPDATE pin SET position = $2 WHERE id = $1").bind(id).bind(&position).execute(&mut *tx).await?;
@@ -709,7 +796,11 @@ pub async fn move_pin(
 }
 
 /// Your pins in a project, in order.
-pub async fn pins(State(state): State<AppState>, session: Session, Path(project): Path<Uuid>) -> ApiResult<Json<Vec<PinRecord>>> {
+pub async fn pins(
+    State(state): State<AppState>,
+    session: Session,
+    Path(project): Path<Uuid>,
+) -> ApiResult<Json<Vec<PinRecord>>> {
     let me = member_for_project(&state, session, project).await?;
     let mut conn = state.pool.acquire().await?;
     require(&mut conn, &me, project, Level::View).await?;

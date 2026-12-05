@@ -98,7 +98,11 @@ pub async fn create(
         key
     };
     let count = taken.len();
-    let color = if body.color.trim().is_empty() { PROJECT_COLORS[count % PROJECT_COLORS.len()].to_string() } else { body.color.trim().to_string() };
+    let color = if body.color.trim().is_empty() {
+        PROJECT_COLORS[count % PROJECT_COLORS.len()].to_string()
+    } else {
+        body.color.trim().to_string()
+    };
     let icon = body.icon.map(|i| i.trim().to_string()).unwrap_or_else(|| DEFAULT_PROJECT_ICON.to_string());
     let position = position_in(
         &mut tx,
@@ -146,12 +150,14 @@ pub async fn create(
     }
     // A member who makes a private project manages it.
     if body.visibility == Some(Visibility::Private) && !me.role.is_staff() {
-        sqlx::query("INSERT INTO project_member (workspace_id, project_id, user_id, role) VALUES ($1, $2, $3, 'manager')")
-            .bind(ws)
-            .bind(id)
-            .bind(me.user_id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "INSERT INTO project_member (workspace_id, project_id, user_id, role) VALUES ($1, $2, $3, 'manager')",
+        )
+        .bind(ws)
+        .bind(id)
+        .bind(me.user_id)
+        .execute(&mut *tx)
+        .await?;
         events.push(
             Scope::Project(id),
             EventKind::ProjectMemberSet,
@@ -162,11 +168,17 @@ pub async fn create(
     Ok((StatusCode::CREATED, Json(project)))
 }
 
-async fn existing_created_by(conn: &mut PgConnection, ws: Uuid, id: Uuid, user: Uuid) -> ApiResult<Option<ProjectRecord>> {
-    let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as("SELECT workspace_id, created_by FROM project WHERE id = $1")
-        .bind(id)
-        .fetch_optional(&mut *conn)
-        .await?;
+async fn existing_created_by(
+    conn: &mut PgConnection,
+    ws: Uuid,
+    id: Uuid,
+    user: Uuid,
+) -> ApiResult<Option<ProjectRecord>> {
+    let row: Option<(Uuid, Option<Uuid>)> =
+        sqlx::query_as("SELECT workspace_id, created_by FROM project WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&mut *conn)
+            .await?;
     match row {
         None => Ok(None),
         Some((w, by)) if w == ws && by == Some(user) => Ok(Some(repo::project(conn, id).await?)),
@@ -225,7 +237,11 @@ pub async fn member_for_project(state: &AppState, session: Session, project: Uui
     Member::load(state, session, ws).await
 }
 
-pub async fn get(State(state): State<AppState>, session: Session, Path(id): Path<Uuid>) -> ApiResult<Json<ProjectRecord>> {
+pub async fn get(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<ProjectRecord>> {
     let me = member_for_project(&state, session, id).await?;
     let mut conn = state.pool.acquire().await?;
     require(&mut conn, &me, id, Level::View).await?;
@@ -317,7 +333,12 @@ async fn members_access(conn: &mut PgConnection, ws: Uuid) -> ApiResult<Vec<(Uui
     Ok(out)
 }
 
-pub async fn set_archived(state: &AppState, session: Session, id: Uuid, archived: bool) -> ApiResult<Json<ProjectRecord>> {
+pub async fn set_archived(
+    state: &AppState,
+    session: Session,
+    id: Uuid,
+    archived: bool,
+) -> ApiResult<Json<ProjectRecord>> {
     let me = member_for_project(state, session, id).await?;
     let mut tx = state.pool.begin().await?;
     require(&mut tx, &me, id, Level::Manage).await?;
@@ -339,11 +360,19 @@ pub async fn set_archived(state: &AppState, session: Session, id: Uuid, archived
     Ok(Json(project))
 }
 
-pub async fn archive(State(state): State<AppState>, session: Session, Path(id): Path<Uuid>) -> ApiResult<Json<ProjectRecord>> {
+pub async fn archive(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<ProjectRecord>> {
     set_archived(&state, session, id, true).await
 }
 
-pub async fn unarchive(State(state): State<AppState>, session: Session, Path(id): Path<Uuid>) -> ApiResult<Json<ProjectRecord>> {
+pub async fn unarchive(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<ProjectRecord>> {
     set_archived(&state, session, id, false).await
 }
 
@@ -405,12 +434,17 @@ pub async fn delete(State(state): State<AppState>, session: Session, Path(id): P
 }
 
 /// One project's share of a snapshot, for someone who just gained access.
-pub async fn bundle(State(state): State<AppState>, session: Session, Path(id): Path<Uuid>) -> ApiResult<Json<ProjectBundle>> {
+pub async fn bundle(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<ProjectBundle>> {
     let me = member_for_project(&state, session, id).await?;
     let mut tx = state.pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY").execute(&mut *tx).await?;
     require(&mut tx, &me, id, Level::View).await?;
-    let head: i64 = sqlx::query_scalar("SELECT event_seq FROM workspace WHERE id = $1").bind(me.ws).fetch_one(&mut *tx).await?;
+    let head: i64 =
+        sqlx::query_scalar("SELECT event_seq FROM workspace WHERE id = $1").bind(me.ws).fetch_one(&mut *tx).await?;
     let ids = [id];
     let bundle = ProjectBundle {
         head_seq: head,

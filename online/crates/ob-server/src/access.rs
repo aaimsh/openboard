@@ -64,10 +64,18 @@ pub async fn visible_projects(conn: &mut sqlx::PgConnection, ws: Uuid, user: Uui
 /// The project a task, lane, label or module belongs to, if it is in this workspace.
 pub async fn project_of(conn: &mut sqlx::PgConnection, ws: Uuid, table: Owner, id: Uuid) -> ApiResult<Uuid> {
     let sql = match table {
-        Owner::Task => "SELECT t.project_id FROM task t JOIN project p ON p.id = t.project_id WHERE t.id = $1 AND p.workspace_id = $2",
-        Owner::Lane => "SELECT t.project_id FROM lane t JOIN project p ON p.id = t.project_id WHERE t.id = $1 AND p.workspace_id = $2",
-        Owner::Label => "SELECT t.project_id FROM label t JOIN project p ON p.id = t.project_id WHERE t.id = $1 AND p.workspace_id = $2",
-        Owner::Module => "SELECT t.project_id FROM module t JOIN project p ON p.id = t.project_id WHERE t.id = $1 AND p.workspace_id = $2",
+        Owner::Task => {
+            "SELECT t.project_id FROM task t JOIN project p ON p.id = t.project_id WHERE t.id = $1 AND p.workspace_id = $2"
+        }
+        Owner::Lane => {
+            "SELECT t.project_id FROM lane t JOIN project p ON p.id = t.project_id WHERE t.id = $1 AND p.workspace_id = $2"
+        }
+        Owner::Label => {
+            "SELECT t.project_id FROM label t JOIN project p ON p.id = t.project_id WHERE t.id = $1 AND p.workspace_id = $2"
+        }
+        Owner::Module => {
+            "SELECT t.project_id FROM module t JOIN project p ON p.id = t.project_id WHERE t.id = $1 AND p.workspace_id = $2"
+        }
     };
     let project: Option<Uuid> = sqlx::query_scalar(sql).bind(id).bind(ws).fetch_optional(conn).await?;
     project.ok_or_else(ApiError::not_found)

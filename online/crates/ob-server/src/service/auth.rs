@@ -51,7 +51,12 @@ async fn workspaces(conn: &mut sqlx::PgConnection, user: Uuid) -> ApiResult<Vec<
 }
 
 /// Creates a session token for `user` and returns the secret.
-pub async fn new_session(conn: &mut sqlx::PgConnection, state: &AppState, user: Uuid, label: &str) -> ApiResult<String> {
+pub async fn new_session(
+    conn: &mut sqlx::PgConnection,
+    state: &AppState,
+    user: Uuid,
+    label: &str,
+) -> ApiResult<String> {
     let token = new_token();
     sqlx::query(
         "INSERT INTO auth_token (id, user_id, kind, token_hash, label, expires_at) VALUES ($1, $2, 'session', $3, $4, $5)",
@@ -103,7 +108,10 @@ pub struct SetupBody {
     pub password: String,
 }
 
-pub async fn setup(State(state): State<AppState>, Json(body): Json<SetupBody>) -> ApiResult<(StatusCode, Json<SignedIn>)> {
+pub async fn setup(
+    State(state): State<AppState>,
+    Json(body): Json<SetupBody>,
+) -> ApiResult<(StatusCode, Json<SignedIn>)> {
     let expected = state.config.setup_token.as_deref().filter(|t| !t.is_empty());
     let given = token_hash(&body.setup_token);
     if expected.is_none_or(|t| token_hash(t) != given) {
@@ -223,7 +231,10 @@ async fn dummy_hash() -> ApiResult<String> {
 }
 
 pub async fn logout(State(state): State<AppState>, session: Session) -> ApiResult<StatusCode> {
-    sqlx::query("UPDATE auth_token SET revoked_at = now() WHERE id = $1").bind(session.token_id).execute(&state.pool).await?;
+    sqlx::query("UPDATE auth_token SET revoked_at = now() WHERE id = $1")
+        .bind(session.token_id)
+        .execute(&state.pool)
+        .await?;
     state.hub.recheck(session.user_id);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -243,7 +254,11 @@ pub struct MePatch {
     pub color: Option<String>,
 }
 
-pub async fn update_me(State(state): State<AppState>, session: Session, Json(body): Json<MePatch>) -> ApiResult<Json<User>> {
+pub async fn update_me(
+    State(state): State<AppState>,
+    session: Session,
+    Json(body): Json<MePatch>,
+) -> ApiResult<Json<User>> {
     if !session.can_write {
         return Err(ApiError::forbidden("This token can only read."));
     }
@@ -265,7 +280,11 @@ pub async fn update_me(State(state): State<AppState>, session: Session, Json(bod
     for ws in wss {
         let tx = state.pool.begin().await?;
         let mut events = crate::events::Events::new(ws, Some(session.user_id));
-        events.push(crate::events::Scope::All, ob_shared::wire::EventKind::MemberUpdated, json!({ "user_id": user.id, "user": user }));
+        events.push(
+            crate::events::Scope::All,
+            ob_shared::wire::EventKind::MemberUpdated,
+            json!({ "user_id": user.id, "user": user }),
+        );
         events.commit(tx, &state).await?;
     }
     Ok(Json(user))
@@ -306,7 +325,8 @@ pub async fn change_password(
         .bind(session.token_id)
         .execute(&mut *tx)
         .await?;
-    audit::write(&mut tx, None, Some(session.user_id), "password.changed", &session.user_id.to_string(), json!({})).await?;
+    audit::write(&mut tx, None, Some(session.user_id), "password.changed", &session.user_id.to_string(), json!({}))
+        .await?;
     tx.commit().await?;
     state.hub.recheck(session.user_id);
     Ok(StatusCode::NO_CONTENT)
@@ -336,13 +356,18 @@ pub async fn sessions(State(state): State<AppState>, session: Session) -> ApiRes
     ))
 }
 
-pub async fn delete_session(State(state): State<AppState>, session: Session, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
-    let n = sqlx::query("UPDATE auth_token SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL")
-        .bind(id)
-        .bind(session.user_id)
-        .execute(&state.pool)
-        .await?
-        .rows_affected();
+pub async fn delete_session(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    let n =
+        sqlx::query("UPDATE auth_token SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL")
+            .bind(id)
+            .bind(session.user_id)
+            .execute(&state.pool)
+            .await?
+            .rows_affected();
     if n == 0 {
         return Err(ApiError::not_found());
     }
@@ -401,13 +426,20 @@ pub async fn use_reset(
     .bind(token_hash(&token))
     .fetch_optional(&mut *tx)
     .await?;
-    let user_id =
-        user_id.ok_or_else(|| ApiError::new(StatusCode::GONE, "link_used", "This link was used or has expired. Ask an admin for a new one."))?;
-    sqlx::query("UPDATE app_user SET password_hash = $2 WHERE id = $1").bind(user_id).bind(hash).execute(&mut *tx).await?;
-    sqlx::query("UPDATE auth_token SET revoked_at = now() WHERE user_id = $1 AND kind = 'session' AND revoked_at IS NULL")
+    let user_id = user_id.ok_or_else(|| {
+        ApiError::new(StatusCode::GONE, "link_used", "This link was used or has expired. Ask an admin for a new one.")
+    })?;
+    sqlx::query("UPDATE app_user SET password_hash = $2 WHERE id = $1")
         .bind(user_id)
+        .bind(hash)
         .execute(&mut *tx)
         .await?;
+    sqlx::query(
+        "UPDATE auth_token SET revoked_at = now() WHERE user_id = $1 AND kind = 'session' AND revoked_at IS NULL",
+    )
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
     audit::write(&mut tx, None, Some(user_id), "password_reset.used", &user_id.to_string(), json!({})).await?;
     let workspaces = workspaces(&mut tx, user_id).await?;
     if workspaces.is_empty() {

@@ -73,26 +73,14 @@ impl Member {
     }
 
     pub fn write(&self) -> ApiResult<&Self> {
-        if self.session.can_write {
-            Ok(self)
-        } else {
-            Err(ApiError::forbidden("This token can only read."))
-        }
+        if self.session.can_write { Ok(self) } else { Err(ApiError::forbidden("This token can only read.")) }
     }
 
     pub fn staff(&self) -> ApiResult<&Self> {
-        if self.role.is_staff() {
-            Ok(self)
-        } else {
-            Err(ApiError::forbidden("Only the owner and admins can do this."))
-        }
+        if self.role.is_staff() { Ok(self) } else { Err(ApiError::forbidden("Only the owner and admins can do this.")) }
     }
 
     pub fn not_guest(&self) -> ApiResult<&Self> {
-        if self.role == WorkspaceRole::Guest {
-            Err(ApiError::forbidden("Guests can't do this."))
-        } else {
-            Ok(self)
-        }
+        if self.role == WorkspaceRole::Guest { Err(ApiError::forbidden("Guests can't do this.")) } else { Ok(self) }
     }
 }

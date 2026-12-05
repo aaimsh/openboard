@@ -84,7 +84,11 @@ pub async fn create_lane(
     if let Some(id) = body.id
         && let Ok(existing) = repo::lane(&mut tx, id).await
     {
-        return if existing.project_id == project { Ok((StatusCode::OK, Json(existing))) } else { Err(ApiError::conflict("id_taken", "That id is already used.")) };
+        return if existing.project_id == project {
+            Ok((StatusCode::OK, Json(existing)))
+        } else {
+            Err(ApiError::conflict("id_taken", "That id is already used."))
+        };
     }
     let lanes = repo::lanes(&mut tx, &[project]).await?;
     let statuses: Vec<TaskStatus> = lanes.iter().map(|l| l.status).collect();
@@ -136,7 +140,11 @@ pub async fn update_lane(
         && status != lane.status
     {
         check_status_change(lane.status, status)?;
-        sqlx::query("UPDATE lane SET status = $2 WHERE id = $1").bind(id).bind(status.as_str()).execute(&mut *tx).await?;
+        sqlx::query("UPDATE lane SET status = $2 WHERE id = $1")
+            .bind(id)
+            .bind(status.as_str())
+            .execute(&mut *tx)
+            .await?;
         let now = Utc::now();
         let tasks: Vec<(Uuid, Option<chrono::DateTime<Utc>>)> =
             sqlx::query_as("SELECT id, completed_at FROM task WHERE lane_id = $1 ORDER BY position FOR UPDATE")
@@ -233,7 +241,8 @@ pub async fn delete_lane(
     let lane = repo::lane(&mut tx, id).await?;
     check_deletable(lane.status)?;
     let target = repo::lane(&mut tx, q.move_to).await.ok().filter(|t| t.project_id == project && t.id != id);
-    let target = target.ok_or_else(|| ApiError::invalid_field("move_to", "Choose another lane in the same project for its tasks."))?;
+    let target = target
+        .ok_or_else(|| ApiError::invalid_field("move_to", "Choose another lane in the same project for its tasks."))?;
     let moving: Vec<(Uuid, Option<chrono::DateTime<Utc>>)> =
         sqlx::query_as("SELECT id, completed_at FROM task WHERE lane_id = $1 ORDER BY position FOR UPDATE")
             .bind(id)
@@ -292,9 +301,21 @@ pub async fn create_label(
     if let Some(id) = body.id
         && let Ok(existing) = repo::label(&mut tx, id).await
     {
-        return if existing.project_id == project { Ok((StatusCode::OK, Json(existing))) } else { Err(ApiError::conflict("id_taken", "That id is already used.")) };
+        return if existing.project_id == project {
+            Ok((StatusCode::OK, Json(existing)))
+        } else {
+            Err(ApiError::conflict("id_taken", "That id is already used."))
+        };
     }
-    let position = position_in(&mut tx, "SELECT id, position FROM label WHERE project_id = $1 ORDER BY position", project, None, Anchors::default(), false).await?;
+    let position = position_in(
+        &mut tx,
+        "SELECT id, position FROM label WHERE project_id = $1 ORDER BY position",
+        project,
+        None,
+        Anchors::default(),
+        false,
+    )
+    .await?;
     let id = body.id.unwrap_or_else(Uuid::new_v4);
     let color = if body.color.trim().is_empty() { "gray" } else { body.color.trim() };
     sqlx::query("INSERT INTO label (id, project_id, name, color, position) VALUES ($1, $2, $3, $4, $5)")
@@ -351,7 +372,15 @@ pub async fn move_label(
     let mut tx = state.pool.begin().await?;
     require(&mut tx, &me, project, Level::Edit).await?;
     lock_project(&mut tx, project).await?;
-    let position = position_in(&mut tx, "SELECT id, position FROM label WHERE project_id = $1 ORDER BY position", project, Some(id), anchors, true).await?;
+    let position = position_in(
+        &mut tx,
+        "SELECT id, position FROM label WHERE project_id = $1 ORDER BY position",
+        project,
+        Some(id),
+        anchors,
+        true,
+    )
+    .await?;
     sqlx::query("UPDATE label SET position = $2 WHERE id = $1").bind(id).bind(&position).execute(&mut *tx).await?;
     let label = repo::label(&mut tx, id).await?;
     let mut events = Events::new(me.ws, Some(me.user_id));
@@ -360,7 +389,11 @@ pub async fn move_label(
     Ok(Json(label))
 }
 
-pub async fn delete_label(State(state): State<AppState>, session: Session, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+pub async fn delete_label(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
     let (me, project) = owner_member(&state, session, Owner::Label, id).await?;
     let mut tx = state.pool.begin().await?;
     require(&mut tx, &me, project, Level::Edit).await?;
@@ -400,19 +433,33 @@ pub async fn create_module(
     if let Some(id) = body.id
         && let Ok(existing) = repo::module(&mut tx, id).await
     {
-        return if existing.project_id == project { Ok((StatusCode::OK, Json(existing))) } else { Err(ApiError::conflict("id_taken", "That id is already used.")) };
+        return if existing.project_id == project {
+            Ok((StatusCode::OK, Json(existing)))
+        } else {
+            Err(ApiError::conflict("id_taken", "That id is already used."))
+        };
     }
-    let position = position_in(&mut tx, "SELECT id, position FROM module WHERE project_id = $1 ORDER BY position", project, None, Anchors::default(), false).await?;
+    let position = position_in(
+        &mut tx,
+        "SELECT id, position FROM module WHERE project_id = $1 ORDER BY position",
+        project,
+        None,
+        Anchors::default(),
+        false,
+    )
+    .await?;
     let id = body.id.unwrap_or_else(Uuid::new_v4);
-    sqlx::query("INSERT INTO module (id, project_id, name, description, position, search_norm) VALUES ($1, $2, $3, $4, $5, $6)")
-        .bind(id)
-        .bind(project)
-        .bind(&name)
-        .bind(&body.description)
-        .bind(&position)
-        .bind(module_search(&name, &body.description))
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "INSERT INTO module (id, project_id, name, description, position, search_norm) VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(id)
+    .bind(project)
+    .bind(&name)
+    .bind(&body.description)
+    .bind(&position)
+    .bind(module_search(&name, &body.description))
+    .execute(&mut *tx)
+    .await?;
     let module = repo::module(&mut tx, id).await?;
     let mut events = Events::new(me.ws, Some(me.user_id));
     events.push(Scope::Project(project), EventKind::ModuleCreated, &module);
@@ -465,7 +512,15 @@ pub async fn move_module(
     let mut tx = state.pool.begin().await?;
     require(&mut tx, &me, project, Level::Edit).await?;
     lock_project(&mut tx, project).await?;
-    let position = position_in(&mut tx, "SELECT id, position FROM module WHERE project_id = $1 ORDER BY position", project, Some(id), anchors, true).await?;
+    let position = position_in(
+        &mut tx,
+        "SELECT id, position FROM module WHERE project_id = $1 ORDER BY position",
+        project,
+        Some(id),
+        anchors,
+        true,
+    )
+    .await?;
     sqlx::query("UPDATE module SET position = $2 WHERE id = $1").bind(id).bind(&position).execute(&mut *tx).await?;
     let module = repo::module(&mut tx, id).await?;
     let mut events = Events::new(me.ws, Some(me.user_id));
@@ -475,12 +530,17 @@ pub async fn move_module(
 }
 
 /// Deletes a module: its tasks stay and lose the module; its pins go.
-pub async fn delete_module(State(state): State<AppState>, session: Session, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+pub async fn delete_module(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
     let (me, project) = owner_member(&state, session, Owner::Module, id).await?;
     let mut tx = state.pool.begin().await?;
     require(&mut tx, &me, project, Level::Edit).await?;
     let name: String = sqlx::query_scalar("SELECT name FROM module WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
-    let tasks: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM task WHERE module_id = $1").bind(id).fetch_all(&mut *tx).await?;
+    let tasks: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM task WHERE module_id = $1").bind(id).fetch_all(&mut *tx).await?;
     for task in &tasks {
         crate::service::tasks::record(&mut tx, *task, Some(me.user_id), "module", &name, "").await?;
     }

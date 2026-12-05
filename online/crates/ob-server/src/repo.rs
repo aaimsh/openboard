@@ -88,10 +88,8 @@ impl From<ProjectRow> for ProjectRecord {
 }
 
 pub async fn project(conn: &mut PgConnection, id: Uuid) -> ApiResult<ProjectRecord> {
-    let row: Option<ProjectRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!("{PROJECT} WHERE id = $1")))
-        .bind(id)
-        .fetch_optional(conn)
-        .await?;
+    let row: Option<ProjectRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{PROJECT} WHERE id = $1"))).bind(id).fetch_optional(conn).await?;
     row.map(Into::into).ok_or_else(ApiError::not_found)
 }
 
@@ -113,7 +111,11 @@ pub async fn project_members(conn: &mut PgConnection, projects: &[Uuid]) -> ApiR
     .await?;
     let mut out: Vec<ProjectMemberRecord> = rows
         .into_iter()
-        .map(|(project_id, user_id, role)| ProjectMemberRecord { project_id, user_id, role: text(&role, ProjectRole::parse) })
+        .map(|(project_id, user_id, role)| ProjectMemberRecord {
+            project_id,
+            user_id,
+            role: text(&role, ProjectRole::parse),
+        })
         .collect();
     out.sort();
     Ok(out)
@@ -188,7 +190,13 @@ pub async fn modules(conn: &mut PgConnection, projects: &[Uuid]) -> ApiResult<Ve
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, project_id, name, description, position)| ModuleRecord { id, project_id, name, description, position })
+        .map(|(id, project_id, name, description, position)| ModuleRecord {
+            id,
+            project_id,
+            name,
+            description,
+            position,
+        })
         .collect())
 }
 
@@ -198,8 +206,14 @@ pub async fn module(conn: &mut PgConnection, id: Uuid) -> ApiResult<ModuleRecord
             .bind(id)
             .fetch_optional(conn)
             .await?;
-    row.map(|(id, project_id, name, description, position)| ModuleRecord { id, project_id, name, description, position })
-        .ok_or_else(ApiError::not_found)
+    row.map(|(id, project_id, name, description, position)| ModuleRecord {
+        id,
+        project_id,
+        name,
+        description,
+        position,
+    })
+    .ok_or_else(ApiError::not_found)
 }
 
 #[derive(sqlx::FromRow)]
@@ -259,10 +273,8 @@ impl From<TaskRow> for TaskRecord {
 }
 
 pub async fn task(conn: &mut PgConnection, id: Uuid) -> ApiResult<TaskRecord> {
-    let row: Option<TaskRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!("{TASK} WHERE t.id = $1")))
-        .bind(id)
-        .fetch_optional(conn)
-        .await?;
+    let row: Option<TaskRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{TASK} WHERE t.id = $1"))).bind(id).fetch_optional(conn).await?;
     row.map(Into::into).ok_or_else(ApiError::not_found)
 }
 
@@ -285,8 +297,11 @@ pub async fn tasks_in_projects(conn: &mut PgConnection, projects: &[Uuid]) -> Ap
     Ok(rows.into_iter().map(Into::into).collect())
 }
 
+/// id, project_id, kind, task_id, module_id, position
+pub type PinRow = (Uuid, Uuid, String, Option<Uuid>, Option<Uuid>, String);
+
 pub async fn pins(conn: &mut PgConnection, ws: Uuid, user: Uuid, projects: &[Uuid]) -> ApiResult<Vec<PinRecord>> {
-    let rows: Vec<(Uuid, Uuid, String, Option<Uuid>, Option<Uuid>, String)> = sqlx::query_as(
+    let rows: Vec<PinRow> = sqlx::query_as(
         "SELECT id, project_id, kind, task_id, module_id, position FROM pin
          WHERE workspace_id = $1 AND user_id = $2 AND project_id = ANY($3) ORDER BY project_id, position",
     )
@@ -298,7 +313,7 @@ pub async fn pins(conn: &mut PgConnection, ws: Uuid, user: Uuid, projects: &[Uui
     Ok(rows.into_iter().map(pin_of).collect())
 }
 
-pub fn pin_of((id, project_id, kind, task, module, position): (Uuid, Uuid, String, Option<Uuid>, Option<Uuid>, String)) -> PinRecord {
+pub fn pin_of((id, project_id, kind, task, module, position): PinRow) -> PinRecord {
     PinRecord {
         id,
         project_id,

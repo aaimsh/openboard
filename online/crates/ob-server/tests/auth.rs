@@ -12,9 +12,7 @@ async fn setup_requires_the_setup_token_and_runs_once() {
     let anon = Client::new(&server.base);
     let meta: Value = anon.get("/meta").await.unwrap();
     assert_eq!(meta["set_up"], false);
-    let body = |token: &str| {
-        json!({ "setup_token": token, "workspace_name": "Team", "name": "O", "email": "o@example.com", "password": PASSWORD })
-    };
+    let body = |token: &str| json!({ "setup_token": token, "workspace_name": "Team", "name": "O", "email": "o@example.com", "password": PASSWORD });
     let wrong = anon.post::<_, Value>("/setup", &body("guess")).await.unwrap_err();
     assert_eq!(wrong.status(), Some(403));
     let n: i64 = sqlx::query_scalar("SELECT count(*) FROM app_user").fetch_one(server.pool()).await.unwrap();
@@ -51,13 +49,18 @@ async fn login_only_stores_a_token_hash() {
     let signed: Value =
         w.anon().post("/auth/login", &json!({ "email": " OWNER@example.com ", "password": PASSWORD })).await.unwrap();
     let token = signed["token"].as_str().unwrap().to_string();
-    let stored: Vec<Vec<u8>> = sqlx::query_scalar("SELECT token_hash FROM auth_token").fetch_all(w.server.pool()).await.unwrap();
+    let stored: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT token_hash FROM auth_token").fetch_all(w.server.pool()).await.unwrap();
     assert!(stored.iter().all(|h| h.len() == 32));
     assert!(stored.contains(&ob_server::security::token_hash(&token)));
     // No column anywhere holds the token itself.
-    let dump: String = sqlx::query_scalar("SELECT string_agg(t::text, '|') FROM auth_token t").fetch_one(w.server.pool()).await.unwrap();
+    let dump: String = sqlx::query_scalar("SELECT string_agg(t::text, '|') FROM auth_token t")
+        .fetch_one(w.server.pool())
+        .await
+        .unwrap();
     assert!(!dump.contains(&token));
-    let hash: String = sqlx::query_scalar("SELECT password_hash FROM app_user").fetch_one(w.server.pool()).await.unwrap();
+    let hash: String =
+        sqlx::query_scalar("SELECT password_hash FROM app_user").fetch_one(w.server.pool()).await.unwrap();
     assert!(hash.starts_with("$argon2id$") && !hash.contains(PASSWORD));
     // Logout ends that session.
     let me = w.anon().with_token(&token);
@@ -71,7 +74,9 @@ async fn wrong_password_is_rate_limited() {
     let anon = w.anon();
     let login = |password: &'static str| {
         let anon = anon.clone();
-        async move { anon.post::<_, Value>("/auth/login", &json!({ "email": "owner@example.com", "password": password })).await }
+        async move {
+            anon.post::<_, Value>("/auth/login", &json!({ "email": "owner@example.com", "password": password })).await
+        }
     };
     for _ in 0..5 {
         assert_eq!(login("wrong").await.unwrap_err().code(), Some("wrong_password"));
@@ -79,7 +84,8 @@ async fn wrong_password_is_rate_limited() {
     // The sixth try is refused even with the right password.
     assert_eq!(login(PASSWORD).await.unwrap_err().status(), Some(429));
     // Unknown emails get the same answer as wrong passwords.
-    let unknown = anon.post::<_, Value>("/auth/login", &json!({ "email": "nobody@example.com", "password": "x" })).await;
+    let unknown =
+        anon.post::<_, Value>("/auth/login", &json!({ "email": "nobody@example.com", "password": "x" })).await;
     assert_eq!(unknown.unwrap_err().code(), Some("wrong_password"));
     // After the window, sign-in works again.
     sqlx::query("UPDATE login_failure SET at = at - interval '16 minutes'").execute(w.server.pool()).await.unwrap();
@@ -111,15 +117,21 @@ async fn password_change_revokes_other_sessions() {
         .send_raw(
             reqwest::Method::POST,
             "/me/password",
-            Some(serde_json::to_vec(&json!({ "current_password": PASSWORD, "new_password": "a new password" })).unwrap()),
+            Some(
+                serde_json::to_vec(&json!({ "current_password": PASSWORD, "new_password": "a new password" })).unwrap(),
+            ),
         )
         .await
         .unwrap();
     assert!(w.owner.get::<Value>("/me").await.is_ok(), "this session stays");
     assert_eq!(other.get::<Value>("/me").await.unwrap_err().status(), Some(401), "the other one ends");
-    let old = w.anon().post::<_, Value>("/auth/login", &json!({ "email": "owner@example.com", "password": PASSWORD })).await;
+    let old =
+        w.anon().post::<_, Value>("/auth/login", &json!({ "email": "owner@example.com", "password": PASSWORD })).await;
     assert!(old.is_err());
-    let new = w.anon().post::<_, Value>("/auth/login", &json!({ "email": "owner@example.com", "password": "a new password" })).await;
+    let new = w
+        .anon()
+        .post::<_, Value>("/auth/login", &json!({ "email": "owner@example.com", "password": "a new password" }))
+        .await;
     assert!(new.is_ok());
 }
 
@@ -127,11 +139,8 @@ async fn password_change_revokes_other_sessions() {
 async fn admin_reset_link_works_once() {
     let w = World::new().await;
     let (member, member_id) = w.join("Mia Member", "member", &[]).await;
-    let link: Value = w
-        .owner
-        .post(&format!("/workspaces/{}/members/{member_id}/password-reset", w.ws), &json!({}))
-        .await
-        .unwrap();
+    let link: Value =
+        w.owner.post(&format!("/workspaces/{}/members/{member_id}/password-reset", w.ws), &json!({})).await.unwrap();
     let token = link["token"].as_str().unwrap();
     // A member can't make reset links.
     let refused = member
@@ -140,26 +149,31 @@ async fn admin_reset_link_works_once() {
         .unwrap_err();
     assert_eq!(refused.status(), Some(403));
 
-    let signed: Value = w.anon().post(&format!("/password-resets/{token}"), &json!({ "password": "brand new pass" })).await.unwrap();
+    let signed: Value =
+        w.anon().post(&format!("/password-resets/{token}"), &json!({ "password": "brand new pass" })).await.unwrap();
     assert_eq!(id(&signed["user"]), member_id);
     assert_eq!(member.get::<Value>("/me").await.unwrap_err().status(), Some(401), "old sessions end");
-    let again = w.anon().post::<_, Value>(&format!("/password-resets/{token}"), &json!({ "password": "another pass" })).await;
+    let again =
+        w.anon().post::<_, Value>(&format!("/password-resets/{token}"), &json!({ "password": "another pass" })).await;
     assert_eq!(again.unwrap_err().status(), Some(410));
-    let login = w.anon().post::<_, Value>("/auth/login", &json!({ "email": "mia.member@example.com", "password": "brand new pass" })).await;
+    let login = w
+        .anon()
+        .post::<_, Value>("/auth/login", &json!({ "email": "mia.member@example.com", "password": "brand new pass" }))
+        .await;
     assert!(login.is_ok());
     // Expired links don't work either.
-    let link: Value = w
-        .owner
-        .post(&format!("/workspaces/{}/members/{member_id}/password-reset", w.ws), &json!({}))
-        .await
-        .unwrap();
+    let link: Value =
+        w.owner.post(&format!("/workspaces/{}/members/{member_id}/password-reset", w.ws), &json!({})).await.unwrap();
     sqlx::query("UPDATE password_reset SET expires_at = now() - interval '1 second' WHERE used_at IS NULL")
         .execute(w.server.pool())
         .await
         .unwrap();
     let expired = w
         .anon()
-        .post::<_, Value>(&format!("/password-resets/{}", link["token"].as_str().unwrap()), &json!({ "password": "another pass" }))
+        .post::<_, Value>(
+            &format!("/password-resets/{}", link["token"].as_str().unwrap()),
+            &json!({ "password": "another pass" }),
+        )
         .await;
     assert_eq!(expired.unwrap_err().status(), Some(410));
 }

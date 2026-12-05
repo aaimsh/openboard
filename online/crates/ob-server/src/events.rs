@@ -69,11 +69,12 @@ impl Events {
             return Ok(None);
         }
         let n = self.items.len() as i64;
-        let head: i64 = sqlx::query_scalar("UPDATE workspace SET event_seq = event_seq + $2 WHERE id = $1 RETURNING event_seq")
-            .bind(self.ws)
-            .bind(n)
-            .fetch_one(&mut *tx)
-            .await?;
+        let head: i64 =
+            sqlx::query_scalar("UPDATE workspace SET event_seq = event_seq + $2 WHERE id = $1 RETURNING event_seq")
+                .bind(self.ws)
+                .bind(n)
+                .fetch_one(&mut *tx)
+                .await?;
         let first = head - n + 1;
         let mut seqs = Vec::with_capacity(self.items.len());
         let mut scopes = Vec::new();

@@ -56,29 +56,35 @@ pub async fn reconcile_access(
     let mut lost = Vec::new();
     for (project, level) in &after {
         if before.get(project) != Some(level) {
-            access.push(Scope::User(user), EventKind::AccessProjectGranted, AccessChange { user_id: user, project_id: *project });
+            access.push(
+                Scope::User(user),
+                EventKind::AccessProjectGranted,
+                AccessChange { user_id: user, project_id: *project },
+            );
         }
     }
     for project in before.keys() {
         if !after.contains_key(project) {
-            access.push(Scope::User(user), EventKind::AccessProjectRevoked, AccessChange { user_id: user, project_id: *project });
+            access.push(
+                Scope::User(user),
+                EventKind::AccessProjectRevoked,
+                AccessChange { user_id: user, project_id: *project },
+            );
             lost.push(*project);
         }
     }
     // Someone who can no longer edit cannot stay assigned.
-    let cannot_edit: Vec<Uuid> = before
-        .keys()
-        .copied()
-        .filter(|p| after.get(p).is_none_or(|l| *l < Level::Edit))
-        .collect();
+    let cannot_edit: Vec<Uuid> =
+        before.keys().copied().filter(|p| after.get(p).is_none_or(|l| *l < Level::Edit)).collect();
     unassign_open_tasks(conn, events, user, Some(&cannot_edit)).await?;
-    let pins: Vec<Uuid> =
-        sqlx::query_scalar("DELETE FROM pin WHERE workspace_id = $1 AND user_id = $2 AND project_id = ANY($3) RETURNING id")
-            .bind(ws)
-            .bind(user)
-            .bind(&lost)
-            .fetch_all(&mut *conn)
-            .await?;
+    let pins: Vec<Uuid> = sqlx::query_scalar(
+        "DELETE FROM pin WHERE workspace_id = $1 AND user_id = $2 AND project_id = ANY($3) RETURNING id",
+    )
+    .bind(ws)
+    .bind(user)
+    .bind(&lost)
+    .fetch_all(&mut *conn)
+    .await?;
     for id in pins {
         events.push(Scope::User(user), EventKind::PinDeleted, Deleted { id });
     }
@@ -120,7 +126,12 @@ pub async fn unassign_open_tasks(
     Ok(())
 }
 
-pub async fn member_event(conn: &mut PgConnection, events: &mut Events, kind: EventKind, user: Uuid) -> ApiResult<PersonRecord> {
+pub async fn member_event(
+    conn: &mut PgConnection,
+    events: &mut Events,
+    kind: EventKind,
+    user: Uuid,
+) -> ApiResult<PersonRecord> {
     let person = repo::person(conn, events.ws, user).await?;
     events.push(Scope::All, kind, MemberChange { user_id: user, person: person.clone() });
     Ok(person)
@@ -187,7 +198,8 @@ pub async fn set_role(
     }
     let person = member_event(&mut tx, &mut events, EventKind::MemberUpdated, target).await?;
     reconcile_access(&mut tx, &mut events, ws, target, &before).await?;
-    audit::write(&mut tx, Some(ws), Some(me.user_id), "member.role", &target.to_string(), json!({ "role": body.role })).await?;
+    audit::write(&mut tx, Some(ws), Some(me.user_id), "member.role", &target.to_string(), json!({ "role": body.role }))
+        .await?;
     events.commit(tx, &state).await?;
     state.hub.recheck(target);
     Ok(Json(person))
@@ -302,7 +314,8 @@ pub async fn transfer_ownership(
     let a = member_event(&mut tx, &mut events, EventKind::MemberUpdated, me.user_id).await?;
     let b = member_event(&mut tx, &mut events, EventKind::MemberUpdated, body.user_id).await?;
     reconcile_access(&mut tx, &mut events, ws, body.user_id, &before).await?;
-    audit::write(&mut tx, Some(ws), Some(me.user_id), "workspace.ownership", &body.user_id.to_string(), json!({})).await?;
+    audit::write(&mut tx, Some(ws), Some(me.user_id), "workspace.ownership", &body.user_id.to_string(), json!({}))
+        .await?;
     events.commit(tx, &state).await?;
     Ok(Json(vec![a, b]))
 }

@@ -99,11 +99,12 @@ pub async fn create(
     .execute(&mut *tx)
     .await?;
     for p in &body.projects {
-        let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM project WHERE id = $1 AND workspace_id = $2)")
-            .bind(p.project_id)
-            .bind(ws)
-            .fetch_one(&mut *tx)
-            .await?;
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM project WHERE id = $1 AND workspace_id = $2)")
+                .bind(p.project_id)
+                .bind(ws)
+                .fetch_one(&mut *tx)
+                .await?;
         if !exists {
             return Err(ApiError::invalid_field("projects", "One of the projects no longer exists."));
         }
@@ -115,12 +116,24 @@ pub async fn create(
             .execute(&mut *tx)
             .await?;
     }
-    audit::write(&mut tx, Some(ws), Some(me.user_id), "invite.created", &id.to_string(), json!({ "role": body.role, "projects": body.projects })).await?;
+    audit::write(
+        &mut tx,
+        Some(ws),
+        Some(me.user_id),
+        "invite.created",
+        &id.to_string(),
+        json!({ "role": body.role, "projects": body.projects }),
+    )
+    .await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(json!({ "id": id, "token": token, "expires_at": expires }))))
 }
 
-pub async fn list(State(state): State<AppState>, session: Session, Path(ws): Path<Uuid>) -> ApiResult<Json<Vec<InviteInfo>>> {
+pub async fn list(
+    State(state): State<AppState>,
+    session: Session,
+    Path(ws): Path<Uuid>,
+) -> ApiResult<Json<Vec<InviteInfo>>> {
     let me = Member::load(&state, session, ws).await?;
     me.staff()?;
     Ok(Json(
@@ -134,16 +147,21 @@ pub async fn list(State(state): State<AppState>, session: Session, Path(ws): Pat
     ))
 }
 
-pub async fn revoke(State(state): State<AppState>, session: Session, Path((ws, id)): Path<(Uuid, Uuid)>) -> ApiResult<StatusCode> {
+pub async fn revoke(
+    State(state): State<AppState>,
+    session: Session,
+    Path((ws, id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<StatusCode> {
     let me = Member::load(&state, session, ws).await?;
     me.write()?.staff()?;
     let mut tx = state.pool.begin().await?;
-    let n = sqlx::query("UPDATE invite SET revoked_at = now() WHERE id = $1 AND workspace_id = $2 AND revoked_at IS NULL")
-        .bind(id)
-        .bind(ws)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
+    let n =
+        sqlx::query("UPDATE invite SET revoked_at = now() WHERE id = $1 AND workspace_id = $2 AND revoked_at IS NULL")
+            .bind(id)
+            .bind(ws)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
     if n == 0 {
         return Err(ApiError::not_found());
     }
@@ -163,7 +181,13 @@ async fn usable_invite(conn: &mut sqlx::PgConnection, token: &str, lock: bool) -
     );
     let row: Option<InviteRow> =
         sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(token_hash(token)).fetch_optional(conn).await?;
-    row.ok_or_else(|| ApiError::new(StatusCode::GONE, "invite_unusable", "This invite was used, revoked or has expired. Ask for a new one."))
+    row.ok_or_else(|| {
+        ApiError::new(
+            StatusCode::GONE,
+            "invite_unusable",
+            "This invite was used, revoked or has expired. Ask for a new one.",
+        )
+    })
 }
 
 /// What the Join screen shows before someone accepts.
@@ -194,36 +218,43 @@ pub async fn accept(
     let (invite_id, ws, role, _, _) = usable_invite(&mut tx, &token, true).await?;
     let role = WorkspaceRole::parse(&role).ok_or_else(|| ApiError::internal("invite role"))?;
     // An existing account joins with its own password; otherwise a new account is made.
-    let existing: Option<(Uuid, String)> = sqlx::query_as("SELECT id, password_hash FROM app_user WHERE email_norm = $1")
-        .bind(email_norm(&email))
-        .fetch_optional(&mut *tx)
-        .await?;
+    let existing: Option<(Uuid, String)> =
+        sqlx::query_as("SELECT id, password_hash FROM app_user WHERE email_norm = $1")
+            .bind(email_norm(&email))
+            .fetch_optional(&mut *tx)
+            .await?;
     let user_id = match existing {
         Some((id, hash)) => {
             if !verify_password(body.password, hash).await? {
                 return Err(ApiError::invalid_field("password", "This email has an account. Enter its password."));
             }
-            let member: bool =
-                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM workspace_member WHERE workspace_id = $1 AND user_id = $2)")
-                    .bind(ws)
-                    .bind(id)
-                    .fetch_one(&mut *tx)
-                    .await?;
+            let member: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM workspace_member WHERE workspace_id = $1 AND user_id = $2)",
+            )
+            .bind(ws)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
             if member {
-                return Err(ApiError::conflict("already_member", "You are already in this workspace. Sign in instead."));
+                return Err(ApiError::conflict(
+                    "already_member",
+                    "You are already in this workspace. Sign in instead.",
+                ));
             }
             id
         }
         None => {
             let id = Uuid::new_v4();
-            sqlx::query("INSERT INTO app_user (id, email, email_norm, name, password_hash) VALUES ($1, $2, $3, $4, $5)")
-                .bind(id)
-                .bind(body.email.trim())
-                .bind(&email)
-                .bind(&name)
-                .bind(&new_hash)
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query(
+                "INSERT INTO app_user (id, email, email_norm, name, password_hash) VALUES ($1, $2, $3, $4, $5)",
+            )
+            .bind(id)
+            .bind(body.email.trim())
+            .bind(&email)
+            .bind(&name)
+            .bind(&new_hash)
+            .execute(&mut *tx)
+            .await?;
             id
         }
     };
@@ -239,7 +270,11 @@ pub async fn accept(
             .fetch_all(&mut *tx)
             .await?;
     if role == WorkspaceRole::Guest && projects.is_empty() {
-        return Err(ApiError::new(StatusCode::GONE, "invite_unusable", "This invite's projects were deleted. Ask for a new one."));
+        return Err(ApiError::new(
+            StatusCode::GONE,
+            "invite_unusable",
+            "This invite's projects were deleted. Ask for a new one.",
+        ));
     }
     let mut events = Events::new(ws, Some(user_id));
     for (project_id, project_role) in &projects {

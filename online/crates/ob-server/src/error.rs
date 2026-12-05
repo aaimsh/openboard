@@ -12,7 +12,8 @@ pub struct ApiError {
     pub message: String,
     pub field: Option<&'static str>,
     /// Extra data for the client, such as the current text on a conflict.
-    pub details: Option<serde_json::Value>,
+    /// Boxed: errors travel in every handler's Result and should stay small.
+    pub details: Option<Box<serde_json::Value>>,
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -48,7 +49,7 @@ impl ApiError {
     }
 
     pub fn with_details(mut self, details: serde_json::Value) -> Self {
-        self.details = Some(details);
+        self.details = Some(Box::new(details));
         self
     }
 
@@ -83,7 +84,7 @@ impl IntoResponse for ApiError {
             error["field"] = json!(field);
         }
         if let Some(details) = self.details {
-            error["details"] = details;
+            error["details"] = *details;
         }
         (self.status, Json(json!({ "error": error }))).into_response()
     }

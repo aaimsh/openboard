@@ -75,16 +75,14 @@ async fn project(pool: &PgPool, ws: Uuid, key: &str) -> (Uuid, Uuid) {
 
 async fn task(pool: &PgPool, project: Uuid, lane: Uuid, number: i64) -> Result<Uuid, sqlx::Error> {
     let id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO task (id, project_id, lane_id, number, title, position) VALUES ($1, $2, $3, $4, 'T', 'V')",
-    )
-    .bind(id)
-    .bind(project)
-    .bind(lane)
-    .bind(number)
-    .execute(pool)
-    .await
-    .map(|_| id)
+    sqlx::query("INSERT INTO task (id, project_id, lane_id, number, title, position) VALUES ($1, $2, $3, $4, 'T', 'V')")
+        .bind(id)
+        .bind(project)
+        .bind(lane)
+        .bind(number)
+        .execute(pool)
+        .await
+        .map(|_| id)
 }
 
 #[tokio::test]
@@ -116,9 +114,11 @@ async fn owner_cannot_be_deactivated() {
     let a = user(&pool, "a").await;
     member(&pool, ws, a, "owner").await;
     is_violation(
-        exec(&pool, "UPDATE workspace_member SET deactivated_at = now() WHERE workspace_id = $1 AND user_id = $2", &[
-            ws, a,
-        ])
+        exec(
+            &pool,
+            "UPDATE workspace_member SET deactivated_at = now() WHERE workspace_id = $1 AND user_id = $2",
+            &[ws, a],
+        )
         .await,
         "owner_is_active",
     );
@@ -129,11 +129,17 @@ async fn second_backlog_lane_is_rejected() {
     let pool = test_database().await;
     let ws = workspace(&pool).await;
     let (p, _) = project(&pool, ws, "WEB").await;
-    let sql = "INSERT INTO lane (id, project_id, name, status, position) VALUES (gen_random_uuid(), $1, 'Backlog', 'backlog', '1')";
-    exec(&pool, sql, &[p]).await.unwrap();
-    is_violation(exec(&pool, sql, &[p]).await, "lane_one_backlog");
+    let sql = |position: &str| {
+        format!(
+            "INSERT INTO lane (id, project_id, name, status, position) \
+             VALUES (gen_random_uuid(), $1, 'Backlog', 'backlog', '{position}')"
+        )
+    };
+    exec(&pool, &sql("1"), &[p]).await.unwrap();
+    // A distinct position, so only the one-backlog rule can refuse it.
+    is_violation(exec(&pool, &sql("2"), &[p]).await, "lane_one_backlog");
     let (q, _) = project(&pool, ws, "APP").await;
-    exec(&pool, sql, &[q]).await.unwrap();
+    exec(&pool, &sql("1"), &[q]).await.unwrap();
 }
 
 #[tokio::test]
@@ -207,7 +213,8 @@ async fn project_keys_are_checked_and_unique_per_workspace() {
     let pool = test_database().await;
     let ws = workspace(&pool).await;
     project(&pool, ws, "WEB").await;
-    let sql = "INSERT INTO project (id, workspace_id, key, name, position) VALUES (gen_random_uuid(), $1, 'WEB', 'x', 'V')";
+    let sql =
+        "INSERT INTO project (id, workspace_id, key, name, position) VALUES (gen_random_uuid(), $1, 'WEB', 'x', 'V')";
     is_violation(exec(&pool, sql, &[ws]).await, "project_workspace_id_key_key");
     for bad in ["web", "2WEB", "TOOLONG", "WE-B"] {
         let sql = format!(

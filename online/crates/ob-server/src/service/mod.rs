@@ -3,6 +3,7 @@ pub mod common;
 pub mod invites;
 pub mod members;
 pub mod projects;
+pub mod search;
 pub mod structure;
 pub mod tasks;
 
@@ -17,13 +18,17 @@ pub fn routes(api: Router<AppState>) -> Router<AppState> {
         .route("/workspaces/{ws}/projects/suggest-key", get(projects::suggest_key))
         .route("/workspaces/{ws}/tasks/by-ref/{reference}", get(tasks::by_ref))
         .route("/workspaces/{ws}/pins", post(tasks::pin))
+        .route("/workspaces/{ws}/search", get(search::search))
         .route("/projects/{id}", get(projects::get).patch(projects::update).delete(projects::delete))
         .route("/projects/{id}/move", post(projects::move_project))
         .route("/projects/{id}/archive", post(projects::archive))
         .route("/projects/{id}/unarchive", post(projects::unarchive))
         .route("/projects/{id}/snapshot", get(projects::bundle))
         .route("/projects/{id}/members", get(projects::members))
-        .route("/projects/{id}/members/{user}", axum::routing::put(projects::set_member).delete(projects::remove_member))
+        .route(
+            "/projects/{id}/members/{user}",
+            axum::routing::put(projects::set_member).delete(projects::remove_member),
+        )
         .route("/projects/{id}/lanes", post(structure::create_lane))
         .route("/projects/{id}/labels", post(structure::create_label))
         .route("/projects/{id}/modules", post(structure::create_module))

@@ -172,9 +172,8 @@ mod tests {
         let ids: Vec<Uuid> = (1..=3).map(Uuid::from_u128).collect();
         let keys = spread(3);
         let list: Vec<(Uuid, &str)> = ids.iter().copied().zip(keys.iter().map(String::as_str)).collect();
-        let between = |k: &str, lo: Option<&str>, hi: Option<&str>| {
-            lo.is_none_or(|lo| lo < k) && hi.is_none_or(|hi| k < hi)
-        };
+        let between =
+            |k: &str, lo: Option<&str>, hi: Option<&str>| lo.is_none_or(|lo| lo < k) && hi.is_none_or(|hi| k < hi);
         let k = place(&list, Some(ids[0]), None, true).unwrap();
         assert!(between(&k, Some(&keys[0]), Some(&keys[1])));
         // A stale "after 1, before 3" still lands right after 1.
