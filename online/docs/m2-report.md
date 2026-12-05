@@ -51,7 +51,7 @@ project, archive Restore, filters.
   back; a test caught it.
 - In the command bar, Sign Out comes last, so a stray Return never signs you out. Search isn't
   listed in the bar (it opens the bar).
-- A lane's status is shown next to its name only when the name differs ("Review · In Progress").
+- A lane's status is shown next to its name only when the name differs.
 
 ## Not verified
 
