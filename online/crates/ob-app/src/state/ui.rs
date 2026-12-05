@@ -4,13 +4,16 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
-use ob_client::calls::{AUDIT_PAGE, AuditRow, Call, CallId, MadeLink, SessionRow, invite_link, reset_link};
+use ob_client::calls::{
+    AUDIT_PAGE, AuditRow, Call, CallId, MadeLink, SessionRow, import_text, invite_link, reset_link,
+};
 use ob_client::docs::Settle;
 use ob_client::ops::{NewDoc, Op};
 use ob_client::query::Filter;
 use ob_client::store::{Cmd, Notice, OpId, Store, Update, error_text};
 use ob_sdk::SdkError;
 use ob_shared::records::{MessageRecord, RevisionRecord};
+use ob_shared::wire::ImportSummary;
 use serde::de::DeserializeOwned;
 use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
@@ -717,6 +720,10 @@ impl Ui {
                 }
                 self.follow_revisions();
             }
+            Call::Import { .. } => match result.and_then(decode::<ImportSummary>) {
+                Ok(summary) => self.toast(import_text(&summary), now),
+                Err(e) => self.toast(error_text(&e), now),
+            },
             Call::DocMentions { doc } => {
                 let Some(m) = self.doc_mentions.as_mut().filter(|m| m.id == doc) else { return };
                 m.asking = false;

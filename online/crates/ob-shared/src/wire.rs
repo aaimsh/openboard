@@ -342,3 +342,21 @@ mod tests {
         assert_eq!(EventKind::parse(EventKind::LaneCreated.as_str()), EventKind::LaneCreated);
     }
 }
+
+/// What an import loaded (its answer, and the `import.done` event's data).
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq, Eq)]
+pub struct ImportSummary {
+    pub projects: u32,
+    pub lanes: u32,
+    pub labels: u32,
+    pub modules: u32,
+    pub tasks: u32,
+    pub history: u32,
+    pub pins: u32,
+    /// Cycles are not part of OpenBoard Online.
+    pub skipped_cycles: u32,
+    /// Pins of cycles, or of items that are not in their project.
+    pub skipped_pins: u32,
+    /// Tasks whose number was taken by another task in the project.
+    pub renumbered: u32,
+}

@@ -2,6 +2,7 @@
 # Start (or stop) a throwaway Postgres 16 for development and tests.
 #   eval "$(scripts/pg-dev.sh start)"   prints `export DATABASE_URL=...`
 #   scripts/pg-dev.sh stop
+#   scripts/pg-dev.sh clean            drops the databases tests leave behind
 # The cluster runs as user postgres with --locale=C.UTF-8, so pg_trgm keeps Arabic letters.
 set -euo pipefail
 PGBIN="${PGBIN:-/usr/lib/postgresql/16/bin}"
@@ -23,5 +24,12 @@ case "${1:-start}" in
     echo "export DATABASE_URL=postgres://postgres@127.0.0.1:$PORT/postgres"
     ;;
   stop) as_pg "$PGBIN/pg_ctl -D $DATA -m fast stop" >&2 ;;
-  *) echo "usage: $0 start|stop" >&2; exit 2 ;;
+  clean)
+    # Every server test makes a database of its own and leaves it behind (thousands of them
+    # after a few runs). This drops them; run it when no tests are running.
+    url="postgres://postgres@127.0.0.1:$PORT/postgres"
+    psql "$url" -Atc "SELECT datname FROM pg_database WHERE datname ~ '^ob_(test|empty|ascii)_'" |
+      while read -r db; do psql "$url" -qc "DROP DATABASE IF EXISTS \"$db\""; done
+    ;;
+  *) echo "usage: $0 start|stop|clean" >&2; exit 2 ;;
 esac

@@ -362,7 +362,7 @@ pub fn anchors(
     below: bool,
 ) -> (Uuid, Option<Uuid>, Option<Uuid>) {
     let project = snap.lanes.get(&lane).map(|l| l.project_id).unwrap_or_default();
-    let board = query::board(snap, project, filter);
+    let board = query::board(snap, project, filter, None);
     let cards: Vec<Uuid> = board
         .iter()
         .find(|l| l.lane.id == lane)
@@ -380,7 +380,7 @@ fn board(shell: &mut Shell, snap: &Snapshot, project: Uuid, editable: bool, cx: 
     let today = shell.today(cx);
     let filter = shell.ui.read(cx).filter(project);
     let bar = filter_bar(shell, snap, project, &filter, editable, cx);
-    let lanes = query::board(snap, project, &filter);
+    let lanes = query::board(snap, project, &filter, None);
     let lane_views: Vec<AnyElement> = lanes
         .iter()
         .map(|lv| {
@@ -474,7 +474,7 @@ impl Shell {
             _ => {
                 let project = snap.lanes.get(&lane).map(|l| l.project_id).unwrap_or_default();
                 let filter = self.ui.read(cx).filter(project);
-                let last = query::board(&snap, project, &filter)
+                let last = query::board(&snap, project, &filter, None)
                     .into_iter()
                     .find(|l| l.lane.id == lane)
                     .and_then(|l| l.cards.iter().rev().find(|c| c.id != dragged.id).map(|c| c.id));

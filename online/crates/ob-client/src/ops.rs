@@ -10,6 +10,9 @@ use ob_shared::records::{
     ChannelMemberRecord, ChannelRecord, DocRecord, LabelRecord, ModuleRecord, PinRecord, ProjectMemberRecord,
     ProjectRecord, ReadState, Snapshot, TaskRecord, Theme,
 };
+use ob_shared::rules::icon::normalized_icon;
+use ob_shared::rules::keys::normalized_key;
+use ob_shared::rules::text::normalized_theme_colors;
 use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -30,6 +33,8 @@ pub struct NewTask {
     pub module_id: Option<Uuid>,
     pub label_ids: Vec<Uuid>,
     pub assignee_id: Option<Uuid>,
+    /// On top of its lane, or at the bottom (Settings, Board).
+    pub on_top: bool,
 }
 
 /// Fields to change on a task. `None` leaves a field as it is; for the clearable ones,
@@ -67,12 +72,23 @@ pub struct NewProject {
     pub color: String,
 }
 
+/// Fields to change on a project; `None` leaves one as it is.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct ProjectPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Old `KEY-N` mentions in messages keep the old key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+    /// One emoji, a symbol name, or empty for no icon.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theme: Option<Theme>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub visibility: Option<Visibility>,
 }
@@ -132,6 +148,17 @@ pub enum Op {
     UnarchiveProject {
         id: Uuid,
     },
+    /// Among the workspace's projects, right after `after` or right before `before`; neither
+    /// means the top. Not guests; an archived project keeps its place.
+    MoveProject {
+        id: Uuid,
+        after: Option<Uuid>,
+        before: Option<Uuid>,
+    },
+    /// The project with everything in it, for everyone (its managers).
+    DeleteProject {
+        id: Uuid,
+    },
     CreateLabel {
         id: Uuid,
         project_id: Uuid,
@@ -167,6 +194,13 @@ pub enum Op {
     },
     Unpin {
         pin_id: Uuid,
+    },
+    /// Among this person's pins in its project, right after `after` or right before `before`;
+    /// neither means the top.
+    MovePin {
+        pin_id: Uuid,
+        after: Option<Uuid>,
+        before: Option<Uuid>,
     },
     /// Someone's role in the workspace (the owner and admins).
     SetRole {
@@ -301,7 +335,7 @@ impl Op {
             Op::CreateTask(t) => t.id,
             Op::CreateProject(p) => p.id,
             Op::Pin { item_id, .. } => *item_id,
-            Op::Unpin { pin_id } => *pin_id,
+            Op::Unpin { pin_id } | Op::MovePin { pin_id, .. } => *pin_id,
             Op::SetRole { user, .. }
             | Op::Deactivate { user }
             | Op::Reactivate { user }
@@ -329,6 +363,8 @@ impl Op {
             | Op::UpdateProject { id, .. }
             | Op::ArchiveProject { id }
             | Op::UnarchiveProject { id }
+            | Op::MoveProject { id, .. }
+            | Op::DeleteProject { id }
             | Op::CreateLabel { id, .. }
             | Op::UpdateLabel { id, .. }
             | Op::DeleteLabel { id }
@@ -350,13 +386,17 @@ impl Op {
             | Op::RestoreTask { id }
             | Op::DeleteTask { id } => task(id),
             Op::CreateProject(_) => None,
-            Op::UpdateProject { id, .. } | Op::ArchiveProject { id } | Op::UnarchiveProject { id } => Some(*id),
+            Op::UpdateProject { id, .. }
+            | Op::ArchiveProject { id }
+            | Op::UnarchiveProject { id }
+            | Op::MoveProject { id, .. }
+            | Op::DeleteProject { id } => Some(*id),
             Op::CreateLabel { project_id, .. } | Op::CreateModule { project_id, .. } | Op::Pin { project_id, .. } => {
                 Some(*project_id)
             }
             Op::UpdateLabel { id, .. } | Op::DeleteLabel { id } => snap.labels.get(id).map(|l| l.project_id),
             Op::UpdateModule { id, .. } | Op::DeleteModule { id } => snap.modules.get(id).map(|m| m.project_id),
-            Op::Unpin { pin_id } => snap.pins.get(pin_id).map(|p| p.project_id),
+            Op::Unpin { pin_id } | Op::MovePin { pin_id, .. } => snap.pins.get(pin_id).map(|p| p.project_id),
             Op::SetProjectMember { project_id, .. } | Op::RemoveProjectMember { project_id, .. } => Some(*project_id),
             Op::SetRole { .. }
             | Op::Deactivate { .. }
@@ -430,6 +470,10 @@ impl Op {
             Op::UpdateProject { id, patch } => Request::new(M::PATCH, format!("/projects/{id}"), Some(to_json(patch))),
             Op::ArchiveProject { id } => Request::new(M::POST, format!("/projects/{id}/archive"), None),
             Op::UnarchiveProject { id } => Request::new(M::POST, format!("/projects/{id}/unarchive"), None),
+            Op::MoveProject { id, after, before } => {
+                Request::new(M::POST, format!("/projects/{id}/move"), Some(json!({ "after": after, "before": before })))
+            }
+            Op::DeleteProject { id } => Request::new(M::DELETE, format!("/projects/{id}"), None),
             Op::CreateLabel { id, project_id, name, color } => Request::new(
                 M::POST,
                 format!("/projects/{project_id}/labels"),
@@ -454,6 +498,9 @@ impl Op {
                 Request::new(M::POST, String::new(), Some(json!({ "kind": kind, "item_id": item_id })))
             }
             Op::Unpin { pin_id } => Request::new(M::DELETE, format!("/pins/{pin_id}"), None),
+            Op::MovePin { pin_id, after, before } => {
+                Request::new(M::POST, format!("/pins/{pin_id}/move"), Some(json!({ "after": after, "before": before })))
+            }
             Op::SetRole { role, .. } => Request::new(M::PATCH, String::new(), Some(json!({ "role": role }))),
             Op::Deactivate { .. } | Op::Reactivate { .. } => Request::new(M::POST, String::new(), None),
             Op::SetProjectMember { project_id, user, role } => {
@@ -533,7 +580,7 @@ impl Op {
     pub fn apply(&self, snap: &mut Snapshot, now: DateTime<Utc>) {
         match self {
             Op::CreateTask(t) => {
-                let position = place_in_lane(snap, t.lane_id, t.id, None, None);
+                let position = place_in_lane(snap, t.lane_id, t.id, None, None, t.on_top);
                 let task = TaskRecord {
                     id: t.id,
                     project_id: t.project_id,
@@ -588,7 +635,7 @@ impl Op {
             }
             Op::MoveTask { id, lane_id, after, before } => {
                 if snap.tasks.contains_key(id) && snap.lanes.contains_key(lane_id) {
-                    let position = place_in_lane(snap, *lane_id, *id, *after, *before);
+                    let position = place_in_lane(snap, *lane_id, *id, *after, *before, true);
                     let t = snap.tasks.get_mut(id).expect("checked above");
                     t.lane_id = *lane_id;
                     t.position = position;
@@ -638,8 +685,27 @@ impl Op {
                     if let Some(v) = &patch.name {
                         p.name = v.trim().to_string();
                     }
+                    if let Some(Ok(v)) = patch.key.as_deref().map(normalized_key) {
+                        p.key = v;
+                    }
                     if let Some(v) = &patch.notes {
                         p.notes = v.clone();
+                    }
+                    if let Some(Ok(v)) = patch.icon.as_deref().map(normalized_icon) {
+                        p.icon = v;
+                    }
+                    if let Some(v) = patch.color.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+                        p.color = v.to_string();
+                    }
+                    if let Some(t) = &patch.theme
+                        && let Ok(colors) = normalized_theme_colors(&t.colors)
+                    {
+                        p.theme = Theme {
+                            colors,
+                            mode: t.mode,
+                            intensity: t.intensity.clamp(0, 100),
+                            grain: t.grain.clamp(0, 100),
+                        };
                     }
                     if let Some(v) = patch.visibility {
                         p.visibility = v;
@@ -656,6 +722,16 @@ impl Op {
                     p.archived_at = None;
                 }
             }
+            Op::MoveProject { id, after, before } => {
+                if snap.projects.contains_key(id) {
+                    let mut list: Vec<(Uuid, &str)> =
+                        snap.projects.values().filter(|p| p.id != *id).map(|p| (p.id, p.position.as_str())).collect();
+                    list.sort_by(|a, b| a.1.cmp(b.1));
+                    let position = place(&list, *after, *before);
+                    snap.projects.get_mut(id).expect("checked above").position = position;
+                }
+            }
+            Op::DeleteProject { id } => ob_shared::replica::remove_project(snap, *id),
             Op::CreateLabel { id, project_id, name, color } => {
                 let last =
                     snap.labels.values().filter(|l| l.project_id == *project_id).map(|l| l.position.as_str()).max();
@@ -724,6 +800,19 @@ impl Op {
             }
             Op::Unpin { pin_id } => {
                 snap.pins.remove(pin_id);
+            }
+            Op::MovePin { pin_id, after, before } => {
+                if let Some(project) = snap.pins.get(pin_id).map(|p| p.project_id) {
+                    let mut list: Vec<(Uuid, &str)> = snap
+                        .pins
+                        .values()
+                        .filter(|p| p.project_id == project && p.id != *pin_id)
+                        .map(|p| (p.id, p.position.as_str()))
+                        .collect();
+                    list.sort_by(|a, b| a.1.cmp(b.1));
+                    let position = place(&list, *after, *before);
+                    snap.pins.get_mut(pin_id).expect("checked above").position = position;
+                }
             }
             Op::SetRole { user, role } => {
                 if let Some(p) = snap.people.get_mut(user) {
@@ -994,9 +1083,17 @@ fn unassign_where_cannot_edit(snap: &mut Snapshot, user: Uuid, now: DateTime<Utc
     }
 }
 
-/// The position a task gets in `lane`: after `after`, before `before`, or at the top, among the
-/// lane's other tasks that are not archived. A neighbour that is gone means the top.
-fn place_in_lane(snap: &Snapshot, lane: Uuid, task: Uuid, after: Option<Uuid>, before: Option<Uuid>) -> String {
+/// The position a task gets in `lane`: after `after`, before `before`, or at the top (`top`) or
+/// bottom, among the lane's other tasks that are not archived. A neighbour that is gone means the
+/// same as no neighbour.
+fn place_in_lane(
+    snap: &Snapshot,
+    lane: Uuid,
+    task: Uuid,
+    after: Option<Uuid>,
+    before: Option<Uuid>,
+    top: bool,
+) -> String {
     let mut list: Vec<(Uuid, &str)> = snap
         .tasks
         .values()
@@ -1004,7 +1101,15 @@ fn place_in_lane(snap: &Snapshot, lane: Uuid, task: Uuid, after: Option<Uuid>, b
         .map(|t| (t.id, t.position.as_str()))
         .collect();
     list.sort_by(|a, b| a.1.cmp(b.1));
-    position::place(&list, after, before, true)
-        .or_else(|_| position::place(&list, None, None, true))
+    position::place(&list, after, before, top)
+        .or_else(|_| position::place(&list, None, None, top))
+        .unwrap_or_else(|_| "0".into())
+}
+
+/// The position after `after` or before `before` in a sorted list, or at its top; a neighbour
+/// that is gone means the top (projects and pins, as the server places them).
+fn place(list: &[(Uuid, &str)], after: Option<Uuid>, before: Option<Uuid>) -> String {
+    position::place(list, after, before, true)
+        .or_else(|_| position::place(list, None, None, true))
         .unwrap_or_else(|_| "0".into())
 }

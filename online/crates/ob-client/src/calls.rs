@@ -1,11 +1,12 @@
 //! Requests whose answer the window needs, not only "accepted": a new invite link or reset link
 //! (shown once: the server keeps only its hash), the audit log, the person's sessions, a password
-//! change. Nothing is shown before the answer, so they don't go through the store's optimistic
+//! change, an import. Nothing is shown before the answer, so they don't go through the store's optimistic
 //! changes; the live session sends them in the same queue as the changes, so an invite naming a
 //! project made a moment ago arrives after that project.
 use chrono::{DateTime, Utc};
-use ob_shared::model::WorkspaceRole;
+use ob_shared::model::{Visibility, WorkspaceRole};
 use ob_shared::records::{InviteProjectRecord, Snapshot};
+use ob_shared::wire::ImportSummary;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -58,12 +59,37 @@ pub enum Call {
     DocMentions {
         doc: Uuid,
     },
+    /// An OpenBoard export file into the workspace (the owner and admins). New projects get
+    /// `visibility`. The answer is an `ImportSummary`; everyone's window reloads.
+    Import {
+        mode: ImportMode,
+        visibility: Visibility,
+        file: Value,
+    },
+}
+
+/// What an import does with the workspace's projects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportMode {
+    /// Adds the file's items and updates the ones it brought before; everything else stays.
+    Merge,
+    /// Deletes every project in the workspace first.
+    Replace,
+}
+
+impl ImportMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ImportMode::Merge => "merge",
+            ImportMode::Replace => "replace",
+        }
+    }
 }
 
 /// How many results of each kind the command bar asks the server for.
 pub const SEARCH_LIMIT: u32 = 8;
 
-/// Passwords stay out of logs.
+/// Passwords and import files stay out of logs.
 impl std::fmt::Debug for Call {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -82,6 +108,9 @@ impl std::fmt::Debug for Call {
             Call::TaskMentions { task } => f.debug_struct("TaskMentions").field("task", task).finish(),
             Call::DocRevisions { doc } => f.debug_struct("DocRevisions").field("doc", doc).finish(),
             Call::DocMentions { doc } => f.debug_struct("DocMentions").field("doc", doc).finish(),
+            Call::Import { mode, visibility, .. } => {
+                f.debug_struct("Import").field("mode", mode).field("visibility", visibility).finish_non_exhaustive()
+            }
         }
     }
 }
@@ -114,6 +143,11 @@ impl Call {
             Call::TaskMentions { task } => (M::GET, format!("/tasks/{task}/mentions"), None),
             Call::DocRevisions { doc } => (M::GET, format!("/docs/{doc}/revisions"), None),
             Call::DocMentions { doc } => (M::GET, format!("/docs/{doc}/mentions"), None),
+            Call::Import { mode, visibility, file } => (
+                M::POST,
+                format!("/workspaces/{ws}/import?mode={}&visibility={}", mode.as_str(), visibility.as_str()),
+                Some(file.clone()),
+            ),
         };
         Request { method, path, body }
     }
@@ -214,6 +248,33 @@ impl AuditRow {
 
 fn plural(n: u64, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// An import's answer in words: what came in, and what was left out.
+pub fn import_text(s: &ImportSummary) -> String {
+    let n = |v: u32| u64::from(v);
+    let mut text = format!(
+        "Imported {} and {}.",
+        plural(n(s.projects), "project", "projects"),
+        plural(n(s.tasks), "work item", "work items")
+    );
+    if s.skipped_cycles > 0 {
+        text.push_str(&format!(" Cycles aren't part of OpenBoard Online: {} left out.", were(s.skipped_cycles)));
+    }
+    if s.skipped_pins > 0 {
+        let pins = plural(n(s.skipped_pins), "pin", "pins");
+        text.push_str(&format!(" {pins} {} left out.", if s.skipped_pins == 1 { "was" } else { "were" }));
+    }
+    if s.renumbered > 0 {
+        let items = plural(n(s.renumbered), "work item", "work items");
+        let numbers = if s.renumbered == 1 { "a new number: its was" } else { "new numbers: theirs were" };
+        text.push_str(&format!(" {items} got {numbers} taken."));
+    }
+    text
+}
+
+fn were(n: u32) -> String {
+    format!("{n} {}", if n == 1 { "was" } else { "were" })
 }
 
 /// One of the person's sessions (a signed-in app).

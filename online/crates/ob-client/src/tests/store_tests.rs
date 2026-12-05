@@ -196,10 +196,11 @@ fn a_new_task_shows_on_top_of_its_lane_without_a_number() {
         module_id: None,
         label_ids: vec![],
         assignee_id: Some(uid(MEMBER)),
+        on_top: true,
     };
     let cmd = s.begin(Op::CreateTask(new), t0()).unwrap();
     let shown = s.shown().unwrap();
-    let board = crate::query::board(shown, uid(WEB), &Default::default());
+    let board = crate::query::board(shown, uid(WEB), &Default::default(), None);
     let todo: Vec<&str> = board[1].cards.iter().map(|t| t.title.as_str()).collect();
     assert_eq!(todo, ["Contact form", "Header", "Footer"]);
     assert_eq!(crate::query::task_ref(shown, &shown.tasks[&uid(77)]), "WEB-…");
@@ -216,7 +217,7 @@ fn a_move_lands_between_its_anchors_and_sends_anchors_not_indexes() {
     let mut s = live(OWNER);
     let op = Op::MoveTask { id: uid(14), lane_id: uid(TODO), after: Some(uid(11)), before: Some(uid(12)) };
     let Cmd::Perform { change, .. } = s.begin(op, t0()).unwrap() else { panic!() };
-    let board = crate::query::board(s.shown().unwrap(), uid(WEB), &Default::default());
+    let board = crate::query::board(s.shown().unwrap(), uid(WEB), &Default::default(), None);
     let todo: Vec<&str> = board[1].cards.iter().map(|t| t.title.as_str()).collect();
     assert_eq!(todo, ["Header", "Logo", "Footer"]);
     assert!(board[3].cards.is_empty());

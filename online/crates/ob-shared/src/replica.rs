@@ -271,7 +271,9 @@ fn remove_channel(snap: &mut Snapshot, id: Uuid) {
     snap.reads.remove(&id);
 }
 
-fn remove_project(snap: &mut Snapshot, id: Uuid) {
+/// Takes a project away with everything in it: lanes, labels, modules, work items, pins, its
+/// channel and its pages.
+pub fn remove_project(snap: &mut Snapshot, id: Uuid) {
     snap.projects.remove(&id);
     snap.project_members.retain(|m| m.project_id != id);
     snap.lanes.retain(|_, x| x.project_id != id);

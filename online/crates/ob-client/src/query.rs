@@ -138,15 +138,54 @@ impl Filter {
     }
 }
 
+/// How much finished work Done lanes show (Settings, Board; the Display menu).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DoneWindow {
+    Week,
+    Month,
+    #[default]
+    All,
+}
+
+impl DoneWindow {
+    pub const ALL: [DoneWindow; 3] = [DoneWindow::Week, DoneWindow::Month, DoneWindow::All];
+
+    /// Work finished before this is hidden; `None` shows it all.
+    pub fn since(self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        match self {
+            DoneWindow::Week => Some(now - chrono::Duration::days(7)),
+            DoneWindow::Month => Some(now - chrono::Duration::days(30)),
+            DoneWindow::All => None,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            DoneWindow::Week => "Last 7 days",
+            DoneWindow::Month => "Last 30 days",
+            DoneWindow::All => "All work items",
+        }
+    }
+}
+
 pub struct LaneView<'a> {
     pub lane: &'a LaneRecord,
     /// Cards in the lane before filtering.
     pub total: usize,
     pub cards: Vec<&'a TaskRecord>,
+    /// Finished work the done window hides, of the cards the filters let through.
+    pub hidden: usize,
 }
 
 /// The project's board: its lanes in order with their cards in order, archived cards left out.
-pub fn board<'a>(snap: &'a Snapshot, project: Uuid, filter: &Filter) -> Vec<LaneView<'a>> {
+/// Done lanes leave out work finished before `done_since` (work with no finish time stays).
+pub fn board<'a>(
+    snap: &'a Snapshot,
+    project: Uuid,
+    filter: &Filter,
+    done_since: Option<DateTime<Utc>>,
+) -> Vec<LaneView<'a>> {
     lanes(snap, project)
         .into_iter()
         .map(|lane| {
@@ -154,10 +193,109 @@ pub fn board<'a>(snap: &'a Snapshot, project: Uuid, filter: &Filter) -> Vec<Lane
                 snap.tasks.values().filter(|t| t.lane_id == lane.id && t.archived_at.is_none()).collect();
             by_position(&mut all, |t| &t.position);
             let total = all.len();
-            let cards = all.into_iter().filter(|t| filter.matches(snap.me, t)).collect();
-            LaneView { lane, total, cards }
+            let matching: Vec<&TaskRecord> = all.into_iter().filter(|t| filter.matches(snap.me, t)).collect();
+            let old = |t: &TaskRecord| {
+                lane.status == TaskStatus::Done
+                    && done_since.is_some_and(|since| t.completed_at.is_some_and(|at| at < since))
+            };
+            let hidden = matching.iter().filter(|t| old(t)).count();
+            let cards = matching.into_iter().filter(|t| !old(t)).collect();
+            LaneView { lane, total, cards, hidden }
         })
         .collect()
+}
+
+/// A project's Overview: the Mac app's numbers, with the prototype's per lane and per person.
+pub struct Overview<'a> {
+    /// Work items that are not archived.
+    pub total: usize,
+    pub open: usize,
+    pub in_progress: usize,
+    pub overdue: usize,
+    pub done: usize,
+    /// Done, in progress, to do, backlog: the progress bar's parts.
+    pub by_status: Vec<(TaskStatus, usize)>,
+    /// Done out of all, rounded to a whole percent (the Mac app's).
+    pub percent_done: u32,
+    /// Open work due within 7 days, overdue work too, soonest first; at most 8.
+    pub due_soon: Vec<&'a TaskRecord>,
+    /// Finished work, last finished first; at most 8.
+    pub recently_completed: Vec<&'a TaskRecord>,
+    /// Each lane with its work items.
+    pub per_lane: Vec<(&'a LaneRecord, usize)>,
+    /// Each person who can be assigned, with their open work.
+    pub per_person: Vec<(&'a PersonRecord, usize)>,
+    /// Each label: done, all.
+    pub labels: Vec<(&'a LabelRecord, usize, usize)>,
+    /// Each module: done, all.
+    pub modules: Vec<(&'a ModuleRecord, usize, usize)>,
+}
+
+/// How many work items the Overview's lists show.
+pub const OVERVIEW_LIST: usize = 8;
+
+pub fn overview(snap: &Snapshot, project: Uuid, today: NaiveDate) -> Overview<'_> {
+    let tasks: Vec<&TaskRecord> =
+        snap.tasks.values().filter(|t| t.project_id == project && t.archived_at.is_none()).collect();
+    let is_done = |t: &TaskRecord| status(snap, t) == TaskStatus::Done;
+    let open: Vec<&TaskRecord> = tasks.iter().copied().filter(|t| !is_done(t)).collect();
+    let count = |s: TaskStatus| tasks.iter().filter(|t| status(snap, t) == s).count();
+    let done = tasks.len() - open.len();
+    let horizon = today.checked_add_days(Days::new(7)).unwrap_or(today);
+    let mut due_soon: Vec<&TaskRecord> =
+        open.iter().copied().filter(|t| t.due_date.is_some_and(|d| d <= horizon)).collect();
+    due_soon.sort_by(|a, b| {
+        a.due_date.cmp(&b.due_date).then(a.created_at.cmp(&b.created_at)).then(a.number.cmp(&b.number))
+    });
+    due_soon.truncate(OVERVIEW_LIST);
+    let mut recently_completed: Vec<&TaskRecord> = tasks.iter().copied().filter(|t| is_done(t)).collect();
+    recently_completed.sort_by(|a, b| b.completed_at.cmp(&a.completed_at).then(b.number.cmp(&a.number)));
+    recently_completed.truncate(OVERVIEW_LIST);
+    let progress = |of: &dyn Fn(&TaskRecord) -> bool| {
+        let all: Vec<&&TaskRecord> = tasks.iter().filter(|t| of(t)).collect();
+        (all.iter().filter(|t| is_done(t)).count(), all.len())
+    };
+    Overview {
+        total: tasks.len(),
+        open: open.len(),
+        in_progress: count(TaskStatus::Doing),
+        overdue: open.iter().filter(|t| t.due_date.is_some_and(|d| d < today)).count(),
+        done,
+        by_status: [TaskStatus::Done, TaskStatus::Doing, TaskStatus::Todo, TaskStatus::Backlog]
+            .into_iter()
+            .map(|s| (s, count(s)))
+            .collect(),
+        percent_done: if tasks.is_empty() { 0 } else { ((done * 200 + tasks.len()) / (tasks.len() * 2)) as u32 },
+        due_soon,
+        recently_completed,
+        per_lane: lanes(snap, project)
+            .into_iter()
+            .map(|l| (l, tasks.iter().filter(|t| t.lane_id == l.id).count()))
+            .collect(),
+        per_person: assignable(snap, project)
+            .into_iter()
+            .map(|p| (p, open.iter().filter(|t| t.assignee_id == Some(p.id)).count()))
+            .collect(),
+        labels: labels(snap, project)
+            .into_iter()
+            .map(|l| {
+                let (d, n) = progress(&|t| t.label_ids.contains(&l.id));
+                (l, d, n)
+            })
+            .collect(),
+        modules: modules(snap, project)
+            .into_iter()
+            .map(|m| {
+                let (d, n) = progress(&|t| t.module_id == Some(m.id));
+                (m, d, n)
+            })
+            .collect(),
+    }
+}
+
+/// The owner and admins import an OpenBoard file into the workspace.
+pub fn can_import(snap: &Snapshot) -> bool {
+    my_role(snap).is_some_and(WorkspaceRole::is_staff)
 }
 
 /// A project's archived tasks, most recently archived first.

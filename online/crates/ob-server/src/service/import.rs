@@ -24,8 +24,8 @@ use ob_shared::records::Theme;
 use ob_shared::rules::icon::normalized_icon;
 use ob_shared::rules::keys::{normalized_key, suggested_key, unique_key};
 use ob_shared::rules::text::normalized_theme_colors;
-use ob_shared::wire::EventKind;
-use serde::{Deserialize, Serialize};
+use ob_shared::wire::{EventKind, ImportSummary};
+use serde::Deserialize;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -51,23 +51,6 @@ pub struct ImportQuery {
     pub mode: Mode,
     /// Who can see the imported projects that are new. Default: open to members.
     pub visibility: Option<Visibility>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq, Eq)]
-pub struct ImportSummary {
-    pub projects: u32,
-    pub lanes: u32,
-    pub labels: u32,
-    pub modules: u32,
-    pub tasks: u32,
-    pub history: u32,
-    pub pins: u32,
-    /// Cycles are not part of OpenBoard Online.
-    pub skipped_cycles: u32,
-    /// Pins of cycles, or of items that are not in their project.
-    pub skipped_pins: u32,
-    /// Tasks whose number was taken by another task in the project.
-    pub renumbered: u32,
 }
 
 fn invalid(message: impl Into<String>) -> ApiError {

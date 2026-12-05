@@ -523,9 +523,18 @@ fn allowed(snap: &Snapshot, op: &Op) -> bool {
     let can_touch = |user: &uuid::Uuid| staff && *user != snap.me && role_of(user).is_some_and(|r| r != W::Owner);
     match op {
         Op::CreateProject(_) => me.is_some_and(|r| r != W::Guest),
-        Op::Pin { .. } | Op::Unpin { .. } => op.project(snap).is_some_and(|p| query::level(snap, p) >= Level::View),
-        Op::ArchiveProject { .. } | Op::UnarchiveProject { .. } | Op::UpdateProject { .. } => {
-            op.project(snap).is_some_and(|p| query::level(snap, p) >= Level::Manage)
+        Op::Pin { .. } | Op::Unpin { .. } | Op::MovePin { .. } => {
+            op.project(snap).is_some_and(|p| query::level(snap, p) >= Level::View)
+        }
+        Op::ArchiveProject { .. }
+        | Op::UnarchiveProject { .. }
+        | Op::UpdateProject { .. }
+        | Op::DeleteProject { .. } => op.project(snap).is_some_and(|p| query::level(snap, p) >= Level::Manage),
+        // The workspace's order, which guests don't share; an archived project keeps its place.
+        Op::MoveProject { id, .. } => {
+            me.is_some_and(|r| r != W::Guest)
+                && snap.projects.get(id).is_some_and(|p| p.archived_at.is_none())
+                && query::level(snap, *id) >= Level::View
         }
         Op::SetRole { user, role } => {
             can_touch(user)

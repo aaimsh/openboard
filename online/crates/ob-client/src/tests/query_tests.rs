@@ -29,7 +29,7 @@ fn each_person_sees_projects_by_the_one_access_rule() {
 fn the_board_lists_lanes_and_cards_in_order_without_archived_cards() {
     let mut s = world(OWNER);
     s.tasks.get_mut(&uid(12)).unwrap().archived_at = Some(t0());
-    let board = query::board(&s, uid(WEB), &Filter::default());
+    let board = query::board(&s, uid(WEB), &Filter::default(), None);
     let lanes: Vec<&str> = board.iter().map(|l| l.lane.name.as_str()).collect();
     assert_eq!(lanes, ["Backlog", "To Do", "In Progress", "Done"]);
     assert_eq!(titles(&board[1].cards), ["Header"]);
@@ -52,7 +52,7 @@ fn filters_combine_and_keep_lane_totals() {
     t.label_ids = vec![uid(300)];
     t.priority = Priority::High;
     s.tasks.get_mut(&uid(12)).unwrap().assignee_id = Some(uid(MEMBER));
-    let only = |f: Filter| titles(&query::board(&s, uid(WEB), &f)[1].cards);
+    let only = |f: Filter| titles(&query::board(&s, uid(WEB), &f, None)[1].cards);
     assert_eq!(only(Filter { assignee: AssigneeFilter::Me, ..Default::default() }), ["Header"]);
     assert_eq!(only(Filter { assignee: AssigneeFilter::Person(uid(MEMBER)), ..Default::default() }), ["Footer"]);
     assert_eq!(only(Filter { assignee: AssigneeFilter::Unassigned, ..Default::default() }), Vec::<String>::new());
@@ -65,7 +65,7 @@ fn filters_combine_and_keep_lane_totals() {
         Vec::<String>::new()
     );
     let f = Filter { assignee: AssigneeFilter::Me, ..Default::default() };
-    assert_eq!(query::board(&s, uid(WEB), &f)[1].total, 2, "the lane count is before filtering");
+    assert_eq!(query::board(&s, uid(WEB), &f, None)[1].total, 2, "the lane count is before filtering");
 }
 
 #[test]

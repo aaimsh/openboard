@@ -146,7 +146,7 @@ impl App {
 
     fn lane_titles(&self, project: Uuid, lane: usize) -> Vec<String> {
         let s = self.store.shown().unwrap();
-        query::board(s, project, &Default::default())[lane].cards.iter().map(|t| t.title.clone()).collect()
+        query::board(s, project, &Default::default(), None)[lane].cards.iter().map(|t| t.title.clone()).collect()
     }
 }
 
@@ -167,6 +167,7 @@ fn new_task(id: Uuid, project: Uuid, lane: Uuid, title: &str) -> Op {
         module_id: None,
         label_ids: vec![],
         assignee_id: None,
+        on_top: true,
     })
 }
 

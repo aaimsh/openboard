@@ -127,6 +127,7 @@ impl NewTaskSheet {
             module_id: None,
             label_ids: vec![],
             assignee_id: self.assignee,
+            on_top: true,
         });
         self.shell.update(cx, |sh, cx| {
             if sh.change(op, cx) {
