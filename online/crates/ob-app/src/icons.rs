@@ -548,7 +548,18 @@ mod tests {
         ] {
             assert_eq!(drawing(name), Some(path), "{name}");
         }
-        for path in [ui::AUTO, ui::DARK, ui::PLUS, ui::TRASH, ui::SEARCH, ui::UNPIN, ui::OVERDUE, ui::IN_PROGRESS] {
+        for path in [
+            ui::AUTO,
+            ui::DARK,
+            ui::PLUS,
+            ui::TRASH,
+            ui::SEARCH,
+            ui::PIN,
+            ui::UNPIN,
+            ui::OVERDUE,
+            ui::IN_PROGRESS,
+            ui::SETTINGS,
+        ] {
             assert!(AppAssets.load(path).unwrap().is_some(), "{path} is bundled");
         }
         for c in &EMOJI_CATEGORIES {

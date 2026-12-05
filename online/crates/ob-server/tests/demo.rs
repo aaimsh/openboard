@@ -10,7 +10,7 @@ use common::TestServer;
 use ob_sdk::demo::{self, Filled, PASSWORD};
 use ob_sdk::{Client, SdkError};
 use ob_shared::chat::{doc_mention, person_mention};
-use ob_shared::model::{ChannelKind, Priority, ProjectRole, TaskKind, Visibility, WorkspaceRole};
+use ob_shared::model::{ChannelKind, PinKind, Priority, ProjectRole, TaskKind, ThemeMode, Visibility, WorkspaceRole};
 use ob_shared::records::{ChannelRecord, DocRecord, MessageRecord, RevisionRecord, Snapshot, TaskRecord};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -304,6 +304,33 @@ async fn the_demo_workspace_is_the_prototypes() {
             .collect()
     };
     assert_eq!(pins(&maya), BTreeSet::from(["OB-1".to_string(), "module Board".to_string()]));
+    // In the file's order: OB-1, then the module.
+    let mut ob_pins: Vec<_> = maya.s.pins.values().filter(|p| p.project_id == maya.project("OB")).collect();
+    ob_pins.sort_by(|a, b| a.position.cmp(&b.position));
+    assert_eq!(ob_pins.iter().map(|p| p.kind).collect::<Vec<_>>(), [PinKind::Task, PinKind::Module]);
+
+    // Each project's icon and theme come from the sample file: the Mac app's symbol names (the
+    // outline ones it used before) and its theme colors, mode, intensity and grain.
+    let look = |key: &str| {
+        let p = &maya.s.projects[&maya.project(key)];
+        (
+            p.icon.as_str(),
+            p.theme.colors.iter().map(String::as_str).collect::<Vec<_>>(),
+            p.theme.mode,
+            p.theme.intensity,
+            p.theme.grain,
+        )
+    };
+    assert_eq!(look("OB"), ("hammer", vec!["#6E5BF0", "#C45BD8"], ThemeMode::Auto, 60, 20));
+    assert_eq!(look("WEB"), ("globe", vec!["#3D8BF2", "#5FD3C6"], ThemeMode::Auto, 50, 0));
+    assert_eq!(look("HOME"), ("house", vec!["#F2A65A", "#F2D16B", "#E8736B"], ThemeMode::Light, 45, 30));
+    assert_eq!(look("JP"), ("graduationcap", vec!["#E86FA8"], ThemeMode::Auto, 55, 0));
+    assert_eq!(look("BLOG"), ("doc.text", vec![], ThemeMode::Dark, 30, 0));
+    // The workspace's project order is the file's, the archived blog last.
+    let mut order: Vec<_> = maya.s.projects.values().collect();
+    order.sort_by(|a, b| a.position.cmp(&b.position));
+    assert_eq!(order.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(), ["OB", "WEB", "HOME", "JP", "BLOG"]);
+    assert!(maya.s.projects[&maya.project("BLOG")].archived_at.is_some());
 
     // What each person sees and may do.
     let rami = Seen::sign_in(&server, "rami@contractor.test").await;
