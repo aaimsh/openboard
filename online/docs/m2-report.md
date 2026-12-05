@@ -55,17 +55,23 @@ project, archive Restore, filters.
 
 ## Not verified
 
-- **macOS**: CI is green on a Mac: the 19 screen tests pass and the 4 screenshots render. I have
-  not seen the Mac screenshots (the proxy blocks artifact downloads). Please try the app on your
-  Mac: sign in, drag, Cmd-K, an Arabic title and notes.
+- **macOS**: CI is green on a Mac: the 19 screen tests pass and the 4 screenshots render. You sent
+  the Mac screenshots (the proxy blocks artifact downloads here) and I checked them: Arabic titles,
+  notes, harakat and mixed text read correctly. They showed two details, now fixed with a test each:
+  the command bar wrote shortcuts as ⌘⇧N instead of Apple's ⇧⌘N (and Alt+Ctrl+1 instead of
+  Ctrl+Alt+1 elsewhere), and a numbered item in Arabic notes showed "1." with the period on the
+  far side instead of ".1" as a browser draws it. Please still try the app itself on your Mac: sign
+  in, drag, Cmd-K, an Arabic title and notes.
 - **Windows**: not checked, as you asked (its CI job happens to pass).
 - The sign-in screens are checked by rendering and by the server's tests, not by clicking through
   them in a test.
 - Task history in the sheet comes from the server; the screen tests have no server, so they show
   "Loading…". The live run on Linux did not open a sheet.
 - In the notes editor (raw Markdown), a line's direction comes from its first letter, so
-  `- [x] كتابة` starts left to right because of the `x`. The formatted view below it is right. The
-  live-preview editor is M5.
+  `- [x] كتابة` starts left to right because of the `x` (the platform's text layout decides a line's
+  direction, and the editor can't tell it otherwise yet). The formatted view below it is right. The
+  live-preview editor in M5 lays out its own lines and will skip Markdown markers when it picks a
+  line's direction.
 - The session token is kept in a `0600` file, not yet the system keychain.
 
 ## Still waiting on you

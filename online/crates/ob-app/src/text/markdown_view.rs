@@ -46,6 +46,8 @@ pub fn markdown_view_with(source: &str, colors: MarkdownColors) -> MarkdownView 
 pub struct BlockProbe {
     pub rtl: bool,
     pub marker: Option<RtlLayout>,
+    /// The marker as drawn (`•`, `☐`, `1.`).
+    pub marker_text: Option<String>,
     pub body: RtlLayout,
     pub quote_bar: Option<std::rc::Rc<std::cell::Cell<Option<gpui_kit::Bounds<gpui_kit::Pixels>>>>>,
 }
@@ -117,7 +119,8 @@ fn marker_text(marker: &Marker) -> &'static str {
 fn block(b: Block, colors: MarkdownColors, probes: &mut Vec<BlockProbe>) -> AnyElement {
     let rtl = b.dir.is_rtl();
     let body_text = text(b.inline.clone(), b.dir, colors);
-    let mut probe = BlockProbe { rtl, marker: None, body: body_text.layout().clone(), quote_bar: None };
+    let mut probe =
+        BlockProbe { rtl, marker: None, marker_text: None, body: body_text.layout().clone(), quote_bar: None };
     let mut body_text = Some(body_text);
     let mut take = || body_text.take().expect("one body");
     let body: AnyElement = match b.kind {
@@ -133,10 +136,15 @@ fn block(b: Block, colors: MarkdownColors, probes: &mut Vec<BlockProbe>) -> AnyE
         BlockKind::Paragraph => div().w_full().child(take()).into_any_element(),
         BlockKind::Item { marker, depth } => {
             let label = match &marker {
+                // Written in the order it shows: a right-to-left item reads its number first, so
+                // the period sits on its left (".1", as a browser draws an RTL list). Digits and a
+                // period have no direction of their own, so every platform lays this out as given.
+                Marker::Number(n) if rtl => format!(".{n}"),
                 Marker::Number(n) => format!("{n}."),
                 m => marker_text(m).to_string(),
             };
             let done = matches!(marker, Marker::Task(true));
+            probe.marker_text = Some(label.clone());
             let marker_el = RtlText::new(SharedString::from(label)).with_base_rtl(rtl);
             probe.marker = Some(marker_el.layout().clone());
             // The marker sits on the side the item reads from.

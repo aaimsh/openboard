@@ -184,6 +184,38 @@ fn d6_truncation_keeps_the_beginning() {
     assert_eq!(s.probes.borrow().label.as_ref().unwrap().shown().unwrap(), corpus::PURE_ARABIC);
 }
 
+/// Where the glyphs of `range` sit: the middle of their rectangles.
+fn center_of(layout: &RtlLayout, range: std::ops::Range<usize>) -> f32 {
+    let rects = layout.rects_for_range(range);
+    assert!(!rects.is_empty(), "laid out");
+    let left = rects.iter().map(|r| f32::from(r.origin.x)).fold(f32::MAX, f32::min);
+    let right = rects.iter().map(|r| f32::from(r.origin.x + r.size.width)).fold(f32::MIN, f32::max);
+    (left + right) / 2.
+}
+
+#[test]
+fn d7_a_numbered_item_reads_its_number_first() {
+    // Right to left, the number comes first and its period after it, on its left (".1", as a
+    // browser draws an RTL list); left to right it is "1.".
+    let s = show("x", 200., "", &format!("{}\n\n1. First item", corpus::MARKDOWN));
+    let p = s.probes.borrow();
+    let (mut rtl, mut ltr) = (0, 0);
+    for b in &p.markdown {
+        let (Some(marker), Some(text)) = (&b.marker, &b.marker_text) else { continue };
+        let Some(digit) = text.find(|c: char| c.is_ascii_digit()) else { continue };
+        let period = text.find('.').expect("a period");
+        let (dx, px_) = (center_of(marker, digit..digit + 1), center_of(marker, period..period + 1));
+        if b.rtl {
+            assert!(dx > px_, "an Arabic item's number is right of its period ({text:?})");
+            rtl += 1;
+        } else {
+            assert!(dx < px_, "an English item's number is left of its period ({text:?})");
+            ltr += 1;
+        }
+    }
+    assert_eq!((rtl, ltr), (2, 1), "both Arabic items and the English one were checked");
+}
+
 #[test]
 fn d7_list_markers_and_quote_bars_sit_on_the_reading_side() {
     let s = show("x", 200., "", &format!("{}\n\n- English item\n\n> English quote", corpus::MARKDOWN));

@@ -115,7 +115,7 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .text_color(style::mute())
                 .cursor_pointer()
                 .child(div().flex_1().child("Search"))
-                .child(style::chip().child(if cfg!(target_os = "macos") { "⌘K" } else { "Ctrl+K" }))
+                .child(style::chip().child(super::palette::shortcut("secondary-k")))
                 .on_click(
                     cx.listener(|_, _, window, cx| window.dispatch_action(Box::new(super::actions::OpenPalette), cx)),
                 ),

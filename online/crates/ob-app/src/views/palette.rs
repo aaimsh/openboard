@@ -225,14 +225,56 @@ impl Render for Palette {
 
 /// A shortcut as people read it on this platform.
 pub fn shortcut(keys: &str) -> String {
-    let mac = cfg!(target_os = "macos");
-    keys.split('-')
-        .map(|k| match k {
-            "secondary" => if mac { "⌘" } else { "Ctrl+" }.to_string(),
-            "shift" => if mac { "⇧" } else { "Shift+" }.to_string(),
-            "alt" => if mac { "⌥" } else { "Alt+" }.to_string(),
+    format_keys(keys, cfg!(target_os = "macos"))
+}
+
+/// A GPUI key string (`secondary-shift-n`) as people read it: on macOS the symbols in Apple's
+/// order (⌃⌥⇧⌘, then the key), elsewhere `Ctrl+Alt+Shift+Key`.
+pub fn format_keys(keys: &str, mac: bool) -> String {
+    let parts: Vec<&str> = keys.split('-').collect();
+    let has = |m: &str| parts.contains(&m);
+    let control = has("ctrl") || (!mac && has("secondary"));
+    let command = has("cmd") || (mac && has("secondary"));
+    let key = parts
+        .iter()
+        .rev()
+        .find(|p| !matches!(**p, "secondary" | "shift" | "alt" | "ctrl" | "cmd"))
+        .map(|k| match *k {
             "escape" => "Esc".to_string(),
             k => k.to_uppercase(),
         })
-        .collect()
+        .unwrap_or_default();
+    let mut out = String::new();
+    if mac {
+        for (on, sym) in [(control, "⌃"), (has("alt"), "⌥"), (has("shift"), "⇧"), (command, "⌘")] {
+            if on {
+                out.push_str(sym);
+            }
+        }
+    } else {
+        for (on, name) in [(control, "Ctrl+"), (has("alt"), "Alt+"), (has("shift"), "Shift+")] {
+            if on {
+                out.push_str(name);
+            }
+        }
+    }
+    out + &key
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_keys;
+
+    #[test]
+    fn shortcuts_show_modifiers_in_each_systems_order() {
+        // macOS: Control, Option, Shift, Command, then the key.
+        assert_eq!(format_keys("secondary-shift-n", true), "⇧⌘N");
+        assert_eq!(format_keys("alt-secondary-1", true), "⌥⌘1");
+        assert_eq!(format_keys("secondary-k", true), "⌘K");
+        assert_eq!(format_keys("escape", true), "Esc");
+        // Windows and Linux: Ctrl, Alt, Shift, then the key.
+        assert_eq!(format_keys("secondary-shift-n", false), "Ctrl+Shift+N");
+        assert_eq!(format_keys("alt-secondary-1", false), "Ctrl+Alt+1");
+        assert_eq!(format_keys("secondary-k", false), "Ctrl+K");
+    }
 }
