@@ -7,13 +7,23 @@
 //! writer task: a queue that stays full, or a write that waits, longer than the send timeout closes the
 //! connection as too slow, and the client resumes from its cursor.
 //!
-//! Live frames (who is online, who is typing) carry no seq. After each accepted `resume` the
-//! server sends who is online; then each change, and typing in channels, as they happen. Every
-//! one is checked against what the person may see at that moment, like events.
+//! Live frames (who is online, who is typing, who is editing a page and its unsaved text) carry no
+//! seq. After each accepted `resume` the server sends who is online; then each change, typing in
+//! channels, and page leases and text, as they happen. Every one is checked against what the
+//! person may see at that moment, like events.
+//!
+//! Pages: `doc.edit {editing: true}` asks for a page's lease and is answered with `doc.lease`;
+//! `doc.frame` sends the text being typed, which renews the lease (or takes it when free) and goes
+//! to everyone else who can see the page. The lease is let go on `doc.edit {editing: false}` and
+//! when the connection closes; it lapses 30 s after the last frame.
+use std::collections::HashSet;
+
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::response::Response;
 use futures_util::{SinkExt, StreamExt};
+use ob_shared::access::Level;
+use ob_shared::docs::MAX_DOC_BYTES;
 use ob_shared::wire::{ClientFrame, Live, ServerFrame};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc};
@@ -24,11 +34,15 @@ use super::deliver::{self, PAGE};
 use super::hub::LiveNote;
 use crate::auth::{Member, Session};
 use crate::error::{ApiError, ApiResult};
+use crate::service::docs;
 use crate::state::AppState;
 
 /// Close codes the client acts on.
 pub const CLOSE_SLOW: u16 = 4008;
 pub const CLOSE_SIGNED_OUT: u16 = 4401;
+
+/// The largest frame a client may send: a page's whole text (256 KiB) escaped in JSON, with room.
+pub const MAX_CLIENT_FRAME: usize = 1024 * 1024;
 
 pub async fn connect(
     State(state): State<AppState>,
@@ -37,7 +51,7 @@ pub async fn connect(
     upgrade: WebSocketUpgrade,
 ) -> ApiResult<Response> {
     let me = Member::load(&state, session, ws).await?;
-    Ok(upgrade.max_message_size(64 * 1024).on_upgrade(move |socket| run(state, me, socket)))
+    Ok(upgrade.max_message_size(MAX_CLIENT_FRAME).on_upgrade(move |socket| run(state, me, socket)))
 }
 
 enum Outcome {
@@ -61,7 +75,15 @@ async fn run(state: AppState, me: Member, socket: WebSocket) {
         let _ = sink.close().await;
     });
 
-    let outcome = serve(&state, &me, &tx, &mut stream).await;
+    let mut editing = Editing::default();
+    let outcome = serve(&state, &me, &tx, &mut stream, &mut editing).await;
+    // The pages this connection was editing are free again.
+    let held: Vec<Uuid> = editing.held.into_iter().collect();
+    if !held.is_empty()
+        && let Ok(released) = docs::end_editing(&state.pool, me.ws, me.user_id, &held).await
+    {
+        docs::released(&state, me.ws, &released);
+    }
     let close = match outcome {
         Ok(Outcome::Closed) | Err(_) => None,
         Ok(Outcome::Slow) => Some((CLOSE_SLOW, "too slow; resume from your cursor")),
@@ -90,17 +112,59 @@ async fn queue(state: &AppState, tx: &mpsc::Sender<Message>, message: Message) -
     matches!(tokio::time::timeout(state.config.ws_send_timeout, tx.send(message)).await, Ok(Ok(())))
 }
 
+/// The pages a connection edits, and how fast it may send their text.
+#[derive(Default)]
+struct Editing {
+    /// Pages whose lease this connection took; let go when it closes.
+    held: HashSet<Uuid>,
+    frames: FrameBudget,
+}
+
+/// Frames a connection may send: a burst of `BURST`, then one per `FRAME_EVERY`. Clients send one
+/// at most every 250 ms; the burst absorbs frames bunched up on the way. Frames past the budget are
+/// dropped (the saved text follows anyway).
+#[derive(Default)]
+struct FrameBudget {
+    used: u32,
+    since: Option<Instant>,
+}
+
+const BURST: u32 = 5;
+const FRAME_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+
+impl FrameBudget {
+    fn take(&mut self, now: Instant) -> bool {
+        let since = *self.since.get_or_insert(now);
+        let earned = (now.saturating_duration_since(since).as_millis() / FRAME_EVERY.as_millis()) as u32;
+        if earned > 0 {
+            self.used = self.used.saturating_sub(earned);
+            self.since = Some(since + FRAME_EVERY * earned);
+        }
+        if self.used == 0 {
+            // Nothing owed: the clock starts again from now.
+            self.since = Some(now);
+        }
+        if self.used >= BURST {
+            return false;
+        }
+        self.used += 1;
+        true
+    }
+}
+
 async fn serve(
     state: &AppState,
     me: &Member,
     tx: &mpsc::Sender<Message>,
     stream: &mut futures_util::stream::SplitStream<WebSocket>,
+    editing: &mut Editing,
 ) -> ApiResult<Outcome> {
     let mut heads = state.hub.head(me.ws);
     let mut person = state.hub.person(me.user_id);
     let mut live = state.hub.live();
+    let conn_id = Uuid::new_v4();
     let (head, _) = deliver::log_bounds(&state.pool, me.ws).await?;
-    if !queue(state, tx, frame(&ServerFrame::Hello { conn_id: Uuid::new_v4(), head_seq: head })).await {
+    if !queue(state, tx, frame(&ServerFrame::Hello { conn_id, head_seq: head })).await {
         return Ok(Outcome::Slow);
     }
     // Online while this connection is open.
@@ -142,8 +206,30 @@ async fn serve(
                         continue;
                     }
                     Ok(ClientFrame::Live { kind, data }) => {
-                        if let Live::Typing { channel_id, .. } = Live::parse(&kind, &data) {
-                            typing(state, me, channel_id, &mut last_typing).await?;
+                        let ok = match Live::parse(&kind, &data) {
+                            Live::Typing { channel_id, .. } => {
+                                typing(state, me, channel_id, &mut last_typing).await?;
+                                true
+                            }
+                            // Pages are edited only once the client is caught up.
+                            Live::DocEdit { doc_id, editing: true } if cursor.is_some() => {
+                                edit_doc(state, me, tx, conn_id, editing, doc_id, None).await?
+                            }
+                            Live::DocEdit { doc_id, editing: false } => {
+                                stop_editing(state, me, conn_id, editing, doc_id).await?;
+                                true
+                            }
+                            Live::DocFrame { doc_id, content, .. }
+                                if cursor.is_some()
+                                    && content.len() <= MAX_DOC_BYTES
+                                    && editing.frames.take(Instant::now()) =>
+                            {
+                                edit_doc(state, me, tx, conn_id, editing, doc_id, Some(content)).await?
+                            }
+                            _ => true,
+                        };
+                        if !ok {
+                            return Ok(Outcome::Slow);
                         }
                         continue;
                     }
@@ -152,7 +238,16 @@ async fn serve(
             }
             note = live.recv() => {
                 let sent = match note {
-                    Ok(note) if cursor.is_some() => pass_on(state, me, tx, note).await?,
+                    Ok(note) if cursor.is_some() => {
+                        // Text saved before a lease changed reaches the client before the change.
+                        if matches!(note, LiveNote::DocLease { .. })
+                            && let Some(after) = cursor.as_mut()
+                            && !deliver_from(state, me, tx, after).await?
+                        {
+                            return Ok(Outcome::Slow);
+                        }
+                        pass_on(state, me, tx, conn_id, note).await?
+                    }
                     Ok(_) => true,
                     // Missed some: say again who is online.
                     Err(broadcast::error::RecvError::Lagged(_)) if cursor.is_some() => send_online(state, me, tx).await?,
@@ -219,9 +314,71 @@ async fn typing(state: &AppState, me: &Member, channel: Uuid, last: &mut Option<
     Ok(())
 }
 
+fn lease_frame(doc: Uuid, lease: Option<&ob_shared::records::DocLease>) -> Live {
+    Live::DocLease { doc_id: doc, user_id: lease.map(|l| l.user_id), until: lease.map(|l| l.until) }
+}
+
+/// The person asks to edit a page (`content` is `None`) or sends the text they are typing. The
+/// lease is taken or renewed when it is free; the asker learns who holds it, the others learn
+/// when that changes, and the text goes to everyone else who can see the page. `false` when the
+/// reader is too slow.
+async fn edit_doc(
+    state: &AppState,
+    me: &Member,
+    tx: &mpsc::Sender<Message>,
+    conn_id: Uuid,
+    editing: &mut Editing,
+    doc: Uuid,
+    content: Option<String>,
+) -> ApiResult<bool> {
+    let now = docs::begin_editing(&state.pool, me.ws, me.user_id, doc).await?;
+    if !now.visible {
+        editing.held.remove(&doc);
+        if now.changed {
+            state.hub.doc_lease(me.ws, doc, None, Some(conn_id));
+        }
+        return Ok(true);
+    }
+    let mine = now.lease.as_ref().filter(|l| l.user_id == me.user_id);
+    if mine.is_some() {
+        editing.held.insert(doc);
+    } else {
+        editing.held.remove(&doc);
+    }
+    if now.changed {
+        state.hub.doc_lease(me.ws, doc, now.lease.clone(), Some(conn_id));
+    }
+    // The asker hears who holds the lease when asking, when it changed, and when a frame didn't
+    // count because someone else holds it.
+    if (content.is_none() || now.changed || mine.is_none())
+        && !queue(state, tx, frame(&lease_frame(doc, now.lease.as_ref()).to_server_frame())).await
+    {
+        return Ok(false);
+    }
+    if let (Some(lease), Some(content)) = (mine, content) {
+        state.hub.doc_frame(docs::frame_note(me.ws, conn_id, lease, &content));
+    }
+    Ok(true)
+}
+
+/// The person stops editing a page: its lease, if they hold it, is let go.
+async fn stop_editing(state: &AppState, me: &Member, conn_id: Uuid, editing: &mut Editing, doc: Uuid) -> ApiResult<()> {
+    editing.held.remove(&doc);
+    for released in docs::end_editing(&state.pool, me.ws, me.user_id, &[doc]).await? {
+        state.hub.doc_lease(me.ws, released, None, Some(conn_id));
+    }
+    Ok(())
+}
+
 /// Passes a live note on, if it is for this workspace, about someone else, and something this
 /// person may see now. `false` when the reader is too slow.
-async fn pass_on(state: &AppState, me: &Member, tx: &mpsc::Sender<Message>, note: LiveNote) -> ApiResult<bool> {
+async fn pass_on(
+    state: &AppState,
+    me: &Member,
+    tx: &mpsc::Sender<Message>,
+    conn_id: Uuid,
+    note: LiveNote,
+) -> ApiResult<bool> {
     let live = match note {
         LiveNote::Presence { ws, user, online } if ws == me.ws && user != me.user_id => {
             let visible: bool = sqlx::query_scalar("SELECT $3 IN (SELECT ob_visible_people($1, $2))")
@@ -237,6 +394,21 @@ async fn pass_on(state: &AppState, me: &Member, tx: &mpsc::Sender<Message>, note
             crate::service::chat::can_see(&mut conn, me.ws, me.user_id, channel)
                 .await?
                 .then_some(Live::Typing { channel_id: channel, user_id: user })
+        }
+        // The person's other windows hear about their own lease too.
+        LiveNote::DocLease { ws, from, doc, lease } if ws == me.ws && from != Some(conn_id) => {
+            let mut conn = state.pool.acquire().await?;
+            (docs::level(&mut conn, me.ws, me.user_id, doc).await? > Level::None)
+                .then(|| lease_frame(doc, lease.as_ref()))
+        }
+        LiveNote::DocFrame { ws, from, doc, user, content, until } if ws == me.ws && from != conn_id => {
+            let mut conn = state.pool.acquire().await?;
+            (docs::level(&mut conn, me.ws, me.user_id, doc).await? > Level::None).then(|| Live::DocFrame {
+                doc_id: doc,
+                user_id: user,
+                content: content.to_string(),
+                until: Some(until),
+            })
         }
         _ => None,
     };
@@ -312,4 +484,33 @@ pub async fn events(
     let limit = q.limit.unwrap_or(PAGE).clamp(1, PAGE);
     let events = deliver::visible_events(&state.pool, ws, me.user_id, q.after, limit).await?;
     Ok(axum::Json(EventsPage { head_seq: head, events }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_come_in_bursts_of_five_then_one_per_100_ms() {
+        let start = Instant::now();
+        let mut budget = FrameBudget::default();
+        for n in 0..BURST {
+            assert!(budget.take(start), "frame {n} of the burst");
+        }
+        assert!(!budget.take(start), "past the burst");
+        assert!(!budget.take(start + std::time::Duration::from_millis(99)));
+        assert!(budget.take(start + std::time::Duration::from_millis(100)), "one earned");
+        assert!(!budget.take(start + std::time::Duration::from_millis(150)));
+        // A client sending every 250 ms is never refused.
+        let mut budget = FrameBudget::default();
+        for n in 0..100u32 {
+            assert!(budget.take(start + std::time::Duration::from_millis(250) * n), "frame {n}");
+        }
+        // After a pause the whole burst is back.
+        let later = start + std::time::Duration::from_secs(60);
+        for n in 0..BURST {
+            assert!(budget.take(later), "frame {n} after a pause");
+        }
+        assert!(!budget.take(later));
+    }
 }

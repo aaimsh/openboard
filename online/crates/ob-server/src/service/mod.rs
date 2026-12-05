@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod chat;
 pub mod common;
+pub mod docs;
 pub mod import;
 pub mod invites;
 pub mod members;
@@ -15,7 +16,7 @@ use axum::routing::{delete, get, post};
 
 use crate::state::AppState;
 
-/// Project, lane, label, module, task, pin and chat routes.
+/// Project, lane, label, module, task, pin, chat and page routes.
 pub fn routes(api: Router<AppState>) -> Router<AppState> {
     api.route("/workspaces/{ws}/projects", get(projects::list).post(projects::create))
         .route("/workspaces/{ws}/projects/suggest-key", get(projects::suggest_key))
@@ -65,4 +66,13 @@ pub fn routes(api: Router<AppState>) -> Router<AppState> {
         .route("/channels/{id}/messages", get(chat::messages).post(chat::post))
         .route("/channels/{id}/read", post(chat::read))
         .route("/messages/{id}", axum::routing::patch(chat::edit).delete(chat::delete))
+        .route("/workspaces/{ws}/docs", post(docs::create))
+        .route("/docs/{id}", get(docs::get).patch(docs::update).delete(docs::delete))
+        .route("/docs/{id}/content", axum::routing::put(docs::save_content))
+        .route("/docs/{id}/move", post(docs::move_doc))
+        .route("/docs/{id}/archive", post(docs::archive))
+        .route("/docs/{id}/restore", post(docs::restore))
+        .route("/docs/{id}/revisions", get(docs::revisions))
+        .route("/docs/{id}/revisions/{revision}/restore", post(docs::restore_revision))
+        .route("/docs/{id}/mentions", get(docs::mentions))
 }

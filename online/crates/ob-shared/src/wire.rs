@@ -1,5 +1,6 @@
 //! What travels over the WebSocket. The envelope is stable; event kinds the client does not know
 //! are kept as `Unknown` and ignored, so an older client survives a newer server.
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -85,6 +86,12 @@ event_kinds! {
     MessageDeleted = "message.deleted",
     // One's own read state moved (to that person only).
     ChannelRead = "channel.read",
+    DocCreated = "doc.created",
+    // Its title, place or archive changed.
+    DocUpdated = "doc.updated",
+    // Its text was saved.
+    DocContent = "doc.content",
+    DocDeleted = "doc.deleted",
 }
 
 /// A frame from the server.
@@ -129,6 +136,13 @@ pub enum Live {
     Presence { user_id: Uuid, online: bool },
     /// Someone is typing in a channel. To the server, `user_id` is ignored: it is the sender.
     Typing { channel_id: Uuid, user_id: Uuid },
+    /// To the server: the sender starts (`editing`) or stops editing a page.
+    DocEdit { doc_id: Uuid, editing: bool },
+    /// Who holds a page's lease now (nobody when `user_id` is `None`), and until when.
+    DocLease { doc_id: Uuid, user_id: Option<Uuid>, until: Option<DateTime<Utc>> },
+    /// A page's text in its editor, not saved yet. To the server, `user_id` and `until` are
+    /// ignored: it is the sender, and the frame renews their lease.
+    DocFrame { doc_id: Uuid, user_id: Uuid, content: String, until: Option<DateTime<Utc>> },
     /// A kind this version doesn't know.
     Unknown,
 }
@@ -145,6 +159,29 @@ struct PresenceData {
 }
 
 #[derive(Serialize, Deserialize)]
+struct DocEditData {
+    doc_id: Uuid,
+    editing: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct DocLeaseData {
+    doc_id: Uuid,
+    user_id: Option<Uuid>,
+    until: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct DocFrameData {
+    doc_id: Uuid,
+    #[serde(default)]
+    user_id: Uuid,
+    content: String,
+    #[serde(default)]
+    until: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize, Deserialize)]
 struct TypingData {
     channel_id: Uuid,
     #[serde(default)]
@@ -157,6 +194,9 @@ impl Live {
             Live::Online { .. } => "online",
             Live::Presence { .. } => "presence",
             Live::Typing { .. } => "typing",
+            Live::DocEdit { .. } => "doc.edit",
+            Live::DocLease { .. } => "doc.lease",
+            Live::DocFrame { .. } => "doc.frame",
             Live::Unknown => "unknown",
         }
     }
@@ -170,6 +210,18 @@ impl Live {
             Live::Typing { channel_id, user_id } => {
                 serde_json::to_value(TypingData { channel_id: *channel_id, user_id: *user_id })
             }
+            Live::DocEdit { doc_id, editing } => {
+                serde_json::to_value(DocEditData { doc_id: *doc_id, editing: *editing })
+            }
+            Live::DocLease { doc_id, user_id, until } => {
+                serde_json::to_value(DocLeaseData { doc_id: *doc_id, user_id: *user_id, until: *until })
+            }
+            Live::DocFrame { doc_id, user_id, content, until } => serde_json::to_value(DocFrameData {
+                doc_id: *doc_id,
+                user_id: *user_id,
+                content: content.clone(),
+                until: *until,
+            }),
             Live::Unknown => Ok(serde_json::Value::Null),
         };
         value.expect("live frames serialize")
@@ -185,6 +237,20 @@ impl Live {
             "typing" => {
                 TypingData::deserialize(data).map(|d| Live::Typing { channel_id: d.channel_id, user_id: d.user_id })
             }
+            "doc.edit" => {
+                DocEditData::deserialize(data).map(|d| Live::DocEdit { doc_id: d.doc_id, editing: d.editing })
+            }
+            "doc.lease" => DocLeaseData::deserialize(data).map(|d| Live::DocLease {
+                doc_id: d.doc_id,
+                user_id: d.user_id,
+                until: d.until,
+            }),
+            "doc.frame" => DocFrameData::deserialize(data).map(|d| Live::DocFrame {
+                doc_id: d.doc_id,
+                user_id: d.user_id,
+                content: d.content,
+                until: d.until,
+            }),
             _ => return Live::Unknown,
         };
         parsed.unwrap_or(Live::Unknown)
@@ -227,6 +293,19 @@ mod tests {
             Live::Online { users: vec![Uuid::from_u128(1), Uuid::from_u128(2)] },
             Live::Presence { user_id: Uuid::from_u128(3), online: false },
             Live::Typing { channel_id: Uuid::from_u128(4), user_id: Uuid::from_u128(5) },
+            Live::DocEdit { doc_id: Uuid::from_u128(6), editing: true },
+            Live::DocLease {
+                doc_id: Uuid::from_u128(6),
+                user_id: Some(Uuid::from_u128(5)),
+                until: chrono::DateTime::from_timestamp(30, 0),
+            },
+            Live::DocLease { doc_id: Uuid::from_u128(6), user_id: None, until: None },
+            Live::DocFrame {
+                doc_id: Uuid::from_u128(6),
+                user_id: Uuid::from_u128(5),
+                content: "# دليل\n\nنص".into(),
+                until: chrono::DateTime::from_timestamp(30, 0),
+            },
         ];
         for live in frames {
             let json = serde_json::to_string(&live.to_server_frame()).unwrap();
@@ -243,6 +322,13 @@ mod tests {
         );
         assert_eq!(Live::parse("typing", &serde_json::json!({ "channel": 1 })), Live::Unknown);
         assert_eq!(Live::parse("doc.edit.begin", &serde_json::json!({})), Live::Unknown);
+        // A frame from a client names only the page and the text.
+        let frame = serde_json::json!({ "doc_id": Uuid::from_u128(6), "content": "x" });
+        assert_eq!(
+            Live::parse("doc.frame", &frame),
+            Live::DocFrame { doc_id: Uuid::from_u128(6), user_id: Uuid::nil(), content: "x".into(), until: None }
+        );
+        assert_eq!(Live::parse("doc.frame", &serde_json::json!({ "doc_id": Uuid::from_u128(6) })), Live::Unknown);
     }
 
     #[test]

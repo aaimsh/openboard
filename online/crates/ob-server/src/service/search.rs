@@ -1,13 +1,13 @@
 //! Cmd-K search over what the person can see: active projects, their modules and open or done
-//! (not archived) tasks, and messages in the channels they can see. Access is filtered in SQL;
-//! scoring is the shared table over folded text.
+//! (not archived) tasks, messages in the channels they can see, and pages (not archived). Access
+//! is filtered in SQL; scoring is the shared table over folded text.
 use std::collections::HashMap;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use chrono::{DateTime, Utc};
 use ob_shared::fold::fold;
-use ob_shared::records::{MessageRecord, ModuleRecord, ProjectRecord, TaskRecord};
+use ob_shared::records::{DocRecord, MessageRecord, ModuleRecord, ProjectRecord, TaskRecord};
 use ob_shared::search::score::{MAX_OTHER_RESULTS, TaskText, module_matches, project_matches, query_words, score_task};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -32,6 +32,9 @@ pub struct SearchResults {
     pub modules: Vec<ModuleRecord>,
     /// Messages with every word, newest first.
     pub messages: Vec<MessageRecord>,
+    /// Pages with every word in their title or text: title matches first, then the most recently
+    /// changed.
+    pub docs: Vec<DocRecord>,
 }
 
 type TaskRow = (Uuid, Uuid, i64, String, String, Option<Uuid>, String, DateTime<Utc>, Vec<String>);
@@ -111,6 +114,7 @@ pub async fn search(
         repo::tasks_by_id(&mut conn, &ids).await?.into_iter().map(|t| (t.id, t)).collect();
     results.tasks = ids.iter().filter_map(|id| tasks.remove(id)).collect();
     results.messages = messages(&mut conn, ws, me.user_id, &words, MAX_OTHER_RESULTS).await?;
+    results.docs = pages(&mut conn, ws, me.user_id, &words, MAX_OTHER_RESULTS).await?;
     Ok(Json(results))
 }
 
@@ -152,6 +156,34 @@ async fn messages(
     .await?;
     let mut found: HashMap<Uuid, MessageRecord> =
         repo::messages_by_id(conn, &ids).await?.into_iter().map(|m| (m.id, m)).collect();
+    Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
+}
+
+/// Pages, not archived, the person can see, with every word (folded, as people read them) in their
+/// title or text.
+async fn pages(
+    conn: &mut sqlx::PgConnection,
+    ws: Uuid,
+    user: Uuid,
+    words: &[String],
+    limit: usize,
+) -> ApiResult<Vec<DocRecord>> {
+    let patterns: Vec<String> = words.iter().map(|w| contains_pattern(w)).collect();
+    // The search text's first line is the folded title.
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT d.id FROM doc d
+         WHERE d.workspace_id = $1 AND d.id IN (SELECT doc_id FROM ob_visible_docs($1, $2))
+           AND d.archived_at IS NULL AND d.search_text LIKE ALL($3)
+         ORDER BY split_part(d.search_text, E'\n', 1) LIKE ALL($3) DESC, d.updated_at DESC, d.id
+         LIMIT $4",
+    )
+    .bind(ws)
+    .bind(user)
+    .bind(&patterns)
+    .bind(limit as i64)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut found: HashMap<Uuid, DocRecord> = repo::docs(conn, &ids).await?.into_iter().map(|d| (d.id, d)).collect();
     Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
 }
 

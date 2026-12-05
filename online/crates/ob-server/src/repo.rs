@@ -2,9 +2,9 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use ob_shared::model::{ChannelKind, PinKind, Priority, ProjectRole, TaskKind, TaskStatus, Visibility, WorkspaceRole};
 use ob_shared::records::{
-    ChannelMemberRecord, ChannelRecord, InviteProjectRecord, InviteRecord, LabelRecord, LaneRecord, MessageRecord,
-    ModuleRecord, PersonRecord, PinRecord, ProjectMemberRecord, ProjectRecord, ReadState, TaskRecord, Theme,
-    WorkspaceRecord,
+    ChannelMemberRecord, ChannelRecord, DocLease, DocRecord, InviteProjectRecord, InviteRecord, LabelRecord,
+    LaneRecord, MessageRecord, ModuleRecord, PersonRecord, PinRecord, ProjectMemberRecord, ProjectRecord, ReadState,
+    RevisionNote, RevisionRecord, TaskRecord, Theme, WorkspaceRecord,
 };
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -544,4 +544,97 @@ pub async fn messages_by_id(conn: &mut PgConnection, ids: &[Uuid]) -> ApiResult<
         .fetch_all(conn)
         .await?;
     Ok(rows.into_iter().map(Into::into).collect())
+}
+
+// --- Pages ---
+
+#[derive(sqlx::FromRow)]
+struct DocRow {
+    id: Uuid,
+    project_id: Option<Uuid>,
+    parent_id: Option<Uuid>,
+    title: String,
+    content: String,
+    content_version: i64,
+    position: String,
+    archived_at: Option<DateTime<Utc>>,
+    created_by: Option<Uuid>,
+    created_at: DateTime<Utc>,
+    updated_by: Option<Uuid>,
+    updated_at: DateTime<Utc>,
+}
+
+const DOC: &str = "SELECT id, project_id, parent_id, title, content, content_version, position, archived_at,
+                          created_by, created_at, updated_by, updated_at FROM doc";
+
+impl From<DocRow> for DocRecord {
+    fn from(r: DocRow) -> Self {
+        DocRecord {
+            id: r.id,
+            project_id: r.project_id,
+            parent_id: r.parent_id,
+            title: r.title,
+            content: r.content,
+            version: r.content_version,
+            position: r.position,
+            archived_at: r.archived_at,
+            created_by: r.created_by,
+            created_at: r.created_at,
+            updated_by: r.updated_by,
+            updated_at: r.updated_at,
+        }
+    }
+}
+
+pub async fn doc(conn: &mut PgConnection, id: Uuid) -> ApiResult<DocRecord> {
+    let row: Option<DocRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{DOC} WHERE id = $1"))).bind(id).fetch_optional(conn).await?;
+    row.map(Into::into).ok_or_else(ApiError::not_found)
+}
+
+/// In tree order within each place: by position.
+pub async fn docs(conn: &mut PgConnection, ids: &[Uuid]) -> ApiResult<Vec<DocRecord>> {
+    let rows: Vec<DocRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{DOC} WHERE id = ANY($1) ORDER BY position, id")))
+            .bind(ids)
+            .fetch_all(conn)
+            .await?;
+    Ok(rows.into_iter().map(Into::into).collect())
+}
+
+/// Who holds the lease on these pages now.
+pub async fn leases(conn: &mut PgConnection, ids: &[Uuid]) -> ApiResult<Vec<DocLease>> {
+    let rows: Vec<(Uuid, Uuid, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT id, editing_user_id, editing_until FROM doc
+         WHERE id = ANY($1) AND editing_user_id IS NOT NULL AND editing_until > now()
+         ORDER BY id",
+    )
+    .bind(ids)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows.into_iter().map(|(doc_id, user_id, until)| DocLease { doc_id, user_id, until }).collect())
+}
+
+/// A page's revisions, newest first.
+pub async fn revisions(conn: &mut PgConnection, doc: Uuid) -> ApiResult<Vec<RevisionRecord>> {
+    type Row = (Uuid, Uuid, i64, String, Option<Uuid>, String, DateTime<Utc>);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT id, doc_id, version, content, actor_id, note, at FROM doc_revision
+         WHERE doc_id = $1 ORDER BY at DESC, version DESC",
+    )
+    .bind(doc)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, doc_id, version, content, actor_id, note, at)| RevisionRecord {
+            id,
+            doc_id,
+            version,
+            content,
+            actor_id,
+            note: text(&note, RevisionNote::parse),
+            at,
+        })
+        .collect())
 }

@@ -70,6 +70,7 @@ pub async fn snapshot(
     let mut project_members = repo::project_members(&mut tx, &ids).await?;
     project_members.sort();
     let channels = visible_channel_ids(&mut tx, ws, me.user_id).await?;
+    let docs = crate::service::docs::visible_doc_ids(&mut tx, ws, me.user_id).await?;
     let snapshot = Snapshot {
         workspace: repo::workspace(&mut tx, ws).await?,
         head_seq: head,
@@ -94,6 +95,8 @@ pub async fn snapshot(
             .map(|r| (r.channel_id, r))
             .collect(),
         channels: repo::channels(&mut tx, &channels).await?.into_iter().map(|c| (c.id, c)).collect(),
+        leases: repo::leases(&mut tx, &docs).await?.into_iter().map(|l| (l.doc_id, l)).collect(),
+        docs: repo::docs(&mut tx, &docs).await?.into_iter().map(|d| (d.id, d)).collect(),
     };
     tx.commit().await?;
     Ok(Json(snapshot))

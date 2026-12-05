@@ -102,6 +102,53 @@ pub fn can_create_channel(role: WorkspaceRole) -> bool {
     role != WorkspaceRole::Guest
 }
 
+/// A page, from one person's side: their level on its project (`None` for a workspace page),
+/// whether that project is archived, and whether the page is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DocFacts {
+    pub project: Option<Level>,
+    pub project_archived: bool,
+    pub archived: bool,
+}
+
+/// What someone may do with a page: nothing (it's hidden), read it, or edit it. A workspace page:
+/// the owner, admins and members edit, guests don't see it. A project page: the person's level on
+/// the project, where managing edits. An archived page, or one of an archived project, is
+/// read-only. Deactivated people see none. `ob_doc_level` in migration 0011 is its SQL twin.
+pub fn doc_level(role: WorkspaceRole, deactivated: bool, doc: DocFacts) -> Level {
+    if deactivated {
+        return Level::None;
+    }
+    let level = match doc.project {
+        None if role == WorkspaceRole::Guest => Level::None,
+        None => Level::Edit,
+        Some(level) => level.min(Level::Edit),
+    };
+    if doc.archived || doc.project_archived { level.min(Level::View) } else { level }
+}
+
+/// Guests can't make workspace pages; the owner, admins and members can.
+pub fn can_create_workspace_doc(role: WorkspaceRole) -> bool {
+    role != WorkspaceRole::Guest
+}
+
+/// Every page combination, for tests that compare implementations.
+pub fn all_doc_combinations() -> Vec<(WorkspaceRole, bool, DocFacts)> {
+    let mut out = Vec::new();
+    for &role in WorkspaceRole::ALL {
+        for deactivated in [false, true] {
+            for project in [None, Some(Level::None), Some(Level::View), Some(Level::Edit), Some(Level::Manage)] {
+                for project_archived in [false, true] {
+                    for archived in [false, true] {
+                        out.push((role, deactivated, DocFacts { project, project_archived, archived }));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Every channel combination, for tests that compare implementations.
 pub fn all_channel_combinations() -> Vec<(WorkspaceRole, bool, ChannelFacts)> {
     let mut out = Vec::new();
@@ -227,6 +274,42 @@ mod tests {
         assert!(!can_create_channel(WorkspaceRole::Guest));
         for role in [WorkspaceRole::Owner, WorkspaceRole::Admin, WorkspaceRole::Member] {
             assert!(can_create_channel(role));
+        }
+    }
+
+    #[test]
+    fn pages_follow_the_workspace_role_or_the_project_and_archives_are_read_only() {
+        use WorkspaceRole as W;
+        let workspace = DocFacts { project: None, project_archived: false, archived: false };
+        let project = |level| DocFacts { project: Some(level), ..workspace };
+        // Workspace pages: the owner, admins and members edit; guests don't see them.
+        for role in [W::Owner, W::Admin, W::Member] {
+            assert_eq!(doc_level(role, false, workspace), Edit);
+        }
+        assert_eq!(doc_level(W::Guest, false, workspace), Level::None);
+        // Project pages: the project's level, for every role; managing a project edits its pages.
+        for &role in W::ALL {
+            assert_eq!(doc_level(role, false, project(Level::None)), Level::None);
+            assert_eq!(doc_level(role, false, project(View)), View);
+            assert_eq!(doc_level(role, false, project(Edit)), Edit);
+            assert_eq!(doc_level(role, false, project(Manage)), Edit);
+        }
+        // An archived page, or a page of an archived project, is read-only; hidden stays hidden.
+        for (role, deactivated, facts) in all_doc_combinations() {
+            let live = doc_level(role, deactivated, DocFacts { archived: false, project_archived: false, ..facts });
+            for (archived, project_archived) in [(true, false), (false, true), (true, true)] {
+                let read_only = doc_level(role, deactivated, DocFacts { archived, project_archived, ..facts });
+                assert_eq!(read_only, live.min(View), "{role:?} {facts:?}");
+            }
+        }
+        // Deactivated: nothing.
+        for (role, _, facts) in all_doc_combinations() {
+            assert_eq!(doc_level(role, true, facts), Level::None);
+        }
+        // Guests make no workspace pages.
+        assert!(!can_create_workspace_doc(W::Guest));
+        for role in [W::Owner, W::Admin, W::Member] {
+            assert!(can_create_workspace_doc(role));
         }
     }
 

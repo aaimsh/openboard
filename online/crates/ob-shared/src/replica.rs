@@ -3,7 +3,7 @@
 use uuid::Uuid;
 
 use crate::records::{
-    AccessChange, ChannelAccess, ChannelBundle, ChannelChange, ChannelMemberRecord, ChannelRecord, Deleted,
+    AccessChange, ChannelAccess, ChannelBundle, ChannelChange, ChannelMemberRecord, ChannelRecord, Deleted, DocRecord,
     InviteRecord, LabelRecord, LaneRecord, MemberChange, MessageRecord, ModuleRecord, PinRecord, ProjectMemberRecord,
     ProjectRecord, ReadState, Snapshot, TaskRecord, WorkspaceRecord,
 };
@@ -245,6 +245,15 @@ fn apply_kind(snap: &mut Snapshot, ev: &EventEnvelope) -> Result<Applied, Applie
             }
             snap.reads.insert(r.channel_id, r);
         }
+        K::DocCreated | K::DocUpdated | K::DocContent => {
+            let d: DocRecord = data(ev)?;
+            snap.docs.insert(d.id, d);
+        }
+        K::DocDeleted => {
+            let id = data::<Deleted>(ev)?.id;
+            snap.docs.remove(&id);
+            snap.leases.remove(&id);
+        }
         K::Unknown => return Ok(Applied::Ignored),
     }
     Ok(Applied::Done)
@@ -277,6 +286,11 @@ fn remove_project(snap: &mut Snapshot, id: Uuid) {
     for channel in channels {
         remove_channel(snap, channel);
     }
+    let docs: Vec<Uuid> = snap.docs.values().filter(|d| d.project_id == Some(id)).map(|d| d.id).collect();
+    for doc in docs {
+        snap.docs.remove(&doc);
+        snap.leases.remove(&doc);
+    }
 }
 
 /// Adds a project bundle fetched after access was granted.
@@ -295,6 +309,8 @@ pub fn add_bundle(snap: &mut Snapshot, bundle: crate::records::ProjectBundle) {
         snap.reads.insert(channel.id, read);
         snap.channels.insert(channel.id, channel);
     }
+    snap.docs.extend(bundle.docs.into_iter().map(|d| (d.id, d)));
+    snap.leases.extend(bundle.leases.into_iter().map(|l| (l.doc_id, l)));
 }
 
 /// Adds a private channel or direct message fetched after this person was let in.
@@ -316,6 +332,7 @@ mod tests {
 
     use super::*;
     use crate::model::ChannelKind;
+    use crate::records::DocLease;
 
     fn at() -> DateTime<Utc> {
         DateTime::from_timestamp(1_800_000_000, 0).unwrap()
@@ -342,6 +359,8 @@ mod tests {
             channels: BTreeMap::new(),
             channel_members: Vec::new(),
             reads: BTreeMap::new(),
+            docs: BTreeMap::new(),
+            leases: BTreeMap::new(),
         }
     }
 
@@ -567,5 +586,48 @@ mod tests {
             &log.ev(EventKind::AccessProjectRevoked, json!(AccessChange { user_id: ME, project_id: project })),
         );
         assert!(snap.channels.is_empty() && snap.reads.is_empty());
+    }
+
+    fn page(id: u128, project: Option<Uuid>) -> DocRecord {
+        DocRecord {
+            id: Uuid::from_u128(id),
+            project_id: project,
+            parent_id: None,
+            title: "Release checklist".into(),
+            content: "# Release".into(),
+            version: 1,
+            position: "a".into(),
+            archived_at: None,
+            created_by: Some(OTHER),
+            created_at: at(),
+            updated_by: Some(OTHER),
+            updated_at: at(),
+        }
+    }
+
+    #[test]
+    fn pages_follow_their_events_and_go_with_their_project() {
+        let mut snap = snapshot();
+        let mut log = Log { seq: 0 };
+        let project = Uuid::from_u128(50);
+        let (ours, theirs) = (page(60, None), page(61, Some(project)));
+        assert_eq!(apply(&mut snap, &log.ev(EventKind::DocCreated, json!(ours))), Applied::Done);
+        apply(&mut snap, &log.ev(EventKind::DocCreated, json!(theirs)));
+        let saved = DocRecord { content: "# Release\n\n- [ ] Bump".into(), version: 2, ..theirs.clone() };
+        apply(&mut snap, &log.ev(EventKind::DocContent, json!(saved)));
+        assert_eq!(snap.docs[&theirs.id], saved);
+        let renamed = DocRecord { title: "Checklist".into(), ..saved.clone() };
+        apply(&mut snap, &log.ev(EventKind::DocUpdated, json!(renamed)));
+        assert_eq!(snap.docs[&theirs.id].title, "Checklist");
+        snap.leases.insert(ours.id, DocLease { doc_id: ours.id, user_id: OTHER, until: at() });
+        apply(&mut snap, &log.ev(EventKind::DocDeleted, json!(Deleted { id: ours.id })));
+        assert!(!snap.docs.contains_key(&ours.id) && snap.leases.is_empty(), "gone, with its lease");
+        // Losing the project takes its pages.
+        snap.leases.insert(theirs.id, DocLease { doc_id: theirs.id, user_id: OTHER, until: at() });
+        apply(
+            &mut snap,
+            &log.ev(EventKind::AccessProjectRevoked, json!(AccessChange { user_id: ME, project_id: project })),
+        );
+        assert!(snap.docs.is_empty() && snap.leases.is_empty());
     }
 }

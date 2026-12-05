@@ -228,3 +228,43 @@ Reuse from `core/src/`: `model.rs` (enums, `suggested_key`, `normalized_key`, `r
 `search.rs` (same score table, Arabic folding first), `transfer.rs` (`ExportFile`, `validate`,
 `place_task`; import is a plan run in one transaction). 50 of the 55 core tests are ported as the
 specification (not: the two SQLite file tests, the cycles test, the two `previous.rs` tests).
+
+### M5 steps (docs)
+
+Rules, each with a test before the code that needs it:
+
+- **Who sees and edits a page.** A workspace page: the owner, admins and members edit; guests
+  don't see it. A project page: the person's level on the project (view reads, edit and manage
+  edit; an archived project is read-only). An archived page is read-only until it is restored.
+  `ob_shared::access::doc_level` and its SQL twin `ob_doc_level`; a test checks they agree on every
+  combination. Hidden pages answer 404. Creating a workspace page: not guests.
+- **The tree.** A page's parent is in the same place (the workspace, or the same project) and never
+  below the page itself; moves are serialised per workspace. A page is deleted for good (API only)
+  when it is archived and has no pages under it.
+- **Events.** `doc.created`, `doc.updated` (title, parent, position, archived), `doc.content`
+  (text and version), `doc.deleted`. Workspace pages go to `staff`, project pages to `project`.
+- **One editor at a time.** The lease is the page row's `editing_user_id` and `editing_until`:
+  30 s, per person. Live frames (no seq): the client sends `doc.edit {doc_id, editing}` and
+  `doc.frame {doc_id, content}` (the whole text, at most every 250 ms); the server answers
+  `doc.lease {doc_id, user_id, until}` to everyone who can see the page when the holder changes,
+  and passes frames from the holder on as `doc.frame {doc_id, user_id, content, until}`. A frame
+  renews the lease, or takes it when it is free. The lease ends on `editing: false`, after 30 s
+  without frames, when the holding connection closes, or when the holder loses access.
+- **Saving.** `PUT /docs/{id}/content {base_version, content}`: refused with 409 `editing` while
+  someone else holds the lease, and with 409 `conflict` and the current text and version when
+  `base_version` is not the page's version; nothing is changed then, and the app keeps both texts.
+  The text is at most 256 KiB.
+- **Revisions.** "Created" when the page is made. Saves by one person within 5 minutes of their
+  last one fold into one revision, which holds the text after the save. Restoring a revision saves
+  its text as a new version, with its own revision, so the current text stays in the history.
+- **Mentions.** `@[Title](doc:id)`; a page someone can't see shows as "Hidden page". Each page has
+  a "Mentioned in" list: messages (`GET /docs/{id}/mentions`), work item notes and pages the reader
+  can see.
+
+| Step | What | Tests |
+|---|---|---|
+| 5.1 | Shared: `doc_level`, records, events, live frames, tree and revision rules | unit tests |
+| 5.2 | Server: migration 0011, `service/docs.rs`, snapshot and project bundle, search, mentions, lease and frames on the socket | `tests/docs.rs`, `tests/live.rs` |
+| 5.3 | Client: pages in the copy, autosave, lease and frames, conflicts | `src/tests/docs_tests.rs`; `two_apps_edit_a_page` (a second client sees typing within 2 s; a forced conflict keeps both texts) |
+| 5.4 | App: Docs in the sidebar, the project's Docs tab, the page (view, edit with preview, title), History, conflict, Move; `@` offers pages | `tests/docs_screens.rs` |
+| 5.5 | The prototype's pages in the demo; hand run; screenshots; report | `the_demo_workspace_has_the_prototypes_pages` |

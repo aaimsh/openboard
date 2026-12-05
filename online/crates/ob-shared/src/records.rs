@@ -241,6 +241,75 @@ pub struct ChannelAccess {
     pub channel_id: Uuid,
 }
 
+/// A page: in the workspace (no project) or in a project, at the top of its place or under
+/// another page of the same place. `version` counts saves of its text; a save names the version it
+/// was based on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocRecord {
+    pub id: Uuid,
+    pub project_id: Option<Uuid>,
+    pub parent_id: Option<Uuid>,
+    pub title: String,
+    pub content: String,
+    pub version: i64,
+    /// Its place among the pages under the same parent.
+    pub position: String,
+    pub archived_at: Option<DateTime<Utc>>,
+    pub created_by: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+    /// Who last saved its text, and when.
+    pub updated_by: Option<Uuid>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Who is editing a page, until when. Only they can save it until then; typing renews it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocLease {
+    pub doc_id: Uuid,
+    pub user_id: Uuid,
+    pub until: DateTime<Utc>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RevisionNote {
+    Created,
+    Edited,
+    Restored,
+}
+
+impl RevisionNote {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RevisionNote::Created => "created",
+            RevisionNote::Edited => "edited",
+            RevisionNote::Restored => "restored",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "created" => Some(RevisionNote::Created),
+            "edited" => Some(RevisionNote::Edited),
+            "restored" => Some(RevisionNote::Restored),
+            _ => None,
+        }
+    }
+}
+
+/// A page's text as it was after a save (saves by one person close together fold into one).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevisionRecord {
+    pub id: Uuid,
+    pub doc_id: Uuid,
+    /// The page's version this revision holds.
+    pub version: i64,
+    pub content: String,
+    pub actor_id: Option<Uuid>,
+    pub note: RevisionNote,
+    pub at: DateTime<Utc>,
+}
+
 /// What one person may see of a workspace, as of `head_seq`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -267,6 +336,13 @@ pub struct Snapshot {
     /// This person's read state, for every channel above.
     #[serde(default)]
     pub reads: BTreeMap<Uuid, ReadState>,
+    /// The pages this person can see, with their text.
+    #[serde(default)]
+    pub docs: BTreeMap<Uuid, DocRecord>,
+    /// Who was editing which of those pages when the snapshot was read. Changes arrive live, not
+    /// as events.
+    #[serde(default)]
+    pub leases: BTreeMap<Uuid, DocLease>,
 }
 
 /// One project's share of a snapshot, sent when someone gains access to it.
@@ -284,6 +360,11 @@ pub struct ProjectBundle {
     pub channel: Option<ChannelRecord>,
     #[serde(default)]
     pub read: Option<ReadState>,
+    /// The project's pages and who is editing them.
+    #[serde(default)]
+    pub docs: Vec<DocRecord>,
+    #[serde(default)]
+    pub leases: Vec<DocLease>,
 }
 
 /// Event data for deletions and access changes.

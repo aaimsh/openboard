@@ -480,6 +480,9 @@ pub async fn bundle(
         sqlx::query_scalar("SELECT event_seq FROM workspace WHERE id = $1").bind(me.ws).fetch_one(&mut *tx).await?;
     let ids = [id];
     let channel = repo::project_channel(&mut tx, id).await?;
+    // Whoever sees a project sees all of its pages.
+    let docs: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM doc WHERE project_id = $1").bind(id).fetch_all(&mut *tx).await?;
     let bundle = ProjectBundle {
         head_seq: head,
         project: repo::project(&mut tx, id).await?,
@@ -490,6 +493,8 @@ pub async fn bundle(
         tasks: repo::tasks_in_projects(&mut tx, &ids).await?,
         channel: Some(channel.clone()),
         read: Some(repo::read_state(&mut tx, me.user_id, channel.id).await?),
+        leases: repo::leases(&mut tx, &docs).await?,
+        docs: repo::docs(&mut tx, &docs).await?,
     };
     tx.commit().await?;
     Ok(Json(bundle))

@@ -364,7 +364,8 @@ impl Chat {
                 }
                 true
             }
-            Live::Unknown => false,
+            // Pages' leases and text are the pages' state (`docs.rs`).
+            Live::DocEdit { .. } | Live::DocLease { .. } | Live::DocFrame { .. } | Live::Unknown => false,
         }
     }
 

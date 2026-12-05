@@ -1,17 +1,45 @@
 //! Wakes WebSocket connections: after a commit, the workspace's head moves; after a deactivation
 //! or a password change, the person's connections re-check their session. It also carries what
-//! is live and never stored: who is online (people with a connection open) and who is typing.
+//! is live and never stored: who is online (people with a connection open), who is typing, who is
+//! editing a page and the text they are typing.
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use chrono::{DateTime, Utc};
+use ob_shared::records::DocLease;
 use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 
 /// Something live for a workspace's connections; each decides whether its person may see it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LiveNote {
-    Presence { ws: Uuid, user: Uuid, online: bool },
-    Typing { ws: Uuid, channel: Uuid, user: Uuid },
+    Presence {
+        ws: Uuid,
+        user: Uuid,
+        online: bool,
+    },
+    Typing {
+        ws: Uuid,
+        channel: Uuid,
+        user: Uuid,
+    },
+    /// Who edits a page now; `None` when nobody does. `from` is the connection that asked, which
+    /// was answered already.
+    DocLease {
+        ws: Uuid,
+        from: Option<Uuid>,
+        doc: Uuid,
+        lease: Option<DocLease>,
+    },
+    /// The text its holder is typing, not yet saved, from connection `from`.
+    DocFrame {
+        ws: Uuid,
+        from: Uuid,
+        doc: Uuid,
+        user: Uuid,
+        content: Arc<str>,
+        until: DateTime<Utc>,
+    },
 }
 
 #[derive(Clone)]
@@ -91,6 +119,15 @@ impl Hub {
 
     pub fn typing(&self, ws: Uuid, channel: Uuid, user: Uuid) {
         let _ = self.live.send(LiveNote::Typing { ws, channel, user });
+    }
+
+    pub fn doc_lease(&self, ws: Uuid, doc: Uuid, lease: Option<DocLease>, from: Option<Uuid>) {
+        let _ = self.live.send(LiveNote::DocLease { ws, from, doc, lease });
+    }
+
+    pub fn doc_frame(&self, note: LiveNote) {
+        debug_assert!(matches!(note, LiveNote::DocFrame { .. }));
+        let _ = self.live.send(note);
     }
 }
 
