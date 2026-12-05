@@ -84,7 +84,14 @@ impl VisualMap {
         glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
         let mut by_logical: Vec<usize> = (0..glyphs.len()).collect();
         by_logical.sort_by_key(|&i| glyphs[i].index);
-        Self { glyphs, by_logical, width, len, levels: None, para_level: 0 }
+        Self {
+            glyphs,
+            by_logical,
+            width,
+            len,
+            levels: None,
+            para_level: 0,
+        }
     }
 
     /// Attach the text these glyphs were shaped from, so glyph direction comes
@@ -104,7 +111,13 @@ impl VisualMap {
     /// A wrapped row of an Arabic paragraph can start with a Latin word; its levels must still be
     /// resolved in the paragraph's direction, not the row's own first strong letter.
     pub fn with_levels_in(mut self, text: &str, base_rtl: Option<bool>) -> Self {
-        let level = base_rtl.map(|rtl| if rtl { unicode_bidi::Level::rtl() } else { unicode_bidi::Level::ltr() });
+        let level = base_rtl.map(|rtl| {
+            if rtl {
+                unicode_bidi::Level::rtl()
+            } else {
+                unicode_bidi::Level::ltr()
+            }
+        });
         let info = unicode_bidi::BidiInfo::new(text, level);
         self.levels = Some(info.levels.iter().map(|l| l.number()).collect());
         self.para_level = info.paragraphs.first().map_or(0, |p| p.level.number());
@@ -140,7 +153,11 @@ impl VisualMap {
             let (left, right) = (g.x, self.right_edge(gi));
             let step = (right - left) / letters.len() as f32;
             for (k, &index) in letters.iter().enumerate() {
-                let x = if rtl { right - step * (k + 1) as f32 } else { left + step * k as f32 };
+                let x = if rtl {
+                    right - step * (k + 1) as f32
+                } else {
+                    left + step * k as f32
+                };
                 out.push(Glyph { index, x });
             }
         }
@@ -186,12 +203,23 @@ impl VisualMap {
         // between glyphs has an offset, so clicks and visual arrow steps reach all of them.
         if let Some(levels) = &self.levels {
             let para = self.para_level;
-            let before = if offset == 0 { para } else { levels.get(offset - 1).copied().unwrap_or(para) };
-            let after = if offset >= self.len { para } else { levels.get(offset).copied().unwrap_or(para) };
+            let before = if offset == 0 {
+                para
+            } else {
+                levels.get(offset - 1).copied().unwrap_or(para)
+            };
+            let after = if offset >= self.len {
+                para
+            } else {
+                levels.get(offset).copied().unwrap_or(para)
+            };
             if before != after {
                 if before < after {
                     // Upstream: the trailing edge of the glyph before, or the paragraph's start.
-                    return match (offset > 0).then(|| self.glyph_at_logical(offset - 1)).flatten() {
+                    return match (offset > 0)
+                        .then(|| self.glyph_at_logical(offset - 1))
+                        .flatten()
+                    {
                         Some(gi) if self.is_rtl_at(gi) => self.glyphs[gi].x,
                         Some(gi) => self.right_edge(gi),
                         None => {
@@ -223,7 +251,11 @@ impl VisualMap {
         match self.glyph_at_logical(offset) {
             Some(gi) => {
                 let g = self.glyphs[gi];
-                if self.is_rtl_at(gi) { self.right_edge(gi) } else { g.x }
+                if self.is_rtl_at(gi) {
+                    self.right_edge(gi)
+                } else {
+                    g.x
+                }
             }
             // Before the first logical glyph — the line's leading edge.
             None => self.leading_edge(),
@@ -290,7 +322,9 @@ impl VisualMap {
     fn glyph_at_logical(&self, offset: usize) -> Option<usize> {
         // `by_logical` is sorted by logical index — partition to the first
         // entry whose index exceeds `offset`, then step back one.
-        let p = self.by_logical.partition_point(|&i| self.glyphs[i].index <= offset);
+        let p = self
+            .by_logical
+            .partition_point(|&i| self.glyphs[i].index <= offset);
         (p > 0).then(|| self.by_logical[p - 1])
     }
 
@@ -342,7 +376,11 @@ impl VisualMap {
         // Where the caret is now in that order. An offset with no stop of its
         // own (mid-glyph, say) has no neighbour to step to.
         let pos = stops.iter().position(|&(_, o)| o == offset)?;
-        if right { stops.get(pos + 1).map(|&(_, o)| o) } else { pos.checked_sub(1).map(|i| stops[i].1) }
+        if right {
+            stops.get(pos + 1).map(|&(_, o)| o)
+        } else {
+            pos.checked_sub(1).map(|i| stops[i].1)
+        }
     }
 
     /// Every caret position on the line as `(x, offset)`, ordered left to
@@ -371,9 +409,13 @@ impl VisualMap {
     /// in the middle of a run and unreliable at its edges.
     pub fn is_rtl_range(&self, range: Range<usize>) -> bool {
         if let Some(levels) = &self.levels {
-            return levels.get(range.start..range.end.min(levels.len())).is_some_and(|s| s.iter().any(|l| l % 2 == 1));
+            return levels
+                .get(range.start..range.end.min(levels.len()))
+                .is_some_and(|s| s.iter().any(|l| l % 2 == 1));
         }
-        (0..self.glyphs.len()).filter(|&gi| range.contains(&self.glyphs[gi].index)).any(|gi| self.is_rtl_at(gi))
+        (0..self.glyphs.len())
+            .filter(|&gi| range.contains(&self.glyphs[gi].index))
+            .any(|gi| self.is_rtl_at(gi))
     }
 
     /// The byte offset at one edge of the glyph at visual position `gi`.
@@ -398,8 +440,12 @@ impl VisualMap {
     /// The logical offset immediately after `index` — the next glyph's index
     /// in logical order, or the text length past the last one.
     fn next_logical_offset(&self, index: usize) -> usize {
-        let p = self.by_logical.partition_point(|&i| self.glyphs[i].index <= index);
-        self.by_logical.get(p).map_or(self.len, |&i| self.glyphs[i].index)
+        let p = self
+            .by_logical
+            .partition_point(|&i| self.glyphs[i].index <= index);
+        self.by_logical
+            .get(p)
+            .map_or(self.len, |&i| self.glyphs[i].index)
     }
 
     /// x where reading starts: 0 for a line beginning LTR, the width for one
@@ -433,13 +479,27 @@ mod tests {
 
     /// `"hello"` — every glyph 8px wide, indices ascending with x.
     fn ltr() -> VisualMap {
-        VisualMap::from_glyphs((0..5).map(|i| Glyph { index: i, x: i as f32 * 8.0 }), 40.0, 5)
+        VisualMap::from_glyphs(
+            (0..5).map(|i| Glyph {
+                index: i,
+                x: i as f32 * 8.0,
+            }),
+            40.0,
+            5,
+        )
     }
 
     /// A pure-RTL line of 4 two-byte characters, the shape the probe measured:
     /// glyph indices descend as x rises (6, 4, 2, 0), text length 8.
     fn rtl() -> VisualMap {
-        VisualMap::from_glyphs((0..4).map(|k| Glyph { index: 6 - k * 2, x: k as f32 * 10.0 }), 40.0, 8)
+        VisualMap::from_glyphs(
+            (0..4).map(|k| Glyph {
+                index: 6 - k * 2,
+                x: k as f32 * 10.0,
+            }),
+            40.0,
+            8,
+        )
     }
 
     /// `"ab" + RTL(2 chars) + "cd"`: logical 0,1 | 2,4 | 6,7 laid out as
@@ -502,9 +562,13 @@ mod tests {
         // run on its own, which loses that context and would render `[[` in
         // LTR order; the run's direction has to come from the levels.
         let text = "سلام [[x]] دنیا";
-        let m = VisualMap::from_glyphs([Glyph { index: 0, x: 0.0 }], 10.0, text.len()).with_levels(text);
+        let m = VisualMap::from_glyphs([Glyph { index: 0, x: 0.0 }], 10.0, text.len())
+            .with_levels(text);
         let open = text.find("[[").unwrap();
-        assert!(m.is_rtl_range(open..open + 2), "the brackets read RTL, like the prose around them");
+        assert!(
+            m.is_rtl_range(open..open + 2),
+            "the brackets read RTL, like the prose around them"
+        );
         let x = text.find('x').unwrap();
         assert!(!m.is_rtl_range(x..x + 1), "the Latin between them does not");
     }
@@ -575,7 +639,10 @@ mod tests {
         // co-located stops at a direction change must each be reachable, which
         // is what "the caret skipped the last two characters" was.
         let xs: Vec<f32> = seen.iter().map(|&o| m.x_for_index(o)).collect();
-        assert!(xs.windows(2).all(|w| w[1] >= w[0]), "no step moves left: {xs:?} from {seen:?}");
+        assert!(
+            xs.windows(2).all(|w| w[1] >= w[0]),
+            "no step moves left: {xs:?} from {seen:?}"
+        );
         let mut uniq = seen.clone();
         uniq.sort_unstable();
         uniq.dedup();
@@ -757,7 +824,8 @@ mod tests {
     fn openboard_a_ligature_gets_a_caret_place_per_letter() {
         // "لا": one glyph for two letters, drawn right to left from x 0 to 20.
         let text = "لا";
-        let m = VisualMap::from_glyphs([Glyph { index: 0, x: 0.0 }], 20.0, text.len()).with_levels(text);
+        let m = VisualMap::from_glyphs([Glyph { index: 0, x: 0.0 }], 20.0, text.len())
+            .with_levels(text);
         assert_eq!(m.x_for_index(0), 20.0);
         assert_eq!(m.x_for_index(2), 10.0, "between lam and alef: half way");
         assert_eq!(m.x_for_index(4), 0.0);
@@ -765,7 +833,8 @@ mod tests {
         assert_eq!(m.rects_for_range(0..2), vec![(10.0, 20.0)]);
         // A letter with a mark is not split.
         let text = "بَ";
-        let m = VisualMap::from_glyphs([Glyph { index: 0, x: 0.0 }], 10.0, text.len()).with_levels(text);
+        let m = VisualMap::from_glyphs([Glyph { index: 0, x: 0.0 }], 10.0, text.len())
+            .with_levels(text);
         assert_eq!(m.x_for_index(0), 10.0);
         assert_eq!(m.x_for_index(text.len()), 0.0);
     }

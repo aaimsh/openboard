@@ -35,9 +35,9 @@ use std::rc::Rc;
 use crate::VisualMap;
 
 use gpui::{
-    App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId, HighlightStyle, Hitbox,
-    HitboxBehavior, InspectorElementId, LayoutId, Pixels, Point, SharedString, Size, TextAlign, TextRun, TextStyle,
-    Window, WrappedLine, px,
+    App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId, HighlightStyle,
+    Hitbox, HitboxBehavior, InspectorElementId, LayoutId, Pixels, Point, SharedString, Size,
+    TextAlign, TextRun, TextStyle, Window, WrappedLine, px,
 };
 
 /// Split `text` into lines at `breaks` (logical byte offsets, ascending) by
@@ -51,9 +51,16 @@ use gpui::{
 ///
 /// Offsets at 0, at `text.len()`, or repeated are ignored: they would produce
 /// an empty line, which would paint as a blank row the reader never asked for.
-pub fn insert_breaks(text: &str, runs: &[TextRun], breaks: &[usize]) -> (SharedString, Vec<TextRun>) {
-    let mut wanted: Vec<usize> =
-        breaks.iter().copied().filter(|ix| *ix > 0 && *ix < text.len() && text.is_char_boundary(*ix)).collect();
+pub fn insert_breaks(
+    text: &str,
+    runs: &[TextRun],
+    breaks: &[usize],
+) -> (SharedString, Vec<TextRun>) {
+    let mut wanted: Vec<usize> = breaks
+        .iter()
+        .copied()
+        .filter(|ix| *ix > 0 && *ix < text.len() && text.is_char_boundary(*ix))
+        .collect();
     wanted.sort_unstable();
     wanted.dedup();
     if wanted.is_empty() {
@@ -147,7 +154,13 @@ fn slice_runs(runs: &[TextRun], range: Range<usize>) -> Vec<TextRun> {
 /// join within a word, never across a space), so the sum is exact and the pass
 /// stays linear. A single word wider than `wrap_width` overflows rather than
 /// being chopped mid-word: chopping is what the reader complained about.
-fn wrap_at_words(text: &str, runs: &[TextRun], wrap_width: Pixels, font_size: Pixels, window: &Window) -> Vec<usize> {
+fn wrap_at_words(
+    text: &str,
+    runs: &[TextRun],
+    wrap_width: Pixels,
+    font_size: Pixels,
+    window: &Window,
+) -> Vec<usize> {
     let mut breaks = Vec::new();
     let mut line_width = px(0.);
     let mut line_has_word = false;
@@ -216,7 +229,12 @@ fn runs_from_highlights(
         if ix < range.start {
             runs.push(default_style.clone().to_run(range.start - ix));
         }
-        runs.push(default_style.clone().highlight(*highlight).to_run(range.len()));
+        runs.push(
+            default_style
+                .clone()
+                .highlight(*highlight)
+                .to_run(range.len()),
+        );
         ix = range.end;
     }
     if ix < text.len() {
@@ -338,12 +356,22 @@ pub fn layout_rows(
 /// occupies. The whole row is shaped every pass, with its real fonts — cursive
 /// joining and kerning survive a style boundary INSIDE a word (`**می**گیرد`),
 /// which shaping each run separately would break.
-pub fn paint_row(row: &Row, origin: Point<Pixels>, line_height: Pixels, window: &mut Window, cx: &mut App) {
+pub fn paint_row(
+    row: &Row,
+    origin: Point<Pixels>,
+    line_height: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) {
     if row.runs.len() < 2 {
         // Backgrounds (the inline-code tint) are a separate pass from the
         // glyphs — `paint` alone would drop them.
-        let _ = row.line.paint_background(origin, line_height, TextAlign::Left, None, window, cx);
-        let _ = row.line.paint(origin, line_height, TextAlign::Left, None, window, cx);
+        let _ = row
+            .line
+            .paint_background(origin, line_height, TextAlign::Left, None, window, cx);
+        let _ = row
+            .line
+            .paint(origin, line_height, TextAlign::Left, None, window, cx);
         return;
     }
 
@@ -381,14 +409,21 @@ pub fn paint_row(row: &Row, origin: Point<Pixels>, line_height: Pixels, window: 
         let shaped = text_system.shape_line(row.line.text.clone(), row.font_size, &uniform, None);
         for (x0, x1) in rects {
             let clip = Bounds::from_corners(
-                Point { x: origin.x + px(x0), y: origin.y },
-                Point { x: origin.x + px(x1), y: origin.y + line_height },
+                Point {
+                    x: origin.x + px(x0),
+                    y: origin.y,
+                },
+                Point {
+                    x: origin.x + px(x1),
+                    y: origin.y + line_height,
+                },
             );
             // `with_content_mask`, not `paint_layer`: the latter pushes a
             // scene layer for z-order and clips nothing, so every pass painted
             // the whole row and the overdraw showed up as faux-bold text.
             window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-                let _ = shaped.paint_background(origin, line_height, TextAlign::Left, None, window, cx);
+                let _ =
+                    shaped.paint_background(origin, line_height, TextAlign::Left, None, window, cx);
                 let _ = shaped.paint(origin, line_height, TextAlign::Left, None, window, cx);
             });
         }
@@ -402,7 +437,11 @@ pub fn paint_row(row: &Row, origin: Point<Pixels>, line_height: Pixels, window: 
 /// lookup and the paint go through this, or the caret would sit somewhere the
 /// glyphs are not.
 fn row_left(laid: &Laid, bounds: Bounds<Pixels>, row: &Row) -> Pixels {
-    if laid.base_rtl { bounds.origin.x + bounds.size.width - row.width } else { bounds.origin.x }
+    if laid.base_rtl {
+        bounds.origin.x + bounds.size.width - row.width
+    } else {
+        bounds.origin.x
+    }
 }
 
 /// A handle onto the last layout, for hosts that need to map between a point on
@@ -475,8 +514,14 @@ impl RtlLayout {
             let row_left = row_left(laid, bounds, row);
             for (x0, x1) in row.map.rects_for_range(local) {
                 out.push(Bounds::new(
-                    Point { x: row_left + px(x0), y: bounds.origin.y + laid.line_height * row_ix },
-                    Size { width: px(x1 - x0), height: laid.line_height },
+                    Point {
+                        x: row_left + px(x0),
+                        y: bounds.origin.y + laid.line_height * row_ix,
+                    },
+                    Size {
+                        width: px(x1 - x0),
+                        height: laid.line_height,
+                    },
                 ));
             }
         }
@@ -495,15 +540,26 @@ impl RtlLayout {
         let state = self.0.borrow();
         let laid = state.as_ref()?;
         let bounds = laid.bounds?;
-        let (row_ix, row) =
-            laid.rows.iter().enumerate().find(|(_, r)| range.start >= r.start && range.start <= r.start + r.len)?;
+        let (row_ix, row) = laid
+            .rows
+            .iter()
+            .enumerate()
+            .find(|(_, r)| range.start >= r.start && range.start <= r.start + r.len)?;
         let local = range.start.saturating_sub(row.start)..range.end.saturating_sub(row.start);
-        let left = row.map.rects_for_range(local).into_iter().map(|(x0, _)| x0).fold(f32::INFINITY, f32::min);
+        let left = row
+            .map
+            .rects_for_range(local)
+            .into_iter()
+            .map(|(x0, _)| x0)
+            .fold(f32::INFINITY, f32::min);
         if !left.is_finite() {
             return None;
         }
         let row_left = row_left(laid, bounds, row);
-        Some(Point { x: row_left + px(left), y: bounds.origin.y + laid.line_height * row_ix })
+        Some(Point {
+            x: row_left + px(left),
+            y: bounds.origin.y + laid.line_height * row_ix,
+        })
     }
 
     /// Where the glyph at logical `offset` starts, in window space. `None`
@@ -512,8 +568,11 @@ impl RtlLayout {
         let state = self.0.borrow();
         let laid = state.as_ref()?;
         let bounds = laid.bounds?;
-        let (row_ix, row) =
-            laid.rows.iter().enumerate().find(|(_, r)| offset >= r.start && offset <= r.start + r.len)?;
+        let (row_ix, row) = laid
+            .rows
+            .iter()
+            .enumerate()
+            .find(|(_, r)| offset >= r.start && offset <= r.start + r.len)?;
         let row_left = row_left(laid, bounds, row);
         Some(Point {
             x: row_left + px(row.map.x_for_index(offset - row.start)),
@@ -561,7 +620,10 @@ impl RtlText {
 
     /// Styled ranges, exactly as `StyledText::with_highlights` takes them:
     /// sorted, non-overlapping, on char boundaries.
-    pub fn with_highlights(mut self, highlights: impl IntoIterator<Item = (Range<usize>, HighlightStyle)>) -> Self {
+    pub fn with_highlights(
+        mut self,
+        highlights: impl IntoIterator<Item = (Range<usize>, HighlightStyle)>,
+    ) -> Self {
         self.highlights = highlights.into_iter().collect();
         self
     }
@@ -590,33 +652,50 @@ impl Element for RtlText {
     ) -> (LayoutId, ()) {
         let text_style = window.text_style();
         let font_size = text_style.font_size.to_pixels(window.rem_size());
-        let line_height = window.pixel_snap(text_style.line_height.to_pixels(font_size.into(), window.rem_size()));
+        let line_height = window.pixel_snap(
+            text_style
+                .line_height
+                .to_pixels(font_size.into(), window.rem_size()),
+        );
         let text = self.text.clone();
         let base_rtl = self.base_rtl;
         let runs = runs_from_highlights(&text, &text_style, &self.highlights);
         let state = self.layout.0.clone();
 
-        let id = window.request_measured_layout(Default::default(), move |known, available, window, _cx| {
-            let wrap_width = known.width.or(match available.width {
-                AvailableSpace::Definite(w) => Some(w),
-                _ => None,
-            });
+        let id = window.request_measured_layout(
+            Default::default(),
+            move |known, available, window, _cx| {
+                let wrap_width = known.width.or(match available.width {
+                    AvailableSpace::Definite(w) => Some(w),
+                    _ => None,
+                });
 
-            if let Some(laid) = state.borrow().as_ref()
-                && laid.wrap_width == wrap_width
-            {
-                return laid.size;
-            }
+                if let Some(laid) = state.borrow().as_ref()
+                    && laid.wrap_width == wrap_width
+                {
+                    return laid.size;
+                }
 
-            let rows = layout_rows(&text, &runs, wrap_width, font_size, window);
+                let rows = layout_rows(&text, &runs, wrap_width, font_size, window);
 
-            let height = line_height * rows.len().max(1);
-            let widest = rows.iter().map(|r| r.width).fold(px(0.), Pixels::max);
-            let size = Size { width: wrap_width.unwrap_or(widest), height };
-            let bounds = state.borrow().as_ref().and_then(|l| l.bounds);
-            *state.borrow_mut() = Some(Laid { base_rtl, rows, line_height, wrap_width, size, bounds });
-            size
-        });
+                let height = line_height * rows.len().max(1);
+                let widest = rows.iter().map(|r| r.width).fold(px(0.), Pixels::max);
+                let size = Size {
+                    width: wrap_width.unwrap_or(widest),
+                    height,
+                };
+                let bounds = state.borrow().as_ref().and_then(|l| l.bounds);
+                *state.borrow_mut() = Some(Laid {
+                    base_rtl,
+                    rows,
+                    line_height,
+                    wrap_width,
+                    size,
+                    bounds,
+                });
+                size
+            },
+        );
         (id, ())
     }
 
@@ -674,7 +753,10 @@ impl Element for RtlText {
         for (i, row) in laid.rows.iter().enumerate() {
             paint_row(
                 row,
-                Point { x: row_left(laid, bounds, row), y: bounds.origin.y + laid.line_height * i },
+                Point {
+                    x: row_left(laid, bounds, row),
+                    y: bounds.origin.y + laid.line_height * i,
+                },
                 laid.line_height,
                 window,
                 cx,
@@ -754,7 +836,10 @@ mod tests {
             let mut taken = 0usize;
             while taken < line.len() {
                 let Some(run) = queue.get_mut(q) else {
-                    panic!("runs ran out with {} bytes of line left", line.len() - taken);
+                    panic!(
+                        "runs ran out with {} bytes of line left",
+                        line.len() - taken
+                    );
                 };
                 let take = (line.len() - taken).min(run.len);
                 for _ in 0..take {
@@ -773,10 +858,24 @@ mod tests {
     #[test]
     fn a_break_does_not_slide_the_colours_after_it() {
         let text = "plain LINK plain";
-        let blue = Hsla { h: 0.6, s: 1.0, l: 0.5, a: 1.0 };
+        let blue = Hsla {
+            h: 0.6,
+            s: 1.0,
+            l: 0.5,
+            a: 1.0,
+        };
         let style = TextStyle::default();
-        let runs =
-            runs_from_highlights(text, &style, &[(6..10, HighlightStyle { color: Some(blue), ..Default::default() })]);
+        let runs = runs_from_highlights(
+            text,
+            &style,
+            &[(
+                6..10,
+                HighlightStyle {
+                    color: Some(blue),
+                    ..Default::default()
+                },
+            )],
+        );
         // Break BEFORE the link and again after it, so the link sits on its own
         // row — the arrangement that shifts if the newline is charged wrong.
         let (broken, broken_runs) = insert_breaks(text, &runs, &[6, 11]);
@@ -786,7 +885,12 @@ mod tests {
         let link_at = broken.find("LINK").unwrap();
         for (i, c) in colours.iter().enumerate() {
             let in_link = (link_at..link_at + 4).contains(&i);
-            assert_eq!(*c == blue, in_link, "byte {i} ({:?}) coloured wrong", &broken[i..(i + 1).min(broken.len())]);
+            assert_eq!(
+                *c == blue,
+                in_link,
+                "byte {i} ({:?}) coloured wrong",
+                &broken[i..(i + 1).min(broken.len())]
+            );
         }
     }
 
@@ -795,10 +899,24 @@ mod tests {
         // A link's colour reaches the shaper through these runs, so a gap or a
         // dropped range shows up as unstyled text on screen.
         let text = "before LINK after";
-        let blue = Hsla { h: 0.6, s: 1.0, l: 0.5, a: 1.0 };
+        let blue = Hsla {
+            h: 0.6,
+            s: 1.0,
+            l: 0.5,
+            a: 1.0,
+        };
         let style = TextStyle::default();
-        let runs =
-            runs_from_highlights(text, &style, &[(7..11, HighlightStyle { color: Some(blue), ..Default::default() })]);
+        let runs = runs_from_highlights(
+            text,
+            &style,
+            &[(
+                7..11,
+                HighlightStyle {
+                    color: Some(blue),
+                    ..Default::default()
+                },
+            )],
+        );
         assert_eq!(runs.iter().map(|r| r.len).sum::<usize>(), text.len());
         let coloured: Vec<_> = runs.iter().filter(|r| r.color == blue).collect();
         assert_eq!(coloured.len(), 1, "exactly the highlighted range is blue");

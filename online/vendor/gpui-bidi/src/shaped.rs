@@ -22,7 +22,10 @@ pub fn map_of(line: &ShapedLine, len: usize) -> VisualMap {
         .runs
         .iter()
         .flat_map(|run| run.glyphs.iter())
-        .map(|g| Glyph { index: g.index, x: f32::from(g.position.x) });
+        .map(|g| Glyph {
+            index: g.index,
+            x: f32::from(g.position.x),
+        });
     VisualMap::from_glyphs(glyphs, f32::from(line.width), len).with_levels(&line.text)
 }
 
@@ -43,6 +46,9 @@ pub fn map_of_wrapped(line: &WrappedLine, len: usize) -> VisualMap {
         .runs
         .iter()
         .flat_map(|run| run.glyphs.iter())
-        .map(|g| Glyph { index: g.index, x: f32::from(g.position.x) });
+        .map(|g| Glyph {
+            index: g.index,
+            x: f32::from(g.position.x),
+        });
     VisualMap::from_glyphs(glyphs, f32::from(layout.width), len).with_levels(&line.text)
 }
