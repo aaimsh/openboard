@@ -23,14 +23,11 @@ axum = { version = "0.8.9", features = ["ws", "macros"] }
 tower = "0.5"
 tower-http = { version = "0.7.1", features = ["limit", "timeout", "trace"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "migrate", "macros"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
-tokio-tungstenite = "0.30"
 futures-util = "0.3"
 argon2 = "0.6.0"
 sha2 = "0.10"
 rand = "0.9"
 base64 = "0.22"
-fractional_index = "2.0.2"
 unicode-bidi = "0.3.18"
 unicode-normalization = "0.1"
 pulldown-cmark = { version = "0.13.6", default-features = false }

@@ -10,5 +10,3 @@ name = "ob"
 path = "src/main.rs"
 
 [dependencies]
-ob-shared.workspace = true
-ob-sdk.workspace = true

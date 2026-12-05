@@ -314,10 +314,10 @@ fn e6_left_and_right_move_visually() {
                     xs[k].1
                 );
             }
-            for k in 1..xs.len() {
+            for &(want, _) in &xs[1..] {
                 lab.press("right");
                 let at = lab.cursor(ix, text);
-                assert_eq!(at, xs[k].0, "field {ix}: {text:?} Right should reach offset {}", xs[k].0);
+                assert_eq!(at, want, "field {ix}: {text:?} Right should reach offset {want}");
             }
         }
     }
@@ -405,8 +405,6 @@ fn e8_editing_holds_on_wrapped_rows() {
         assert!(w[1].2 >= w[0].2 - 0.5, "offset {} is above offset {}", w[1].0, w[0].0);
     }
     // Each row starts at its right end, as an Arabic paragraph does.
-    let bounds = lab.with(|_, cx| lab_bounds(cx));
-    let _ = bounds;
     for row_y in &rows {
         let row: Vec<&(usize, f32, f32)> = pos.iter().filter(|p| (p.2 - row_y).abs() < 0.5).collect();
         let first = row.first().unwrap();
@@ -433,5 +431,3 @@ fn e8_editing_holds_on_wrapped_rows() {
         assert_eq!(at, expected, "Left in a wrapped Arabic paragraph goes on in reading order");
     }
 }
-
-fn lab_bounds(_: &mut gpui_kit::App) {}
