@@ -8,7 +8,8 @@ use chrono::Utc;
 use common::{PASSWORD, World, id};
 use ob_client::calls::{AuditRow, Call, CallId, MadeLink, SessionRow};
 use ob_client::chat;
-use ob_client::ops::{NewChannel, NewTask, Op, TaskPatch};
+use ob_client::docs::{SaveState, Settle};
+use ob_client::ops::{NewChannel, NewDoc, NewTask, Op, TaskPatch};
 use ob_client::query;
 use ob_client::session::{self, Link};
 use ob_client::store::{Cmd, Conn, Notice, Store, Update};
@@ -58,13 +59,41 @@ impl App {
 
     /// Takes one update from the session into the store (answers are kept aside).
     async fn take_one(&mut self) {
-        match self.link.updates.recv().await.expect("the session is running") {
+        let update = self.link.updates.recv().await.expect("the session is running");
+        self.take(update);
+    }
+
+    fn take(&mut self, update: Update) {
+        match update {
             Update::Answer { id, result } => self.answers.push((id, result)),
             update => {
                 for cmd in self.store.receive(update, Utc::now()) {
                     self.link.cmds.send(cmd).unwrap();
                 }
             }
+        }
+    }
+
+    /// Like [`App::until`], letting time pass every 50 ms as the app's ticker does while a page
+    /// is being edited (typed text goes out, and is saved).
+    async fn until_ticking(&mut self, what: &str, done: impl Fn(&Store) -> bool) {
+        let result = tokio::time::timeout(WAIT, async {
+            while !done(&self.store) {
+                if let Ok(update) = tokio::time::timeout(Duration::from_millis(50), self.link.updates.recv()).await {
+                    self.take(update.expect("the session is running"));
+                }
+                for cmd in self.store.tick(Utc::now()) {
+                    self.link.cmds.send(cmd).unwrap();
+                }
+            }
+        })
+        .await;
+        assert!(result.is_ok(), "timed out waiting until {what}");
+    }
+
+    fn send_all(&mut self, cmds: Vec<Cmd>) {
+        for cmd in cmds {
+            self.link.cmds.send(cmd).unwrap();
         }
     }
 
@@ -461,4 +490,79 @@ async fn two_apps_chat() {
     // Mia's app closes: she goes away.
     b.disconnect();
     a.until("Mia shows away", |s| !s.is_online(member_id)).await;
+}
+
+#[tokio::test]
+async fn two_apps_edit_a_page() {
+    let w = World::new().await;
+    let owner_id = w.owner_id;
+    let (member, member_id) = w.join("Mia Member", "member", &[]).await;
+    let mut a = App::start(w.owner.clone(), w.ws);
+    let mut b = App::start(member.clone(), w.ws);
+    a.live().await;
+    b.live().await;
+
+    let doc = Uuid::new_v4();
+    let new = NewDoc { id: doc, project_id: None, parent_id: None, title: "Handbook".into(), content: String::new() };
+    a.begin(Op::CreateDoc(new));
+    a.until("made", settled).await;
+    b.until("Mia has the page", |s| s.shown().is_some_and(|x| x.docs.contains_key(&doc))).await;
+
+    // The owner types: Mia sees the text within two seconds, and who is typing it.
+    assert!(a.store.start_editing(doc, Utc::now()));
+    let started = std::time::Instant::now();
+    let cmds = a.store.type_doc(doc, "# Handbook\n\nكيف نعمل".into(), Utc::now());
+    a.send_all(cmds);
+    b.until("Mia sees the owner's text", |s| {
+        s.live_text(doc, Utc::now()).is_some_and(|l| l.content == "# Handbook\n\nكيف نعمل" && l.user == owner_id)
+    })
+    .await;
+    assert!(started.elapsed() < Duration::from_secs(2), "took {:?}", started.elapsed());
+    assert!(!b.store.start_editing(doc, Utc::now()), "one editor at a time");
+    // It is saved after a pause, and reaches Mia as the page's text.
+    a.until_ticking("saved", |s| s.doc_editing(doc).is_some_and(|e| e.state(true) == SaveState::Saved(2))).await;
+    b.until("Mia has the saved text", |s| s.shown().is_some_and(|x| x.docs[&doc].content == "# Handbook\n\nكيف نعمل"))
+        .await;
+    // The owner leaves the page: Mia may edit.
+    let cmds = a.store.stop_editing(doc, Utc::now());
+    a.send_all(cmds);
+    b.until("free", |s| s.shown().is_some_and(|x| !x.leases.contains_key(&doc))).await;
+    assert!(b.store.live_text(doc, Utc::now()).is_none());
+
+    // A forced conflict: Mia types while away; the owner saves meanwhile. Both texts are kept.
+    assert!(b.store.start_editing(doc, Utc::now()));
+    b.disconnect();
+    b.store.receive(Update::Status(Conn::Offline { reason: "test".into(), retry_in_secs: 1 }), Utc::now());
+    let typed = b.store.type_doc(doc, "# Handbook\n\nكيف نعمل\n\nMia's line".into(), Utc::now());
+    assert!(typed.is_empty(), "nothing goes out offline");
+    w.owner
+        .put::<_, Value>(
+            &format!("/docs/{doc}/content"),
+            &json!({ "base_version": 2, "content": "# Handbook\n\nThe owner's rewrite" }),
+        )
+        .await
+        .unwrap();
+    b.reconnect(member, w.ws);
+    b.until_ticking("the conflict", |s| s.notices().iter().any(|n| matches!(n, Notice::DocConflict { .. }))).await;
+    let notices = b.store.take_notices();
+    let conflict = notices.iter().find_map(|n| match n {
+        Notice::DocConflict { doc: d, mine, theirs, theirs_version, by } if *d == doc => {
+            Some((mine.clone(), theirs.clone(), *theirs_version, *by))
+        }
+        _ => None,
+    });
+    let (mine, theirs, version, by) = conflict.unwrap_or_else(|| panic!("a conflict, got {notices:?}"));
+    assert_eq!(mine, "# Handbook\n\nكيف نعمل\n\nMia's line");
+    assert_eq!((theirs.as_str(), version, by), ("# Handbook\n\nThe owner's rewrite", 3, Some(owner_id)));
+    let saved = b.store.shown().unwrap().docs[&doc].content.clone();
+    assert_eq!(saved, theirs, "nothing changed on the server");
+    // Mia keeps both, hers below theirs.
+    let cmds = b.store.settle_conflict(doc, Settle::Both, &mine, &theirs, version, Utc::now());
+    b.send_all(cmds);
+    let both = "# Handbook\n\nThe owner's rewrite\n\n# Handbook\n\nكيف نعمل\n\nMia's line";
+    a.until("the owner has both texts", |s| s.shown().is_some_and(|x| x.docs[&doc].content == both)).await;
+    b.until_ticking("Mia's saved", |s| s.doc_editing(doc).is_some_and(|e| e.state(true) == SaveState::Saved(4))).await;
+    let revisions: Vec<Value> = w.owner.get(&format!("/docs/{doc}/revisions")).await.unwrap();
+    assert_eq!(revisions[0]["actor_id"], json!(member_id));
+    assert_eq!(revisions[0]["content"], both);
 }

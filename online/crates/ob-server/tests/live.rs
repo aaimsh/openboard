@@ -213,6 +213,27 @@ async fn one_person_edits_a_page_at_a_time_and_the_others_watch_their_text() {
 }
 
 #[tokio::test]
+async fn a_connection_hears_who_is_editing_when_it_comes_in() {
+    let w = World::new().await;
+    let web = id(&w.private_project(&w.owner, "Website").await);
+    let (member, _) = w.join("Mia Member", "member", &[]).await;
+    let handbook = page(&w, &w.owner, json!({ "title": "Handbook" })).await.id;
+    let plan = page(&w, &w.owner, json!({ "project_id": web, "title": "Launch plan" })).await.id;
+    let (mut owner_conn, _) = live(&w, &w.owner).await;
+    edit(&mut owner_conn, handbook, true).await;
+    edit(&mut owner_conn, plan, true).await;
+    next_live(&mut owner_conn).await;
+    next_live(&mut owner_conn).await;
+    // The member comes in afterwards: told of the workspace page, not of the private project's.
+    let (mut member_conn, _) = live(&w, &member).await;
+    let heard = quiet_live(&mut member_conn).await;
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert!(
+        matches!(&heard[0], Live::DocLease { doc_id, user_id: Some(u), until: Some(_) } if *doc_id == handbook && *u == w.owner_id)
+    );
+}
+
+#[tokio::test]
 async fn page_leases_and_text_reach_only_people_who_can_see_the_page() {
     let w = World::new().await;
     let web = id(&w.private_project(&w.owner, "Website").await);

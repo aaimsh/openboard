@@ -7,8 +7,8 @@ use ob_shared::access::Level;
 use ob_shared::model::{ChannelKind, PinKind, Priority, ProjectRole, TaskKind, TaskStatus, Visibility, WorkspaceRole};
 use ob_shared::position;
 use ob_shared::records::{
-    ChannelMemberRecord, ChannelRecord, LabelRecord, ModuleRecord, PinRecord, ProjectMemberRecord, ProjectRecord,
-    ReadState, Snapshot, TaskRecord, Theme,
+    ChannelMemberRecord, ChannelRecord, DocRecord, LabelRecord, ModuleRecord, PinRecord, ProjectMemberRecord,
+    ProjectRecord, ReadState, Snapshot, TaskRecord, Theme,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -86,6 +86,16 @@ pub struct NewChannel {
     pub topic: String,
     /// For a private channel: who else is in it.
     pub members: Vec<Uuid>,
+}
+
+/// A new page, with the id made here. It goes at the end of its parent's pages (or of its place's).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct NewDoc {
+    pub id: Uuid,
+    pub project_id: Option<Uuid>,
+    pub parent_id: Option<Uuid>,
+    pub title: String,
+    pub content: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -230,6 +240,40 @@ pub enum Op {
         channel_id: Uuid,
         user: Uuid,
     },
+    CreateDoc(NewDoc),
+    RenameDoc {
+        id: Uuid,
+        title: String,
+    },
+    /// Under `parent_id` (none: the top of its place), right after `after` or right before
+    /// `before`; neither means the end.
+    MoveDoc {
+        id: Uuid,
+        parent_id: Option<Uuid>,
+        after: Option<Uuid>,
+        before: Option<Uuid>,
+    },
+    /// Archives the page with the pages under it.
+    ArchiveDoc {
+        id: Uuid,
+    },
+    /// Restores the page with the pages archived with it.
+    RestoreDoc {
+        id: Uuid,
+    },
+    /// Saves a page's text; refused if `base_version` is not its version any more.
+    SaveDoc {
+        id: Uuid,
+        base_version: i64,
+        content: String,
+    },
+    /// Saves an earlier revision's text (`content`, shown at once) as a new version.
+    RestoreRevision {
+        id: Uuid,
+        revision: Uuid,
+        base_version: i64,
+        content: String,
+    },
 }
 
 /// An HTTP request, relative to `/api/v1`.
@@ -270,6 +314,13 @@ impl Op {
             Op::CreateChannel(c) => c.id,
             Op::UpdateChannel { id, .. } | Op::OpenDm { id, .. } => *id,
             Op::AddChannelMember { user, .. } | Op::RemoveChannelMember { user, .. } => *user,
+            Op::CreateDoc(d) => d.id,
+            Op::RenameDoc { id, .. }
+            | Op::MoveDoc { id, .. }
+            | Op::ArchiveDoc { id }
+            | Op::RestoreDoc { id }
+            | Op::SaveDoc { id, .. }
+            | Op::RestoreRevision { id, .. } => *id,
             Op::UpdateTask { id, .. }
             | Op::MoveTask { id, .. }
             | Op::ArchiveTask { id }
@@ -322,6 +373,28 @@ impl Op {
             | Op::OpenDm { .. }
             | Op::AddChannelMember { .. }
             | Op::RemoveChannelMember { .. } => None,
+            // Pages are checked against the page (see `store::allowed`).
+            Op::CreateDoc(_)
+            | Op::RenameDoc { .. }
+            | Op::MoveDoc { .. }
+            | Op::ArchiveDoc { .. }
+            | Op::RestoreDoc { .. }
+            | Op::SaveDoc { .. }
+            | Op::RestoreRevision { .. } => None,
+        }
+    }
+
+    /// The page a change is about.
+    pub fn doc(&self) -> Option<Uuid> {
+        match self {
+            Op::CreateDoc(d) => Some(d.id),
+            Op::RenameDoc { id, .. }
+            | Op::MoveDoc { id, .. }
+            | Op::ArchiveDoc { id }
+            | Op::RestoreDoc { id }
+            | Op::SaveDoc { id, .. }
+            | Op::RestoreRevision { id, .. } => Some(*id),
+            _ => None,
         }
     }
 
@@ -414,6 +487,27 @@ impl Op {
             Op::RemoveChannelMember { channel_id, user } => {
                 Request::new(M::DELETE, format!("/channels/{channel_id}/members/{user}"), None)
             }
+            Op::CreateDoc(d) => Request::new(M::POST, String::new(), Some(to_json(d))),
+            Op::RenameDoc { id, title } => {
+                Request::new(M::PATCH, format!("/docs/{id}"), Some(json!({ "title": title })))
+            }
+            Op::MoveDoc { id, parent_id, after, before } => Request::new(
+                M::POST,
+                format!("/docs/{id}/move"),
+                Some(json!({ "parent_id": parent_id, "after": after, "before": before })),
+            ),
+            Op::ArchiveDoc { id } => Request::new(M::POST, format!("/docs/{id}/archive"), None),
+            Op::RestoreDoc { id } => Request::new(M::POST, format!("/docs/{id}/restore"), None),
+            Op::SaveDoc { id, base_version, content } => Request::new(
+                M::PUT,
+                format!("/docs/{id}/content"),
+                Some(json!({ "base_version": base_version, "content": content })),
+            ),
+            Op::RestoreRevision { id, revision, base_version, .. } => Request::new(
+                M::POST,
+                format!("/docs/{id}/revisions/{revision}/restore"),
+                Some(json!({ "base_version": base_version })),
+            ),
         }
     }
 
@@ -429,6 +523,7 @@ impl Op {
             Op::RevokeInvite { id } => req.path = format!("/workspaces/{ws}/invites/{id}"),
             Op::CreateChannel(_) => req.path = format!("/workspaces/{ws}/channels"),
             Op::OpenDm { .. } => req.path = format!("/workspaces/{ws}/dms"),
+            Op::CreateDoc(_) => req.path = format!("/workspaces/{ws}/docs"),
             _ => {}
         }
         req
@@ -752,8 +847,116 @@ impl Op {
                     snap.channel_members.retain(|m| !(m.channel_id == *channel_id && m.user_id == *user));
                 }
             }
+            Op::CreateDoc(d) => {
+                if !snap.docs.contains_key(&d.id) {
+                    let position = place_doc(snap, d.project_id, d.parent_id, d.id, None, None);
+                    let title =
+                        ob_shared::docs::doc_title(&d.title).unwrap_or_else(|_| ob_shared::docs::UNTITLED.into());
+                    let me = snap.me;
+                    snap.docs.insert(
+                        d.id,
+                        DocRecord {
+                            id: d.id,
+                            project_id: d.project_id,
+                            parent_id: d.parent_id,
+                            title,
+                            content: d.content.replace("\r\n", "\n"),
+                            version: 1,
+                            position,
+                            archived_at: None,
+                            created_by: Some(me),
+                            created_at: now,
+                            updated_by: Some(me),
+                            updated_at: now,
+                        },
+                    );
+                }
+            }
+            Op::RenameDoc { id, title } => {
+                if let (Some(d), Ok(title)) = (snap.docs.get_mut(id), ob_shared::docs::doc_title(title)) {
+                    d.title = title;
+                }
+            }
+            Op::MoveDoc { id, parent_id, after, before } => {
+                if let Some(project) = snap.docs.get(id).map(|d| d.project_id) {
+                    let position = place_doc(snap, project, *parent_id, *id, *after, *before);
+                    let d = snap.docs.get_mut(id).expect("checked above");
+                    d.parent_id = *parent_id;
+                    d.position = position;
+                }
+            }
+            Op::ArchiveDoc { id } => {
+                for page in ob_shared::docs::subtree(&snap.docs, *id) {
+                    if let Some(d) = snap.docs.get_mut(&page)
+                        && d.archived_at.is_none()
+                    {
+                        d.archived_at = Some(now);
+                        snap.leases.remove(&page);
+                    }
+                }
+            }
+            Op::RestoreDoc { id } => {
+                let Some(when) = snap.docs.get(id).and_then(|d| d.archived_at) else { return };
+                for page in ob_shared::docs::subtree(&snap.docs, *id) {
+                    if let Some(d) = snap.docs.get_mut(&page)
+                        && d.archived_at == Some(when)
+                    {
+                        d.archived_at = None;
+                    }
+                }
+                let parent = snap.docs[id].parent_id;
+                if parent.is_some_and(|p| snap.docs.get(&p).is_none_or(|p| p.archived_at.is_some())) {
+                    let project = snap.docs[id].project_id;
+                    let position = place_doc(snap, project, None, *id, None, None);
+                    let d = snap.docs.get_mut(id).expect("checked above");
+                    d.parent_id = None;
+                    d.position = position;
+                }
+            }
+            Op::SaveDoc { id, base_version, content } => {
+                let me = snap.me;
+                if let Some(d) = snap.docs.get_mut(id)
+                    && d.version == *base_version
+                {
+                    let content = content.replace("\r\n", "\n");
+                    if d.content != content {
+                        d.content = content;
+                        d.version += 1;
+                        d.updated_by = Some(me);
+                        d.updated_at = now;
+                    }
+                }
+            }
+            Op::RestoreRevision { id, base_version, content, .. } => {
+                let me = snap.me;
+                if let Some(d) = snap.docs.get_mut(id)
+                    && d.version == *base_version
+                {
+                    d.content = content.clone();
+                    d.version += 1;
+                    d.updated_by = Some(me);
+                    d.updated_at = now;
+                }
+            }
         }
     }
+}
+
+/// The position a page gets among the live pages under `parent` in its place: after `after`,
+/// before `before`, or at the end. A neighbour that is gone means the end.
+fn place_doc(
+    snap: &Snapshot,
+    project: Option<Uuid>,
+    parent: Option<Uuid>,
+    page: Uuid,
+    after: Option<Uuid>,
+    before: Option<Uuid>,
+) -> String {
+    let list: Vec<(Uuid, &str)> =
+        ob_shared::docs::siblings(&snap.docs, project, parent).into_iter().filter(|(id, _)| *id != page).collect();
+    position::place(&list, after, before, false)
+        .or_else(|_| position::place(&list, None, None, false))
+        .unwrap_or_else(|_| "~".into())
 }
 
 fn add_channel(snap: &mut Snapshot, channel: ChannelRecord, people: &[Uuid]) {

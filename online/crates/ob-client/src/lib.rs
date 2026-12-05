@@ -3,6 +3,7 @@
 //! live session. `ob-app` draws it; the server's end-to-end tests drive it without a window.
 pub mod calls;
 pub mod chat;
+pub mod docs;
 pub mod ops;
 pub mod query;
 pub mod session;

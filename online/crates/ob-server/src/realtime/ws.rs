@@ -8,8 +8,8 @@
 //! connection as too slow, and the client resumes from its cursor.
 //!
 //! Live frames (who is online, who is typing, who is editing a page and its unsaved text) carry no
-//! seq. After each accepted `resume` the server sends who is online; then each change, typing in
-//! channels, and page leases and text, as they happen. Every one is checked against what the
+//! seq. After each accepted `resume` the server sends who is online and who is editing which page;
+//! then each change, typing in channels, and page leases and text, as they happen. Every one is checked against what the
 //! person may see at that moment, like events.
 //!
 //! Pages: `doc.edit {editing: true}` asks for a page's lease and is answered with `doc.lease`;
@@ -285,7 +285,8 @@ async fn serve(
     }
 }
 
-/// Who is online now, of the people this person can see.
+/// Who is online now, of the people this person can see, then who is editing the pages they can
+/// see (what was missed while away is not replayed).
 async fn send_online(state: &AppState, me: &Member, tx: &mpsc::Sender<Message>) -> ApiResult<bool> {
     let users: Vec<Uuid> = sqlx::query_scalar(
         "SELECT u FROM unnest($3::uuid[]) AS u WHERE u IN (SELECT ob_visible_people($1, $2)) ORDER BY u",
@@ -295,7 +296,26 @@ async fn send_online(state: &AppState, me: &Member, tx: &mpsc::Sender<Message>) 
     .bind(state.hub.online(me.ws))
     .fetch_all(&state.pool)
     .await?;
-    Ok(queue(state, tx, frame(&Live::Online { users }.to_server_frame())).await)
+    if !queue(state, tx, frame(&Live::Online { users }.to_server_frame())).await {
+        return Ok(false);
+    }
+    let leases: Vec<(Uuid, Uuid, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+        "SELECT d.id, d.editing_user_id, d.editing_until FROM doc d
+         WHERE d.workspace_id = $1 AND d.editing_until > now()
+           AND d.id IN (SELECT doc_id FROM ob_visible_docs($1, $2))
+         ORDER BY d.id",
+    )
+    .bind(me.ws)
+    .bind(me.user_id)
+    .fetch_all(&state.pool)
+    .await?;
+    for (doc_id, user_id, until) in leases {
+        let live = Live::DocLease { doc_id, user_id: Some(user_id), until: Some(until) };
+        if !queue(state, tx, frame(&live.to_server_frame())).await {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The least time between two typing notes from one connection; clients send one every few

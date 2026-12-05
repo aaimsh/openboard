@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use ob_shared::model::{ChannelKind, Priority, ProjectRole, TaskKind, TaskStatus, Visibility, WorkspaceRole};
 use ob_shared::records::{
-    ChannelMemberRecord, ChannelRecord, LaneRecord, MessageRecord, PersonRecord, ProjectMemberRecord, ProjectRecord,
-    ReadState, Snapshot, TaskRecord, Theme, WorkspaceRecord,
+    ChannelMemberRecord, ChannelRecord, DocRecord, LaneRecord, MessageRecord, PersonRecord, ProjectMemberRecord,
+    ProjectRecord, ReadState, Snapshot, TaskRecord, Theme, WorkspaceRecord,
 };
 use ob_shared::wire::EventEnvelope;
 use uuid::Uuid;
@@ -236,5 +236,71 @@ pub fn chat_event(seq: i64, actor: u128, kind: &str, channel: u128, data: impl s
         scope_id: Some(uid(channel)),
         kind: kind.into(),
         data: serde_json::to_value(data).unwrap(),
+    }
+}
+
+// --- Pages ---
+
+/// The workspace's handbook, with onboarding under it; WEB's launch plan; SECRET's spec.
+pub const HANDBOOK: u128 = 400;
+pub const ONBOARDING: u128 = 401;
+pub const PLAN: u128 = 402;
+pub const SPEC: u128 = 403;
+
+pub fn doc(
+    n: u128,
+    project: Option<u128>,
+    parent: Option<u128>,
+    title: &str,
+    content: &str,
+    position: &str,
+) -> DocRecord {
+    DocRecord {
+        id: uid(n),
+        project_id: project.map(uid),
+        parent_id: parent.map(uid),
+        title: title.into(),
+        content: content.into(),
+        version: 1,
+        position: position.into(),
+        archived_at: None,
+        created_by: Some(uid(OWNER)),
+        created_at: t0(),
+        updated_by: Some(uid(OWNER)),
+        updated_at: t0(),
+    }
+}
+
+/// [`world`] with the pages `me` can see.
+pub fn docs_world(me: u128) -> Snapshot {
+    let mut snap = world(me);
+    let role = snap.people[&uid(me)].role;
+    for d in [
+        doc(HANDBOOK, None, None, "Handbook", "# Handbook\n\nHow we work.", "a"),
+        doc(ONBOARDING, None, Some(HANDBOOK), "Onboarding", "Day one.", "a"),
+        doc(PLAN, Some(WEB), None, "Launch plan", "خطة الإطلاق", "a"),
+        doc(SPEC, Some(SECRET), None, "Spec", "Secret spec", "a"),
+    ] {
+        let visible = match d.project_id {
+            None => role != WorkspaceRole::Guest,
+            Some(p) => snap.projects.contains_key(&p),
+        };
+        if visible {
+            snap.docs.insert(d.id, d);
+        }
+    }
+    snap
+}
+
+/// A page event in the workspace (`staff`) or a project.
+pub fn doc_event(seq: i64, actor: u128, kind: &str, record: &DocRecord) -> EventEnvelope {
+    EventEnvelope {
+        seq,
+        at: t0(),
+        actor: Some(uid(actor)),
+        scope: if record.project_id.is_some() { "project".into() } else { "staff".into() },
+        scope_id: record.project_id,
+        kind: kind.into(),
+        data: serde_json::to_value(record).unwrap(),
     }
 }

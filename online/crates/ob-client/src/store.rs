@@ -11,7 +11,8 @@
 //! never flickers back to the old state.
 //!
 //! Chat messages are not in the replica: the store keeps the open channels' messages beside it
-//! ([`crate::chat::Chat`]), with who is online and typing.
+//! ([`crate::chat::Chat`]), with who is online and typing. Pages' live state (who edits them, the
+//! text being typed) and this person's editing are beside it too ([`crate::docs::Docs`]).
 use chrono::{DateTime, Duration, Utc};
 use ob_sdk::SdkError;
 use ob_shared::access::Level;
@@ -22,6 +23,7 @@ use uuid::Uuid;
 
 use crate::calls::{Call, CallId};
 use crate::chat::{self, Chat, ShownMessage, TYPING_EVERY};
+use crate::docs::{self as pages, Docs};
 use crate::ops::Op;
 use crate::query;
 
@@ -93,7 +95,8 @@ pub enum Cmd {
         channel: Uuid,
         before: Option<i64>,
     },
-    /// A live frame to send: this person is typing.
+    /// A live frame to send: this person is typing (in a channel, or a page's text), or stops
+    /// editing a page.
     Live(Live),
 }
 
@@ -104,6 +107,15 @@ pub enum Notice {
     Refused { message: String },
     /// Someone saved the notes while this person's save was on its way. Both texts are kept.
     NotesConflict { task: Uuid, mine: String, theirs: String, theirs_version: i64 },
+    /// Someone (`by`) saved a page while this person's save was on its way. Both texts are kept;
+    /// the page waits for the person to settle it ([`Store::settle_conflict`]).
+    DocConflict { doc: Uuid, mine: String, theirs: String, theirs_version: i64, by: Option<Uuid> },
+    /// Text typed in a page couldn't be saved (someone else is editing it, it became read-only);
+    /// here it is, so nothing is lost.
+    DocUnsaved { doc: Uuid, mine: String, why: String },
+    /// A page's lease ran out: this person's (`mine`: they stopped typing for 30 s), or someone
+    /// else's.
+    LeaseEnded { doc: Uuid, mine: bool },
 }
 
 /// Why a change was not even sent.
@@ -138,13 +150,14 @@ struct Pending {
 
 #[derive(Debug, Default)]
 pub struct Store {
-    replica: Option<Snapshot>,
-    shown: Option<Snapshot>,
+    pub(crate) replica: Option<Snapshot>,
+    pub(crate) shown: Option<Snapshot>,
     pending: Vec<Pending>,
     conn: Conn,
-    notices: Vec<Notice>,
+    pub(crate) notices: Vec<Notice>,
     next_op: OpId,
     chat: Chat,
+    pub(crate) docs: Docs,
     /// Bumped on every change to what is shown, so views can tell they are current.
     pub revision: u64,
 }
@@ -181,6 +194,11 @@ impl Store {
         std::mem::take(&mut self.notices)
     }
 
+    /// The notices not taken yet.
+    pub fn notices(&self) -> &[Notice] {
+        &self.notices
+    }
+
     /// Shows `op` at once and returns the command that sends it.
     pub fn begin(&mut self, op: Op, now: DateTime<Utc>) -> Result<Cmd, Refusal> {
         let Some(shown) = &self.shown else { return Err(Refusal::NotLoaded) };
@@ -208,20 +226,28 @@ impl Store {
             Update::Status(conn) => {
                 if conn != Conn::Live {
                     self.chat.offline();
+                    self.docs_offline();
                 }
+                let back = conn == Conn::Live && self.conn != Conn::Live;
                 self.conn = conn;
                 self.revision += 1;
+                if back {
+                    // Typed text kept while offline is saved now.
+                    cmds.extend(self.tick_docs(now));
+                }
             }
             Update::Snapshot(snap) => {
                 self.replica = Some(*snap);
                 self.chat.reloaded();
                 self.settle();
                 self.recompute(now);
+                cmds.extend(self.follow_docs(now));
             }
             Update::Bundle(bundle) => {
                 if let Some(replica) = &mut self.replica {
                     add_bundle(replica, *bundle);
                     self.recompute(now);
+                    cmds.extend(self.follow_docs(now));
                 }
             }
             Update::ChannelBundle(bundle) => {
@@ -247,21 +273,31 @@ impl Store {
                 }
                 self.settle();
                 self.recompute(now);
+                if Self::about_docs(ev.event_kind()) || !self.docs.editing.is_empty() {
+                    cmds.extend(self.follow_docs(now));
+                }
             }
             Update::Done { op, result } => {
                 let Some(i) = self.pending.iter().position(|p| p.id == op) else { return cmds };
-                match result {
+                // A page's save answers to the page's editing, which keeps what was typed.
+                let doc_save = self.is_doc_save(op);
+                match &result {
                     Ok(seq) => {
                         self.pending[i].acked_at = Some(now);
-                        self.pending[i].seq = seq;
+                        self.pending[i].seq = *seq;
                         self.settle();
                     }
                     Err(e) => {
                         let p = self.pending.remove(i);
-                        self.notices.push(refusal_notice(&p.op, &e));
+                        if !doc_save {
+                            self.notices.push(refusal_notice(&p.op, e));
+                        }
                     }
                 }
                 self.recompute(now);
+                if doc_save {
+                    cmds.extend(self.doc_saved(op, result.as_ref().map(|_| ()), now));
+                }
             }
             Update::Answer { .. } => {}
             Update::Messages { channel, before, result } => {
@@ -282,7 +318,9 @@ impl Store {
             }
             Update::Live(live) => {
                 let me = self.replica.as_ref().map_or(Uuid::nil(), |r| r.me);
-                if self.chat.on_live(&live, me, now) {
+                if matches!(live, Live::DocLease { .. } | Live::DocFrame { .. }) {
+                    cmds.extend(self.on_doc_live(&live, now));
+                } else if self.chat.on_live(&live, me, now) {
                     self.revision += 1;
                 }
             }
@@ -437,8 +475,10 @@ impl Store {
         }
     }
 
-    /// Drops accepted changes whose event never came (it may have been filtered away).
-    pub fn tick(&mut self, now: DateTime<Utc>) {
+    /// Time passes: accepted changes whose event never came are dropped (it may have been
+    /// filtered away), typing that stopped goes, and pages move on (text sent, saved, leases
+    /// ended). Returns what to send.
+    pub fn tick(&mut self, now: DateTime<Utc>) -> Vec<Cmd> {
         let before = self.pending.len();
         self.pending.retain(|p| p.acked_at.is_none_or(|at| now - at < ACK_WAIT));
         if self.pending.len() != before {
@@ -448,6 +488,7 @@ impl Store {
         if self.chat.expire(now) {
             self.revision += 1;
         }
+        self.tick_docs(now)
     }
 
     /// Drops accepted changes the replica already shows: it has reached the seq of their event,
@@ -523,6 +564,18 @@ fn allowed(snap: &Snapshot, op: &Op) -> bool {
         Op::RemoveChannelMember { channel_id, user } => {
             chat::can_remove_member(snap, *channel_id, *user) && chat::members(snap, *channel_id).contains(user)
         }
+        Op::CreateDoc(d) => !snap.docs.contains_key(&d.id) && pages::can_create(snap, d.project_id, d.parent_id),
+        Op::RenameDoc { id, title } => pages::can_edit(snap, *id) && ob_shared::docs::doc_title(title).is_ok(),
+        Op::MoveDoc { id, parent_id, .. } => {
+            let Some(doc) = snap.docs.get(id) else { return false };
+            pages::can_edit(snap, *id)
+                && parent_id.is_none_or(|p| pages::parents_for(snap, doc).iter().any(|(_, d)| d.id == p))
+        }
+        Op::ArchiveDoc { id } | Op::SaveDoc { id, .. } | Op::RestoreRevision { id, .. } => pages::can_edit(snap, *id),
+        Op::RestoreDoc { id } => snap
+            .docs
+            .get(id)
+            .is_some_and(|d| d.archived_at.is_some() && pages::level_unarchived(snap, d) >= Level::Edit),
         _ => op.project(snap).is_some_and(|p| query::level(snap, p) >= Level::Edit),
     }
 }
