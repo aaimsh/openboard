@@ -28,19 +28,21 @@ pub struct MarkdownColors {
 }
 
 impl Default for MarkdownColors {
-    /// The prototype's: `.mention`, `.mention.me` and `.mention.hid`.
+    /// The prototype's: `.mention`, `.mention.me` and `.mention.hid`, light or dark as the window
+    /// draws now.
     fn default() -> Self {
-        let hex = |v: u32| -> Hsla { gpui_kit::rgb(v).into() };
+        use crate::views::style;
+        let dark = style::is_dark();
         Self {
-            link: hsla(0.6, 0.8, 0.45, 1.0),
+            link: if dark { style::accent_ink() } else { hsla(0.6, 0.8, 0.45, 1.0) },
             code_background: hsla(0.0, 0.0, 0.5, 0.15),
             quote_bar: hsla(0.0, 0.0, 0.6, 1.0),
-            muted: hsla(0.0, 0.0, 0.45, 1.0),
-            mention: (hex(0xe2e1fb), hex(0x4a43d4)),
-            mention_me: (hex(0xffe8cc), hex(0xa33f00)),
-            mention_hidden: (hex(0xf3f3f5), hex(0x6b6b76)),
-            mention_detail: hex(0x6b6b76),
-            line: hex(0xe4e4e8),
+            muted: if dark { style::mute() } else { hsla(0.0, 0.0, 0.45, 1.0) },
+            mention: (style::selected(), style::accent_ink()),
+            mention_me: (style::hex(0xffe8cc), style::hex(0xa33f00)),
+            mention_hidden: (style::side(), style::mute()),
+            mention_detail: style::mute(),
+            line: style::line(),
         }
     }
 }

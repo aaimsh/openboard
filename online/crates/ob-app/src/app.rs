@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::net::{live, runtime};
 use crate::state::prefs::{self, Prefs};
+use crate::state::settings::Settings;
 use crate::state::ui::Ui;
 use crate::text::label;
 use crate::views::auth::{AuthView, Authenticated};
@@ -29,6 +30,8 @@ pub struct OpenBoard {
     /// Where the session is kept; `None` keeps nothing.
     prefs_dir: Option<PathBuf>,
     prefs: Prefs,
+    /// This computer's Settings: how the sign-in screens look before a shell takes them over.
+    settings: Settings,
     client: Option<Client>,
     needs_auth: bool,
     /// Why the sign-in screen came back, shown on it.
@@ -67,10 +70,14 @@ impl OpenBoard {
     /// The app keeping its session in `dir` (each test computer has its own).
     pub fn with_prefs_dir(dir: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let prefs = dir.as_deref().map(Prefs::load_from).unwrap_or_default();
+        let settings = dir.as_deref().map(Settings::load_from).unwrap_or_default();
+        // System appearance follows the computer's light or dark switch on the sign-in screens too.
+        cx.observe_window_appearance(window, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             screen: Screen::Opening,
             prefs_dir: dir,
             prefs,
+            settings,
             client: None,
             needs_auth: false,
             notice: None,
@@ -137,8 +144,11 @@ impl OpenBoard {
         self.prefs.workspace = Some(ws);
         self.save_prefs();
         let server = client.base().to_string();
+        // Read again: a shell before this one may have changed them.
+        self.settings = self.prefs_dir.as_deref().map(Settings::load_from).unwrap_or_default();
+        let (settings, dir) = (self.settings.clone(), self.prefs_dir.clone());
         let ui = cx.new(|_| {
-            let mut ui = Ui::new();
+            let mut ui = Ui::with_settings(settings, dir);
             // Invite and reset links made here point at this server.
             ui.server = server;
             ui
@@ -168,6 +178,10 @@ impl OpenBoard {
     fn signed_out(&mut self, cx: &mut Context<Self>) {
         self.prefs.token = None;
         self.save_prefs();
+        // The sign-in screens keep the look the shell had.
+        if let Screen::Shell(shell) = &self.screen {
+            self.settings = shell.read(cx).ui.read(cx).settings.clone();
+        }
         self.client = None;
         // The sign-in screen needs a window to build its fields; it is built on the next frame.
         self.screen = Screen::Opening;
@@ -183,6 +197,10 @@ impl Render for OpenBoard {
         if self.needs_auth {
             self.needs_auth = false;
             self.show_auth(window, cx);
+        }
+        // The shell applies its own Settings; before it, this computer's.
+        if !matches!(self.screen, Screen::Shell(_)) {
+            style::apply_look(&self.settings, window, cx);
         }
         match &self.screen {
             Screen::Opening => div()

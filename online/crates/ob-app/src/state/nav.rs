@@ -46,6 +46,8 @@ pub enum View {
     Audit,
     /// The signed-in person's name, password and sessions.
     Account,
+    /// How the app looks and works on this computer.
+    Settings,
     /// A channel or direct message.
     Channel(Uuid),
     /// A page, of the workspace or of a project.

@@ -712,8 +712,8 @@ impl Render for PagePane {
                     .px(px(20.))
                     .py(px(6.))
                     .text_size(px(13.))
-                    .bg(style::hex(0xebfbee))
-                    .text_color(style::hex(0x2b8a3e))
+                    .bg(style::lease_mine().0)
+                    .text_color(style::lease_mine().1)
                     .child("✎ You are editing. Others see your text live and can't edit until you stop for 30 s. Autosaves.")
                     .into_any_element(),
             )

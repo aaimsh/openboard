@@ -11,11 +11,13 @@ use std::sync::Arc;
 use gpui_kit::{AppContext, Entity, HeadlessAppContext, base::Root, px, size};
 use ob_app::state::nav::{Tab, View};
 use ob_app::state::overlay::Overlay;
+use ob_app::state::settings::{Accent, Appearance, Layout};
 use ob_app::state::ui::Ui;
 use ob_app::views::auth::{AuthView, Step};
 use ob_app::views::shell::Shell;
 use ob_client::calls::Call;
 use ob_client::fixtures::*;
+use ob_client::query::DoneWindow;
 use ob_client::store::{Cmd, Conn, Update};
 use ob_sdk::auth::{InviteInfo, InviteProjectInfo, ResetInfo};
 use ob_shared::chat::person_mention;
@@ -621,4 +623,38 @@ fn move_page() {
         |_| {},
         |call| matches!(call, Call::DocMentions { .. }).then(|| serde_json::json!([])),
     );
+}
+
+// --- M6: Settings, light and dark, Display options, List ---
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn settings_screen() {
+    shoot("m6-settings", View::Settings, None);
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn board_in_dark() {
+    shoot_with("m6-board-dark", View::Project { id: uid(WEB), tab: Tab::Board }, None, |ui| {
+        ui.settings.appearance = Appearance::Dark;
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn task_sheet_in_dark_with_teal() {
+    shoot_with("m6-task-dark", View::Project { id: uid(WEB), tab: Tab::Board }, Some(Overlay::Task(uid(13))), |ui| {
+        ui.settings.appearance = Appearance::Dark;
+        ui.settings.accent = Accent::Teal;
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn board_as_a_list() {
+    shoot_with("m6-list", View::Project { id: uid(WEB), tab: Tab::Board }, None, |ui| {
+        ui.settings.layout = Layout::List;
+        ui.settings.done_window = DoneWindow::Month;
+    });
 }

@@ -71,7 +71,7 @@ fn available(c: &Command, snap: &Snapshot, view: View) -> bool {
     if name.starts_with("New Project") {
         return query::my_role(snap) != Some(WorkspaceRole::Guest);
     }
-    if matches!(name, "Board" | "Docs" | "Archive" | "Labels and Modules" | "Members & Access") {
+    if matches!(name, "Board" | "Docs" | "Archive" | "Labels and Modules" | "Members & Access" | "Kanban or List") {
         return project.is_some();
     }
     if name == "New Page" {

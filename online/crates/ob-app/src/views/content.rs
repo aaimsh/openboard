@@ -117,6 +117,7 @@ pub fn view(shell: &mut Shell, view: View, cx: &mut Context<Shell>) -> AnyElemen
         | View::Invites
         | View::Audit
         | View::Account
+        | View::Settings
         | View::Channel(_)
         | View::Doc(_) => page(
             "Not found",

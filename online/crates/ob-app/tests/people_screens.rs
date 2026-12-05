@@ -115,7 +115,7 @@ fn the_person_at_the_bottom_of_the_sidebar_opens_their_account() {
     assert_eq!(s.view(), View::Account);
     assert_eq!(call_of(&mut s).1, Call::Sessions);
     s.press(&format!("{SECONDARY}-1"));
-    s.press(&format!("{SECONDARY}-,"));
+    s.press(&format!("alt-{SECONDARY}-u"));
     assert_eq!(s.view(), View::Account, "Account… has a shortcut too");
 }
 
@@ -335,7 +335,7 @@ fn a_long_audit_line_wraps_rather_than_being_cut() {
 #[test]
 fn the_account_screen_renames_changes_the_password_and_signs_out_sessions() {
     let mut s = open(MEMBER, world(MEMBER), View::Home);
-    s.press(&format!("{SECONDARY}-,"));
+    s.press(&format!("alt-{SECONDARY}-u"));
     let (call, what) = call_of(&mut s);
     assert_eq!(what, Call::Sessions);
     let (this, other) = (uid(70), uid(71));

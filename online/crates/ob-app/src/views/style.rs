@@ -1,54 +1,172 @@
-//! The look, from the prototype: neutral window greys, an indigo accent, the bundled font, and
-//! the small shared pieces (buttons, chips, avatars, type and priority marks). User text inside
-//! them goes through the text wrappers.
+//! The look, from the prototype: neutral window greys (light, or the prototype's dark ones), an
+//! accent (indigo, the prototype's, unless Settings picks another), the bundled font, and the small
+//! shared pieces (buttons, chips, avatars, type and priority marks). User text inside them goes
+//! through the text wrappers.
+use std::cell::Cell;
+
 use gpui_kit::{
-    AnyElement, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful, Styled,
-    TestSupportExt as _, div, prelude::FluentBuilder as _, px, rgb,
+    AnyElement, App, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful, Styled,
+    TestSupportExt as _, Window, WindowAppearance, div, prelude::FluentBuilder as _, px, rgb,
 };
 use ob_shared::model::{Priority, TaskKind};
 use ob_shared::records::PersonRecord;
 
+use crate::state::settings::{Accent, Settings};
 use crate::text::label;
 
 pub fn hex(v: u32) -> Hsla {
     rgb(v).into()
 }
 
+thread_local! {
+    /// Dark or light, and the accent, for everything drawn on this thread (the window's).
+    static LOOK: Cell<(bool, Accent)> = const { Cell::new((false, Accent::Indigo)) };
+}
+
+/// The look last given to the kit's theme, which belongs to the app (not to a thread).
+struct KitLook(bool, Accent);
+impl gpui_kit::Global for KitLook {}
+
+/// Draws dark or light, with `accent`, from now on.
+pub fn set_look(dark: bool, accent: Accent) {
+    LOOK.with(|l| l.set((dark, accent)));
+}
+
+pub fn is_dark() -> bool {
+    LOOK.with(|l| l.get().0)
+}
+
+pub fn accent_choice() -> Accent {
+    LOOK.with(|l| l.get().1)
+}
+
+/// Whether the system draws this window dark.
+pub fn system_dark(window: &Window) -> bool {
+    matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark)
+}
+
+/// Takes the settings' appearance and accent: the app's colors, and the kit's fields with them.
+/// Cheap when nothing changed, so every frame may call it.
+pub fn apply_look(settings: &Settings, window: &Window, cx: &mut App) {
+    let dark = settings.appearance.dark(system_dark(window));
+    set_look(dark, settings.accent);
+    if cx.try_global::<KitLook>().is_some_and(|k| (k.0, k.1) == (dark, settings.accent)) {
+        return;
+    }
+    cx.set_global(KitLook(dark, settings.accent));
+    use gpui_kit::component::theme::{Theme, ThemeMode};
+    let mode = if dark { ThemeMode::Dark } else { ThemeMode::Light };
+    if Theme::global(cx).mode != mode {
+        Theme::change(mode, None, cx);
+    }
+    Theme::update(cx, |t| {
+        t.background = bg();
+        t.popover = bg();
+        t.foreground = ink();
+        t.muted_foreground = mute();
+        t.border = line();
+        t.input = line();
+        t.ring = accent();
+        t.primary = accent();
+    });
+}
+
+fn pick(light: u32, dark: u32) -> Hsla {
+    hex(if is_dark() { dark } else { light })
+}
+
+/// `a` moved toward `b` by `t` (0 is `a`, 1 is `b`), channel by channel.
+fn mix(a: u32, b: u32, t: f32) -> u32 {
+    let channel = |shift: u32| {
+        let (x, y) = (((a >> shift) & 0xff) as f32, ((b >> shift) & 0xff) as f32);
+        ((x + (y - x) * t).round() as u32).min(255) << shift
+    };
+    channel(16) | channel(8) | channel(0)
+}
+
 pub fn bg() -> Hsla {
-    hex(0xffffff)
+    pick(0xffffff, 0x1c1c1f)
 }
 pub fn side() -> Hsla {
-    hex(0xf3f3f5)
+    pick(0xf3f3f5, 0x232327)
 }
 pub fn panel() -> Hsla {
-    hex(0xfafafb)
+    pick(0xfafafb, 0x26262a)
 }
 pub fn ink() -> Hsla {
-    hex(0x18181b)
+    pick(0x18181b, 0xececf1)
 }
 pub fn mute() -> Hsla {
-    hex(0x6b6b76)
+    pick(0x6b6b76, 0x9d9da8)
 }
 pub fn faint() -> Hsla {
-    hex(0xa1a1aa)
+    pick(0xa1a1aa, 0x6b6b74)
 }
 pub fn line() -> Hsla {
-    hex(0xe4e4e8)
+    pick(0xe4e4e8, 0x36363c)
 }
 pub fn hover() -> Hsla {
-    hex(0xe9e9ee)
+    pick(0xe9e9ee, 0x303036)
 }
-pub fn selected() -> Hsla {
-    hex(0xe2e1fb)
+
+/// An accent's color, the same in light and dark.
+pub fn accent_rgb(a: Accent) -> u32 {
+    match a {
+        Accent::Indigo => 0x5b54e8,
+        Accent::Blue => 0x1c7ed6,
+        Accent::Purple => 0x9c36b5,
+        Accent::Pink => 0xd6336c,
+        Accent::Red => 0xe03131,
+        Accent::Orange => 0xe8590c,
+        Accent::Green => 0x2f9e44,
+        Accent::Teal => 0x0c8599,
+        Accent::Graphite => 0x868e96,
+    }
 }
+
 pub fn accent() -> Hsla {
-    hex(0x5b54e8)
+    hex(accent_rgb(accent_choice()))
 }
+
+/// A selected row's background: the accent, faint (the prototype's `--sel` for indigo).
+pub fn selected() -> Hsla {
+    match accent_choice() {
+        Accent::Indigo => pick(0xe2e1fb, 0x35345a),
+        a => pick(mix(accent_rgb(a), 0xffffff, 0.82), mix(accent_rgb(a), 0x1c1c1f, 0.63)),
+    }
+}
+
+/// Text in the accent on a light or dark ground: links, mentions (the prototype's `--acc-ink`).
+pub fn accent_ink() -> Hsla {
+    match accent_choice() {
+        Accent::Indigo => pick(0x4a43d4, 0xa5a1ff),
+        a => pick(mix(accent_rgb(a), 0x000000, 0.15), mix(accent_rgb(a), 0xffffff, 0.45)),
+    }
+}
+
 pub fn red() -> Hsla {
     hex(0xe03131)
 }
 pub fn warn() -> Hsla {
     hex(0xd9480f)
+}
+pub fn ok() -> Hsla {
+    hex(0x2f9e44)
+}
+
+/// The connection banner: its background and text.
+pub fn banner() -> (Hsla, Hsla) {
+    if is_dark() { (hex(0x3b2410), hex(0xffd8a8)) } else { (warn().opacity(0.12), warn()) }
+}
+
+/// A message that mentions the reader (the prototype's `.msg.mine-m`).
+pub fn mentions_me_bg() -> Hsla {
+    pick(0xfff8f0, 0x2e2418)
+}
+
+/// "You are editing": its background and text (the prototype's `.lease.mine`).
+pub fn lease_mine() -> (Hsla, Hsla) {
+    (pick(0xebfbee, 0x1d3323), pick(0x2b8a3e, 0x8ce99a))
 }
 
 /// A project or label color by its stored name.

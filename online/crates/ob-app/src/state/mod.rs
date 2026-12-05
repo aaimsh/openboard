@@ -3,4 +3,5 @@
 pub mod nav;
 pub mod overlay;
 pub mod prefs;
+pub mod settings;
 pub mod ui;

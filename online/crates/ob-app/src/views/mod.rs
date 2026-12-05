@@ -13,6 +13,7 @@ pub mod palette;
 pub mod people;
 pub mod project;
 pub mod select;
+pub mod settings;
 pub mod shell;
 pub mod sidebar;
 pub mod style;

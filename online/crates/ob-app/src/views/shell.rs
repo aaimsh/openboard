@@ -28,7 +28,7 @@ use super::palette::Palette;
 use super::people::AccountInputs;
 use super::style::{self, Look, button};
 use super::task_sheet::TaskSheet;
-use super::{chat_sheets, content, docs, people, project, sidebar};
+use super::{chat_sheets, content, docs, people, project, settings, sidebar};
 use crate::state::nav::{Tab, View};
 use crate::state::overlay::Overlay;
 use crate::state::ui::Ui;
@@ -52,6 +52,8 @@ pub enum Dropdown {
     /// Who to add to the open project, and as what.
     AddPerson,
     AddRole,
+    /// The board's Display options: layout, what cards show, density, done lanes.
+    Display,
 }
 
 impl Dropdown {
@@ -776,8 +778,8 @@ impl Shell {
                 .gap_2()
                 .px_4()
                 .py_2()
-                .bg(style::warn().opacity(0.12))
-                .text_color(style::warn())
+                .bg(style::banner().0)
+                .text_color(style::banner().1)
                 .text_size(px(13.))
                 .child(text)
                 .into_any_element(),
@@ -837,6 +839,9 @@ pub fn sheet_frame(width: f32) -> gpui_kit::Div {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Light or dark and the accent follow Settings (and the system, for System).
+        let settings = self.ui.read(cx).settings.clone();
+        style::apply_look(&settings, window, cx);
         // Shortcuts reach the shell through focus. It takes the keys when it first shows (the
         // sign-in field that had them is gone), when nothing has them, and when they are on what
         // holds the shell; an overlay opened now focuses its field after this. A field focused a
@@ -851,6 +856,8 @@ impl Render for Shell {
             // A focused field that goes away (its view left, its dialog closed) hands the keys
             // back to the shell.
             cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)).detach();
+            // System appearance follows the computer's light or dark switch while the app runs.
+            cx.observe_window_appearance(window, |_, _, cx| cx.notify()).detach();
             // What the window shows counts as read only while it is the active window.
             cx.observe_window_activation(window, |this, window, cx| {
                 let active = window.is_window_active();
@@ -876,6 +883,7 @@ impl Render for Shell {
                 View::Invites => people::invites(self, cx),
                 View::Audit => people::audit(self, cx),
                 View::Account => people::account(self, window, cx),
+                View::Settings => settings::view(self, cx),
                 View::Channel(_) => match self.chat.clone() {
                     Some(pane) => pane.into_any_element(),
                     None => div().into_any_element(),
@@ -924,6 +932,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &GoInvites, _, cx| this.go_staff(View::Invites, cx)))
             .on_action(cx.listener(|this, _: &GoAudit, _, cx| this.go_staff(View::Audit, cx)))
             .on_action(cx.listener(|this, _: &ShowAccount, _, cx| this.go(View::Account, cx)))
+            .on_action(cx.listener(|this, _: &ShowSettings, _, cx| this.go(View::Settings, cx)))
+            .on_action(cx.listener(|this, _: &ToggleLayout, _, cx| this.toggle_layout(cx)))
             .on_action(cx.listener(|this, _: &TogglePin, _, cx| match this.current_task(cx) {
                 Some(t) => this.toggle_pin(t, cx),
                 None => this.toast("Open a work item to pin it.", cx),

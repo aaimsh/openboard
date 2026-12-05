@@ -572,7 +572,7 @@ impl ChannelPane {
             .px(px(8.))
             .py(px(6.))
             .rounded(px(8.))
-            .when(mentions_me, |d| d.bg(style::hex(0xfff8f0)))
+            .when(mentions_me, |d| d.bg(style::mentions_me_bg()))
             .when(!mentions_me, |d| d.hover(|s| s.bg(style::panel())))
             .child(avatar)
             .child(div().flex_1().min_w(px(0.)).flex().flex_col().gap(px(2.)).child(line).child(body))

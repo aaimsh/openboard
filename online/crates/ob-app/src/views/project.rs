@@ -2,14 +2,14 @@
 //! "before or after" the card under the pointer and asks for a move by anchors, never by index
 //! (design rule 4).
 use gpui_kit::{
-    AnyElement, AppContext, Context, DragMoveEvent, ElementId, Entity, InteractiveElement, IntoElement, ParentElement,
-    Render, StatefulInteractiveElement, Styled, TestSupportExt as _, Window, component::input::InputState, div,
-    prelude::FluentBuilder as _, px,
+    Anchor, AnyElement, AppContext, Context, DragMoveEvent, ElementId, Entity, InteractiveElement, IntoElement,
+    ParentElement, Render, StatefulInteractiveElement, Styled, TestSupportExt as _, Window, anchored,
+    component::input::InputState, deferred, div, prelude::FluentBuilder as _, px,
 };
 use ob_client::ops::Op;
 use ob_client::query::{self, AssigneeFilter, Filter};
 use ob_shared::access::Level;
-use ob_shared::model::{Priority, Visibility};
+use ob_shared::model::{Priority, TaskStatus, Visibility};
 use ob_shared::records::{Snapshot, TaskRecord};
 use uuid::Uuid;
 
@@ -18,6 +18,7 @@ use super::shell::{Dropdown, Shell};
 use super::style::{self, Look, button, row};
 use crate::state::nav::{Tab, View};
 use crate::state::overlay::Overlay;
+use crate::state::settings::{CardFields, Density, Layout, Settings};
 use crate::text::{field, label};
 
 #[derive(Clone)]
@@ -179,7 +180,7 @@ fn filter_options(snap: &Snapshot, project: Uuid, which: Dropdown, current: &Fil
                 ));
             }
         }
-        Dropdown::Role(_) | Dropdown::ProjectRole(_) | Dropdown::AddPerson | Dropdown::AddRole => {}
+        Dropdown::Role(_) | Dropdown::ProjectRole(_) | Dropdown::AddPerson | Dropdown::AddRole | Dropdown::Display => {}
         Dropdown::Priority => {
             out.push(("opt-priority-any".into(), "Any priority".into(), Filter { priority: None, ..current.clone() }));
             for p in Priority::ALL.iter().rev() {
@@ -195,11 +196,12 @@ fn filter_options(snap: &Snapshot, project: Uuid, which: Dropdown, current: &Fil
 }
 
 fn filter_bar(
-    shell: &Shell,
+    shell: &mut Shell,
     snap: &Snapshot,
     project: Uuid,
     f: &Filter,
     editable: bool,
+    layout: Layout,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let assignee = match f.assignee {
@@ -211,14 +213,12 @@ fn filter_bar(
     let label_text = f.label.and_then(|l| snap.labels.get(&l)).map(|l| l.name.clone()).unwrap_or("Label".into());
     let module_text = f.module.and_then(|m| snap.modules.get(&m)).map(|m| m.name.clone()).unwrap_or("Module".into());
     let priority_text = f.priority.map(|p| p.display().to_string()).unwrap_or("Priority".into());
+    let display_open = shell.dropdown == Some(Dropdown::Display);
     let dropdown = shell.dropdown.filter(|d| d.is_filter()).map(|which| {
         let options = filter_options(snap, project, which, f);
-        div()
+        let list = div()
             .id("dropdown")
             .test_support()
-            .absolute()
-            .top(px(36.))
-            .left(px(20.))
             .w(px(240.))
             .max_h(px(320.))
             .overflow_y_scroll()
@@ -240,7 +240,9 @@ fn filter_bar(
                         });
                     },
                 ))
-            }))
+            }));
+        // Drawn after the board, so it is over the cards and takes the clicks.
+        div().absolute().top(px(36.)).left(px(20.)).child(deferred(anchored().child(list)).with_priority(1))
     });
     div()
         .relative()
@@ -264,9 +266,96 @@ fn filter_bar(
                 },
             )))
         })
-        .child(style::note(if editable { "Drag cards between lanes." } else { "View only: cards can't be dragged." }))
+        .when(layout == Layout::Kanban, |d| {
+            d.child(style::note(if editable {
+                "Drag cards between lanes."
+            } else {
+                "View only: cards can't be dragged."
+            }))
+        })
+        .child(div().flex_1())
+        .child(super::settings::display_button(display_open, cx))
         .when_some(dropdown, |d, dd| d.child(dd))
+        .when(display_open, |d| {
+            let menu = super::settings::display_menu(shell, cx);
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(40.))
+                    .right(px(20.))
+                    .child(deferred(anchored().anchor(Anchor::TopRight).child(menu)).with_priority(1)),
+            )
+        })
         .into_any_element()
+}
+
+/// A work item's chips as the settings show them: priority, labels, due date, module (and
+/// "notes" on a card). Each has an id, so the screen tests see which show.
+fn chips(
+    snap: &Snapshot,
+    t: &TaskRecord,
+    today: chrono::NaiveDate,
+    show: CardFields,
+    max_labels: usize,
+) -> Vec<AnyElement> {
+    let id = t.id;
+    let mut out = Vec::new();
+    if show.priority && t.priority != Priority::NoPriority {
+        let (pri, pri_color) = style::priority_mark(t.priority);
+        out.push(
+            style::chip()
+                .id(ElementId::Name(format!("card-priority-{id}").into()))
+                .test_support()
+                .text_color(pri_color)
+                .child(pri)
+                .into_any_element(),
+        );
+    }
+    let labels: Vec<AnyElement> = t
+        .label_ids
+        .iter()
+        .filter_map(|l| snap.labels.get(l))
+        .take(max_labels)
+        .map(|l| {
+            style::chip()
+                .child(div().size(px(7.)).rounded_full().bg(style::named(&l.color)))
+                .child(label(l.name.clone()))
+                .into_any_element()
+        })
+        .collect();
+    if show.labels && !labels.is_empty() {
+        out.push(
+            div()
+                .id(ElementId::Name(format!("card-labels-{id}").into()))
+                .test_support()
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .children(labels)
+                .into_any_element(),
+        );
+    }
+    if let (true, Some(due)) = (show.due_date, t.due_date) {
+        let overdue = query::is_overdue(snap, t, today);
+        out.push(
+            style::chip()
+                .id(ElementId::Name(format!("card-due-{id}").into()))
+                .test_support()
+                .when(overdue, |c| c.text_color(style::red()))
+                .child(style::short_date(due))
+                .into_any_element(),
+        );
+    }
+    if let (true, Some(m)) = (show.module, t.module_id.and_then(|m| snap.modules.get(&m))) {
+        out.push(
+            style::chip()
+                .id(ElementId::Name(format!("card-module-{id}").into()))
+                .test_support()
+                .child(div().max_w(px(140.)).overflow_hidden().child(label(m.name.clone())))
+                .into_any_element(),
+        );
+    }
+    out
 }
 
 fn card(
@@ -275,58 +364,59 @@ fn card(
     today: chrono::NaiveDate,
     editable: bool,
     lane: Uuid,
+    settings: &Settings,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let id = t.id;
-    let overdue = query::is_overdue(snap, t, today);
-    let (pri, pri_color) = style::priority_mark(t.priority);
+    let show = settings.card;
+    let compact = settings.density == Density::Compact;
     let shell = cx.entity();
-    let labels: Vec<AnyElement> = t
-        .label_ids
-        .iter()
-        .filter_map(|l| snap.labels.get(l))
-        .map(|l| {
-            style::chip()
-                .child(div().size(px(7.)).rounded_full().bg(style::named(&l.color)))
-                .child(label(l.name.clone()))
-                .into_any_element()
-        })
-        .collect();
+    let chips = chips(snap, t, today, show, usize::MAX);
+    let assignee = t.assignee_id.and_then(|a| snap.people.get(&a));
     let el = div()
         .id(ElementId::Name(format!("card-{id}").into()))
         .test_support()
-        .p_2()
+        .when(compact, |d| d.px(px(8.)).py(px(5.)).gap(px(2.)))
+        .when(!compact, |d| d.p_2().gap_1())
         .flex()
         .flex_col()
-        .gap_1()
         .rounded(px(8.))
         .border_1()
         .border_color(style::line())
         .bg(style::bg())
         .cursor_pointer()
         .hover(|s| s.border_color(style::faint()))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(style::kind_mark(t.kind))
-                .child(div().flex_1().text_size(px(11.)).text_color(style::faint()).child(query::task_ref(snap, t)))
-                .when_some(t.assignee_id.and_then(|a| snap.people.get(&a)), |d, p| d.child(style::avatar(p, 20.))),
-        )
+        .when(show.type_and_id || assignee.is_some(), |d| {
+            d.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .when(show.type_and_id, |d| {
+                        d.child(style::kind_mark(t.kind)).child(
+                            div()
+                                .id(ElementId::Name(format!("card-ref-{id}").into()))
+                                .test_support()
+                                .text_size(px(11.))
+                                .text_color(style::faint())
+                                .child(query::task_ref(snap, t)),
+                        )
+                    })
+                    .child(div().flex_1())
+                    .when_some(assignee, |d, p| d.child(style::avatar(p, 20.))),
+            )
+        })
         .child(div().text_size(px(13.)).overflow_hidden().child(label(t.title.clone())))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_1()
-                .when(t.priority != Priority::NoPriority, |d| d.child(style::chip().text_color(pri_color).child(pri)))
-                .children(labels)
-                .when_some(t.due_date, |d, due| {
-                    d.child(style::chip().when(overdue, |c| c.text_color(style::red())).child(style::short_date(due)))
-                })
-                .when(!t.notes.is_empty(), |d| d.child(style::chip().child("notes"))),
-        )
+        .when(!chips.is_empty() || !t.notes.is_empty(), |d| {
+            d.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(chips)
+                    .when(!t.notes.is_empty(), |d| d.child(style::chip().child("notes"))),
+            )
+        })
         .on_click(cx.listener(move |this, _, _, cx| this.open(Overlay::Task(id), cx)));
     if !editable {
         return el.into_any_element();
@@ -378,14 +468,67 @@ pub fn anchors(
 
 fn board(shell: &mut Shell, snap: &Snapshot, project: Uuid, editable: bool, cx: &mut Context<Shell>) -> AnyElement {
     let today = shell.today(cx);
-    let filter = shell.ui.read(cx).filter(project);
-    let bar = filter_bar(shell, snap, project, &filter, editable, cx);
-    let lanes = query::board(snap, project, &filter, None);
+    let ui = shell.ui.read(cx);
+    let filter = ui.filter(project);
+    let settings = ui.settings.clone();
+    let since = settings.done_window.since(ui.now());
+    let bar = filter_bar(shell, snap, project, &filter, editable, settings.layout, cx);
+    let lanes = query::board(snap, project, &filter, since);
+    let body = match settings.layout {
+        Layout::Kanban => kanban(snap, &lanes, today, editable, &settings, cx),
+        Layout::List => list(snap, &lanes, today, editable, &settings, cx),
+    };
+    div().size_full().flex().flex_col().child(bar).child(body).into_any_element()
+}
+
+/// Under a Done lane's work: how much its window hides.
+fn hidden_note(lane: Uuid, hidden: usize, settings: &Settings) -> Option<AnyElement> {
+    (hidden > 0).then(|| {
+        div()
+            .id(ElementId::Name(format!("done-hidden-{lane}").into()))
+            .test_support()
+            .px_1()
+            .text_size(px(11.))
+            .text_color(style::faint())
+            .child(crate::state::settings::hidden_note(hidden, settings.done_window))
+            .into_any_element()
+    })
+}
+
+/// A lane's name, its status when the name isn't it, and its count.
+fn lane_title(lane: &ob_shared::records::LaneRecord, n: usize) -> gpui_kit::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_1()
+        .child(
+            div()
+                .min_w(px(0.))
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .text_size(px(13.))
+                .child(label(lane.name.clone())),
+        )
+        .when(lane.name.trim() != lane.status.display(), |d| d.child(style::note(lane.status.display())))
+        .child(style::count(n))
+}
+
+fn kanban(
+    snap: &Snapshot,
+    lanes: &[query::LaneView],
+    today: chrono::NaiveDate,
+    editable: bool,
+    settings: &Settings,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let compact = settings.density == Density::Compact;
     let lane_views: Vec<AnyElement> = lanes
         .iter()
+        .filter(|lv| settings.backlog_column || lv.lane.status != TaskStatus::Backlog)
         .map(|lv| {
             let lane = lv.lane.id;
-            let cards: Vec<AnyElement> = lv.cards.iter().map(|t| card(snap, t, today, editable, lane, cx)).collect();
+            let cards: Vec<AnyElement> =
+                lv.cards.iter().map(|t| card(snap, t, today, editable, lane, settings, cx)).collect();
             div()
                 .id(ElementId::Name(format!("lane-{lane}").into()))
                 .test_support()
@@ -398,25 +541,7 @@ fn board(shell: &mut Shell, snap: &Snapshot, project: Uuid, editable: bool, cx: 
                 .p_2()
                 .rounded(px(10.))
                 .bg(style::panel())
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_1()
-                        .child(
-                            div()
-                                .min_w(px(0.))
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .text_size(px(13.))
-                                .child(label(lv.lane.name.clone())),
-                        )
-                        .when(lv.lane.name.trim() != lv.lane.status.display(), |d| {
-                            d.child(style::note(lv.lane.status.display()))
-                        })
-                        .child(div().flex_1())
-                        .child(style::count(lv.total)),
-                )
+                .child(lane_title(lv.lane, lv.total).child(div().flex_1()))
                 .when(editable, |d| {
                     d.on_drop(cx.listener(move |this, dragged: &DraggedCard, _, cx| this.drop_card(lane, dragged, cx)))
                         .drag_over::<DraggedCard>(|s, _, _, _| s.bg(style::selected()))
@@ -430,8 +555,10 @@ fn board(shell: &mut Shell, snap: &Snapshot, project: Uuid, editable: bool, cx: 
                         .overflow_y_scroll()
                         .flex()
                         .flex_col()
-                        .gap_2()
-                        .children(cards),
+                        .when(compact, |d| d.gap_1())
+                        .when(!compact, |d| d.gap_2())
+                        .children(cards)
+                        .when_some(hidden_note(lane, lv.hidden, settings), |d, n| d.child(n)),
                 )
                 .when(editable, |d| {
                     d.child(
@@ -443,23 +570,116 @@ fn board(shell: &mut Shell, snap: &Snapshot, project: Uuid, editable: bool, cx: 
         })
         .collect();
     div()
-        .size_full()
+        .id("board")
+        .test_support()
+        .flex_1()
+        .min_h(px(0.))
+        .overflow_x_scroll()
+        .flex()
+        .gap_3()
+        .px_5()
+        .pb_4()
+        .children(lane_views)
+        .into_any_element()
+}
+
+/// The List layout: a section per lane (the backlog too), a row per work item (the Mac app's
+/// `ListLayoutView`).
+fn list(
+    snap: &Snapshot,
+    lanes: &[query::LaneView],
+    today: chrono::NaiveDate,
+    editable: bool,
+    settings: &Settings,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let compact = settings.density == Density::Compact;
+    let sections: Vec<AnyElement> = lanes
+        .iter()
+        .map(|lv| {
+            let lane = lv.lane.id;
+            let rows: Vec<AnyElement> = lv.cards.iter().map(|t| list_row(snap, t, today, settings, cx)).collect();
+            let empty = rows.is_empty();
+            div()
+                .id(ElementId::Name(format!("list-section-{lane}").into()))
+                .test_support()
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .child(
+                    lane_title(lv.lane, lv.cards.len())
+                        .py_1()
+                        .border_b_1()
+                        .border_color(style::line())
+                        .child(div().flex_1())
+                        .when(editable, |d| {
+                            d.child(
+                                button(ElementId::Name(format!("add-{lane}").into()), "+", Look::Ghost, true)
+                                    .on_click(cx.listener(move |this, _, _, cx| this.new_task(Some(lane), cx))),
+                            )
+                        }),
+                )
+                .when(empty && lv.hidden == 0, |d| d.child(style::note("No work items.").px_2().py_1()))
+                .children(rows)
+                .when_some(hidden_note(lane, lv.hidden, settings), |d, n| d.child(n))
+                .when(compact, |d| d.mb_1())
+                .into_any_element()
+        })
+        .collect();
+    div()
+        .id("list")
+        .test_support()
+        .flex_1()
+        .min_h(px(0.))
+        .overflow_y_scroll()
+        .px_5()
+        .pb_4()
         .flex()
         .flex_col()
-        .child(bar)
+        .gap_4()
+        .children(sections)
+        .into_any_element()
+}
+
+/// One work item in the List layout: type and id, title, then module, labels, due date and
+/// priority as the settings show them, and who it is assigned to.
+fn list_row(
+    snap: &Snapshot,
+    t: &TaskRecord,
+    today: chrono::NaiveDate,
+    settings: &Settings,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let id = t.id;
+    let show = settings.card;
+    let done = query::status(snap, t) == TaskStatus::Done;
+    style::row(ElementId::Name(format!("list-row-{id}").into()), false)
+        .when(settings.density == Density::Compact, |d| d.min_h(px(24.)))
+        .when(settings.density == Density::Comfortable, |d| d.min_h(px(32.)))
+        .when(show.type_and_id, |d| {
+            d.child(style::kind_mark(t.kind)).child(
+                div()
+                    .id(ElementId::Name(format!("card-ref-{id}").into()))
+                    .test_support()
+                    .flex_none()
+                    .min_w(px(56.))
+                    .text_size(px(12.))
+                    .text_color(style::faint())
+                    .child(query::task_ref(snap, t)),
+            )
+        })
         .child(
             div()
-                .id("board")
-                .test_support()
-                .flex_1()
-                .min_h(px(0.))
-                .overflow_x_scroll()
-                .flex()
-                .gap_3()
-                .px_5()
-                .pb_4()
-                .children(lane_views),
+                .flex_shrink(1.)
+                .min_w(px(0.))
+                .overflow_hidden()
+                .when(done, |d| d.text_color(style::mute()))
+                .child(label(t.title.clone())),
         )
+        .child(div().flex_1())
+        .children(chips(snap, t, today, show, 2))
+        .when_some(t.assignee_id.and_then(|a| snap.people.get(&a)), |d, p| d.child(style::avatar(p, 20.)))
+        .on_click(cx.listener(move |this, _, _, cx| this.open(Overlay::Task(id), cx)))
         .into_any_element()
 }
 

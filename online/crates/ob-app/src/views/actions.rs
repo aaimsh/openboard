@@ -23,6 +23,8 @@ gpui_kit::actions!(
         GoInvites,
         GoAudit,
         ShowAccount,
+        ShowSettings,
+        ToggleLayout,
         TogglePin,
         ArchiveTask,
         NewChannel,
@@ -91,7 +93,8 @@ macro_rules! cmd {
 }
 
 pub const COMMANDS: &[Command] = &[
-    cmd!("Account…", "secondary-,", App, ShowAccount, true),
+    cmd!("Settings…", "secondary-,", App, ShowSettings, true),
+    cmd!("Account…", "alt-secondary-u", App, ShowAccount, true),
     cmd!("Sign Out", "secondary-shift-o", App, SignOut, true),
     cmd!("Quit OpenBoard Online", "secondary-q", App, Quit, false),
     cmd!("New Work Item…", "secondary-n", File, NewTask, true),
@@ -112,6 +115,7 @@ pub const COMMANDS: &[Command] = &[
     cmd!("Archive", "alt-secondary-3", View, ShowArchive, true),
     cmd!("Labels and Modules", "alt-secondary-4", View, ShowLabels, true),
     cmd!("Members & Access", "alt-secondary-5", View, ShowAccess, true),
+    cmd!("Kanban or List", "alt-secondary-l", View, ToggleLayout, true),
     cmd!("Close", "escape", View, CloseOverlay, false),
     cmd!("Pin or Unpin Work Item", "secondary-shift-p", WorkItem, TogglePin, true),
     cmd!("Archive or Restore Work Item", "secondary-shift-a", WorkItem, ArchiveTask, true),

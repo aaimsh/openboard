@@ -2,6 +2,7 @@
 //! board filters and the toasts. No GPUI here, so its rules are tested as plain functions; the
 //! views hold it in an entity and re-render when it changes.
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use ob_client::calls::{
@@ -18,8 +19,9 @@ use serde::de::DeserializeOwned;
 use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
-use super::nav::View;
+use super::nav::{Tab, View};
 use super::overlay::{Overlay, Overlays};
+use super::settings::{Launch, Settings};
 
 /// How long a toast stays.
 pub const TOAST_FOR: Duration = Duration::seconds(5);
@@ -89,6 +91,14 @@ pub struct Ui {
     restoring: Option<(OpId, Uuid)>,
     /// Page conflicts waiting for the person to pick.
     conflicts: Vec<Conflict>,
+    /// How the app looks and works on this computer (Settings, the Display options).
+    pub settings: Settings,
+    /// Where the settings are kept; `None` keeps nothing (tests).
+    settings_dir: Option<PathBuf>,
+    /// The workspace has arrived once, and the view to open at launch was picked.
+    launched: bool,
+    /// The time, when a test fixes it (the done window counts back from it).
+    pub now: Option<DateTime<Utc>>,
 }
 
 /// A page save that conflicted: both texts, until the person settles it.
@@ -135,6 +145,47 @@ impl Ui {
         Self::default()
     }
 
+    /// A window with this computer's settings, kept in `dir`.
+    pub fn with_settings(settings: Settings, dir: Option<PathBuf>) -> Self {
+        Self { settings, settings_dir: dir, ..Self::default() }
+    }
+
+    /// Changes the settings and keeps them on this computer.
+    pub fn set_settings(&mut self, change: impl FnOnce(&mut Settings)) {
+        let before = self.settings.clone();
+        change(&mut self.settings);
+        if self.settings != before
+            && let Some(dir) = &self.settings_dir
+        {
+            let _ = self.settings.save_to(dir);
+        }
+    }
+
+    /// Now, or the time a test fixed.
+    pub fn now(&self) -> DateTime<Utc> {
+        self.now.unwrap_or_else(Utc::now)
+    }
+
+    /// The first time the workspace arrives: the last viewed project, if the person asked for it
+    /// at launch and can still see it.
+    fn open_at_launch(&mut self, now: DateTime<Utc>) {
+        if self.launched {
+            return;
+        }
+        let Some(snap) = self.store.shown() else { return };
+        self.launched = true;
+        let last = self.settings.last_project.filter(|p| {
+            snap.projects.get(p).is_some_and(|x| x.archived_at.is_none())
+                && ob_client::query::level(snap, *p) > ob_shared::access::Level::None
+        });
+        if self.settings.launch == Launch::LastProject
+            && self.view == View::Home
+            && let Some(id) = last
+        {
+            self.go_at(View::Project { id, tab: Tab::Board }, now);
+        }
+    }
+
     /// Where the store's commands go (the live session, or a test's channel).
     pub fn attach(&mut self, cmds: UnboundedSender<Cmd>) {
         self.cmds = Some(cmds);
@@ -167,6 +218,7 @@ impl Ui {
         for cmd in self.store.receive(update, now) {
             self.send(cmd);
         }
+        self.open_at_launch(now);
         self.take_notices(now);
         self.follow_chat(now);
         self.follow_mentions();
@@ -597,6 +649,9 @@ impl Ui {
         let before = self.view();
         self.view = view;
         self.overlays.close();
+        if let View::Project { id, .. } = self.view() {
+            self.set_settings(|s| s.last_project = Some(id));
+        }
         if before != self.view() {
             // Leaving a page: what was typed is saved, then the page is let go.
             if let View::Doc(left) = before {
@@ -832,6 +887,45 @@ mod tests {
             Ok(Cmd::Call { id, call }) => (id, call),
             other => panic!("expected a call, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_last_viewed_project_opens_at_launch_when_asked_and_while_it_can_be_seen() {
+        use crate::state::settings::{Launch, Settings};
+        use ob_client::fixtures::{SECRET, WEB};
+        let launch = |me: u128, launch: Launch, last: u128| {
+            let mut ui = Ui::with_settings(Settings { launch, last_project: Some(uid(last)), ..Settings::new() }, None);
+            ui.receive(Update::Snapshot(Box::new(world(me))), t0());
+            ui.view()
+        };
+        assert_eq!(launch(OWNER, Launch::LastProject, WEB), View::Project { id: uid(WEB), tab: Tab::Board });
+        assert_eq!(launch(OWNER, Launch::Home, WEB), View::Home, "Home unless asked");
+        assert_eq!(launch(GUEST, Launch::LastProject, SECRET), View::Home, "a project they can't see any more");
+        // Only when the workspace first arrives: a reload later leaves the window where it is.
+        let mut ui = Ui::with_settings(
+            Settings { launch: Launch::LastProject, last_project: Some(uid(WEB)), ..Settings::new() },
+            None,
+        );
+        ui.receive(Update::Snapshot(Box::new(world(OWNER))), t0());
+        ui.go(View::Assigned);
+        ui.receive(Update::Snapshot(Box::new(world(OWNER))), t0());
+        assert_eq!(ui.view(), View::Assigned);
+    }
+
+    #[test]
+    fn going_to_a_project_remembers_it_and_settings_are_saved_when_they_change() {
+        use crate::state::settings::Settings;
+        use ob_client::fixtures::WEB;
+        let dir = std::env::temp_dir().join(format!("ob-ui-settings-{}", Uuid::new_v4()));
+        let mut ui = Ui::with_settings(Settings::new(), Some(dir.clone()));
+        ui.receive(Update::Snapshot(Box::new(world(OWNER))), t0());
+        assert!(!dir.join(crate::state::settings::FILE).exists(), "nothing changed, nothing written");
+        ui.go(View::Project { id: uid(WEB), tab: Tab::Archive });
+        assert_eq!(ui.settings.last_project, Some(uid(WEB)));
+        assert_eq!(Settings::load_from(&dir).last_project, Some(uid(WEB)));
+        ui.set_settings(|s| s.backlog_column = false);
+        assert!(!Settings::load_from(&dir).backlog_column);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -2,9 +2,12 @@
 //! a real window, with the workspace fed in the way the live session feeds it. What leaves the
 //! window is read from the command channel the session would read: changes and calls.
 #![allow(dead_code)]
+use std::path::PathBuf;
+
 use gpui_kit::{AnyWindowHandle, AppContext, ElementId, Entity, TestAppContext, px, size, test::TestWindowExt};
 use ob_app::state::nav::{Tab, View};
 use ob_app::state::overlay::Overlay;
+use ob_app::state::settings::Settings;
 use ob_app::state::ui::Ui;
 use ob_app::views::actions;
 use ob_app::views::shell::Shell;
@@ -47,6 +50,22 @@ pub fn open(me: u128, snap: Snapshot, view: View) -> Screen {
 
 /// Like `open`, in a window of `window_size`.
 pub fn open_in(me: u128, snap: Snapshot, view: View, window_size: gpui_kit::Size<gpui_kit::Pixels>) -> Screen {
+    build(me, snap, view, window_size, Settings::new(), None)
+}
+
+/// Like `open`, with these settings, kept in `dir` (`None` keeps them nowhere).
+pub fn open_with_settings(me: u128, snap: Snapshot, view: View, settings: Settings, dir: Option<PathBuf>) -> Screen {
+    build(me, snap, view, size(px(1400.), px(900.)), settings, dir)
+}
+
+fn build(
+    me: u128,
+    snap: Snapshot,
+    view: View,
+    window_size: gpui_kit::Size<gpui_kit::Pixels>,
+    settings: Settings,
+    dir: Option<PathBuf>,
+) -> Screen {
     let mut cx = real_text_cx();
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -54,7 +73,7 @@ pub fn open_in(me: u128, snap: Snapshot, view: View, window_size: gpui_kit::Size
     });
     let (tx, cmds) = unbounded_channel();
     let ui = cx.new(|_| {
-        let mut ui = Ui::new();
+        let mut ui = Ui::with_settings(settings, dir);
         ui.attach(tx);
         ui.today = Some(today());
         ui.server = "https://board.acme.test".into();
@@ -95,6 +114,11 @@ impl Screen {
             .unwrap();
         self.cx.run_until_parked();
         self.cx.update_window(self.window, |_, w, cx| w.render_frame(cx)).unwrap();
+    }
+
+    /// Goes to `view`, as the sidebar or a link would.
+    pub fn go_to(&mut self, view: View) {
+        self.act(move |_, cx, shell| shell.update(cx, |sh, cx| sh.go(view, cx)));
     }
 
     pub fn click(&mut self, target: &str) {

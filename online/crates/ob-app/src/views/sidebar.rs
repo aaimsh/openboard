@@ -2,7 +2,7 @@
 //! after, dimmed), channels and direct messages (unread ones bold, with a count, or an @ count in
 //! red when they mention the person), the workspace's pages (Docs), the owner's and admins'
 //! Workspace section (Members, Invites, Audit log), and the signed-in person with the connection
-//! state, who opens their Account.
+//! state, who opens their Account. Settings is beside the workspace's name.
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
@@ -64,8 +64,8 @@ pub fn presence(online: bool) -> impl IntoElement {
         .size(px(8.))
         .rounded_full()
         .border_1()
-        .border_color(if online { style::hex(0x2f9e44) } else { style::faint() })
-        .when(online, |d| d.bg(style::hex(0x2f9e44)))
+        .border_color(if online { style::ok() } else { style::faint() })
+        .when(online, |d| d.bg(style::ok()))
 }
 
 /// A count of unread messages, or of the ones that mention the person (red, with @).
@@ -168,7 +168,7 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
     }
 
     let (dot, state) = match conn {
-        Conn::Live => (style::hex(0x2f9e44), "Connected"),
+        Conn::Live => (style::ok(), "Connected"),
         Conn::Connecting => (style::faint(), "Connecting"),
         Conn::Offline { .. } => (style::warn(), "Offline"),
         Conn::SignedOut => (style::red(), "Signed out"),
@@ -194,7 +194,13 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .pt_3()
                 .pb_2()
                 .child(style::project_glyph(&workspace, "indigo", 26.))
-                .child(grow_label(workspace).font_weight(gpui_kit::FontWeight::SEMIBOLD)),
+                .child(grow_label(workspace).font_weight(gpui_kit::FontWeight::SEMIBOLD))
+                // How the app looks and works on this computer (also ⌘, and the command bar).
+                .child(
+                    style::button("nav-settings", "Settings", style::Look::Ghost, true)
+                        .when(current == View::Settings, |d| d.bg(style::selected()))
+                        .on_click(cx.listener(|this, _, _, cx| this.go(View::Settings, cx))),
+                ),
         )
         .child(
             div()
