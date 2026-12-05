@@ -1,15 +1,15 @@
 //! The demo workspace of the requirements prototype, so the app can be tried with the same data:
 //! Acme Studio with the sample projects (`samples/sample-data.json`), seven people in every role,
-//! two private projects, two guests, assignees, Arabic tasks, pins, a pending invite, and chat:
-//! channels, direct messages, messages and read marks.
+//! two private projects, two guests, assignees, Arabic tasks, pins, a pending invite, chat
+//! (channels, direct messages, messages and read marks) and pages.
 //!
 //! Everything is made through the API by the person who would do it, so the server's rules apply
 //! on the way. `scripts/try.sh` runs it through `examples/demo.rs`; `ob-server/tests/demo.rs`
-//! checks the result against the prototype. Pages (docs) join here with their milestone.
+//! checks the result against the prototype.
 use std::collections::HashMap;
 
 use chrono::NaiveDate;
-use ob_shared::records::{ChannelRecord, MessageRecord, Snapshot, TaskRecord};
+use ob_shared::records::{ChannelRecord, DocRecord, MessageRecord, Snapshot, TaskRecord};
 use reqwest::Method;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -266,6 +266,102 @@ pub const CHANNELS: &[DemoChannel] = &[
 pub const DMS: &[(&str, &str)] =
     &[("omar", "maya"), ("rami", "lina"), ("maya", "rami"), ("noura", "jonas"), ("jonas", "lina")];
 
+/// A page of the prototype. `key` is its id there (`d-hand`), which names it in these tables: a
+/// page's `parent`, and `@[Title](doc:key)` mentions in pages and messages.
+pub struct DemoPage {
+    pub key: &'static str,
+    /// The project's key; none for a workspace page.
+    pub project: Option<&'static str>,
+    pub parent: Option<&'static str>,
+    pub title: &'static str,
+    pub content: &'static str,
+    /// Who edited it after Maya made it, as its History shows (the prototype names Lina, or Rami
+    /// on WEB; Jonas on HOME, which Lina can't see).
+    pub edited_by: &'static str,
+}
+
+/// The prototype's pages, in its order. Maya makes each with its text up to the last paragraph;
+/// the person who edited it adds that paragraph.
+pub const PAGES: &[DemoPage] = &[
+    DemoPage {
+        key: "d-hand",
+        project: None,
+        parent: None,
+        title: "Team handbook",
+        content: "# Team handbook\n\nHow Acme Studio works. Start with **Onboarding**.\n\n- Boards live per project.\n- Chat in the project channel, not in DMs, so guests can follow along.\n- Docs autosave. One person edits at a time.",
+        edited_by: "lina",
+    },
+    DemoPage {
+        key: "d-onb",
+        project: None,
+        parent: Some("d-hand"),
+        title: "Onboarding",
+        content: "# Onboarding\n\n1. Accept your invite link.\n2. Set a password (at least 10 characters).\n3. Pin the projects you work on.\n\n> Guests see only the projects they were added to.",
+        edited_by: "lina",
+    },
+    DemoPage {
+        key: "d-how",
+        project: None,
+        parent: Some("d-hand"),
+        title: "How we use OpenBoard",
+        content: "## Lanes\n\nBacklog stays first. Done stays last.\n\n## Keys\n\nEvery task has an id like `OB-12`. Paste one in chat and people can find it with ⌘K.\n\n## Mentions\n\nType @ to mention a person, a work item like @OB-12, or a page like @[Release checklist](doc:d-rel). People who can’t see the item get “Hidden work item” with no title.",
+        edited_by: "lina",
+    },
+    DemoPage {
+        key: "d-ar",
+        project: None,
+        parent: None,
+        title: "دليل الكتابة بالعربية",
+        content: "# دليل الكتابة بالعربية\n\nهذه الصفحة تختبر **اتجاه النص** في كل فقرة على حدة.\n\n- اكتب الأرقام هكذا: ١٢٣ أو 123، كلاهما صحيح.\n- المعرّفات مثل WEB-12 والروابط مثل https://example.com/ar تبقى بترتيبها اللاتيني.\n- التشكيل: مَرْحَبًا بِكُمْ — ولام ألف: لا، لأن.\n\nThis paragraph is English, so it reads left to right, even though the page title is Arabic.\n\n> اقتباس: الشريط يظهر على اليمين في الفقرة العربية.\n\n```\ncode blocks stay left to right\n```",
+        edited_by: "lina",
+    },
+    DemoPage {
+        key: "d-rel",
+        project: Some("OB"),
+        parent: None,
+        title: "Release checklist",
+        content: "# Release checklist\n\n- [ ] Bump version\n- [ ] Run `cargo test --locked`\n- [ ] Notarise the Mac build\n- [ ] Post in #ob\n\nBlocked by @OB-7. See @[Architecture notes](doc:d-arch).",
+        edited_by: "lina",
+    },
+    DemoPage {
+        key: "d-arch",
+        project: Some("OB"),
+        parent: None,
+        title: "Architecture notes",
+        content: "# Architecture notes\n\nThe server decides. The client keeps a copy of what you may see.\n\nEvents are an ordered log with a per-workspace sequence number.",
+        edited_by: "lina",
+    },
+    DemoPage {
+        key: "d-content",
+        project: Some("WEB"),
+        parent: None,
+        title: "Content plan",
+        content: "# Content plan\n\n| Page | Owner |\n|---|---|\n| About | Rami |\n| Contact | Lina |\n\nShip the English site first, then Arabic.",
+        edited_by: "rami",
+    },
+    DemoPage {
+        key: "d-about-ar",
+        project: Some("WEB"),
+        parent: Some("d-content"),
+        title: "صفحة من نحن — مسودة",
+        content: "# من نحن\n\nنحن استوديو صغير يصمّم مواقع وتطبيقات منذ عام ٢٠٢٠.\n\nعملنا مع أكثر من 40 عميلاً، منهم مشروع WEB-12 الذي فاز بجائزة.\n\nللتواصل: https://example.com/ar/contact",
+        edited_by: "rami",
+    },
+    DemoPage {
+        key: "d-budget",
+        project: Some("HOME"),
+        parent: None,
+        title: "Kitchen budget",
+        content: "# Kitchen budget\n\n- Counters: 3 quotes pending (HOME-4)\n- Tiles: زليج from the Fez supplier\n- Total cap: 18,000",
+        edited_by: "jonas",
+    },
+];
+
+/// The text a page was made with: everything before its last paragraph.
+pub fn first_draft(content: &str) -> &str {
+    content.rsplit_once("\n\n").map_or(content, |(before, _)| before)
+}
+
 /// A message of the prototype. `channel` is a channel's name (a project's is its key in lower
 /// case) or `a/b` for the direct message between `a` and `b`. In `body`, `@name` mentions a
 /// person by the tables' short name and `@[Title](doc:...)` a page.
@@ -482,7 +578,8 @@ pub async fn fill(server: &str, setup_token: &str, sample: &str, today: NaiveDat
             .map_err(failed(&format!("pinning {reference}")))?;
     }
 
-    chat(ws, &people, &snapshot).await?;
+    let pages = pages(ws, &people, &index).await?;
+    chat(ws, &people, &pages, &snapshot).await?;
 
     // An invite nobody has used yet: Omar's, for a guest who may read HOME.
     let body = json!({ "role": "guest", "projects": [{ "project_id": index.project("HOME")?, "role": "viewer" }] });
@@ -500,8 +597,50 @@ pub async fn fill(server: &str, setup_token: &str, sample: &str, today: NaiveDat
     Ok(Filled::Made)
 }
 
+/// The pages: Maya makes each, in the prototype's order and each after the one made before it in
+/// the same place, from its first draft; once all exist (pages mention pages made after them),
+/// the person who edited it saves its whole text. Returns the pages' ids by key.
+async fn pages(
+    ws: Uuid,
+    people: &HashMap<&str, (Client, Uuid)>,
+    index: &Index<'_>,
+) -> Result<HashMap<&'static str, Uuid>, String> {
+    let maya = &people["maya"].0;
+    let mut made: HashMap<&'static str, Uuid> = HashMap::new();
+    let mut last: HashMap<(Option<&str>, Option<&str>), Uuid> = HashMap::new();
+    for page in PAGES {
+        let project = page.project.map(|key| index.project(key)).transpose()?;
+        let parent = page.parent.map(|key| made.get(key).copied().ok_or(format!("no page {key}"))).transpose()?;
+        let after = last.get(&(page.project, page.parent)).copied();
+        let body = json!({
+            "project_id": project, "parent_id": parent, "after": after, "title": page.title,
+            "content": first_draft(page.content),
+        });
+        let record: DocRecord = maya
+            .post(&format!("/workspaces/{ws}/docs"), &body)
+            .await
+            .map_err(failed(&format!("making the page {}", page.title)))?;
+        made.insert(page.key, record.id);
+        last.insert((page.project, page.parent), record.id);
+    }
+    for page in PAGES {
+        let body = json!({ "base_version": 1, "content": written(page.content, people, &made)? });
+        let _: DocRecord = people[page.edited_by]
+            .0
+            .put(&format!("/docs/{}/content", made[page.key]), &body)
+            .await
+            .map_err(failed(&format!("{} editing the page {}", page.edited_by, page.title)))?;
+    }
+    Ok(made)
+}
+
 /// The channels, direct messages, messages and read marks, made by the people who would.
-async fn chat(ws: Uuid, people: &HashMap<&str, (Client, Uuid)>, snapshot: &Snapshot) -> Result<(), String> {
+async fn chat(
+    ws: Uuid,
+    people: &HashMap<&str, (Client, Uuid)>,
+    pages: &HashMap<&str, Uuid>,
+    snapshot: &Snapshot,
+) -> Result<(), String> {
     let mut channels: HashMap<String, Uuid> = HashMap::new();
     // Each project's channel comes with it, named after its key.
     for c in snapshot.channels.values() {
@@ -536,12 +675,13 @@ async fn chat(ws: Uuid, people: &HashMap<&str, (Client, Uuid)>, snapshot: &Snaps
         let client = &people.get(message.by).ok_or_else(|| format!("no {}", message.by))?.0;
         let first = if message.first.is_empty() { message.body } else { message.first };
         let record: MessageRecord = client
-            .post(&format!("/channels/{channel}/messages"), &json!({ "body": written(first, people) }))
+            .post(&format!("/channels/{channel}/messages"), &json!({ "body": written(first, people, pages)? }))
             .await
             .map_err(failed(&format!("posting message {i}")))?;
         if !message.first.is_empty() {
+            let body = json!({ "body": written(message.body, people, pages)? });
             let _: MessageRecord = client
-                .patch(&format!("/messages/{}", record.id), &json!({ "body": written(message.body, people) }))
+                .patch(&format!("/messages/{}", record.id), &body)
                 .await
                 .map_err(failed(&format!("editing message {i}")))?;
         }
@@ -572,9 +712,9 @@ fn channel_id(channels: &HashMap<String, Uuid>, name: &str) -> Result<Uuid, Stri
     channels.get(&key).copied().ok_or_else(|| format!("no channel {name}"))
 }
 
-/// A message as stored: `@name` as a mention of that person; a page's mention as its title, until
-/// pages exist.
-fn written(body: &str, people: &HashMap<&str, (Client, Uuid)>) -> String {
+/// A message or page as stored: `@name` as a mention of that person, `@[Title](doc:key)` as a
+/// mention of the page made for that key.
+fn written(body: &str, people: &HashMap<&str, (Client, Uuid)>, pages: &HashMap<&str, Uuid>) -> Result<String, String> {
     let mut out = String::with_capacity(body.len());
     let mut rest = body;
     while let Some(at) = rest.find('@') {
@@ -582,9 +722,10 @@ fn written(body: &str, people: &HashMap<&str, (Client, Uuid)>) -> String {
         let after = &rest[at + 1..];
         if let Some(page) = after.strip_prefix('[')
             && let Some((title, tail)) = page.split_once("](doc:")
-            && let Some((_, tail)) = tail.split_once(')')
+            && let Some((key, tail)) = tail.split_once(')')
         {
-            out.push_str(title);
+            let id = pages.get(key).ok_or_else(|| format!("no page {key} for a mention"))?;
+            out.push_str(&ob_shared::chat::doc_mention(*id, title));
             rest = tail;
             continue;
         }
@@ -603,7 +744,7 @@ fn written(body: &str, people: &HashMap<&str, (Client, Uuid)>) -> String {
         }
     }
     out.push_str(rest);
-    out
+    Ok(out)
 }
 
 /// Who can sign in, for the terminal.
@@ -736,16 +877,61 @@ mod tests {
     }
 
     #[test]
-    fn messages_name_people_by_mention_and_pages_by_title_until_pages_exist() {
+    fn messages_and_pages_name_people_and_pages_by_mention() {
         let client = Client::new("http://localhost:1");
         let people: HashMap<&str, (Client, Uuid)> =
             PEOPLE.iter().enumerate().map(|(i, p)| (p.key, (client.clone(), Uuid::from_u128(i as u128 + 1)))).collect();
+        let pages: HashMap<&str, Uuid> = HashMap::from([("d-rel", Uuid::from_u128(50))]);
         let maya = ob_shared::chat::person_mention(Uuid::from_u128(1), "Maya Chen");
         let lina = ob_shared::chat::person_mention(Uuid::from_u128(3), "Lina Saleh");
-        assert_eq!(written("@maya can you look", &people), format!("{maya} can you look"));
-        assert_eq!(written("يا @lina", &people), format!("يا {lina}"));
-        assert_eq!(written("@WEB-14 and mail@maya.test", &people), "@WEB-14 and mail@maya.test");
-        assert_eq!(written("steps in @[Release checklist](doc:d-rel).", &people), "steps in Release checklist.");
-        assert_eq!(written("@mayan @", &people), "@mayan @", "only whole names");
+        let w = |body: &str| written(body, &people, &pages).unwrap();
+        assert_eq!(w("@maya can you look"), format!("{maya} can you look"));
+        assert_eq!(w("يا @lina"), format!("يا {lina}"));
+        assert_eq!(w("@WEB-14 and mail@maya.test"), "@WEB-14 and mail@maya.test");
+        let page = ob_shared::chat::doc_mention(Uuid::from_u128(50), "Release checklist");
+        assert_eq!(w("steps in @[Release checklist](doc:d-rel)."), format!("steps in {page}."));
+        assert_eq!(w("@mayan @"), "@mayan @", "only whole names");
+        assert!(written("see @[Gone](doc:d-gone)", &people, &pages).is_err(), "a page the tables don't have");
+    }
+
+    #[test]
+    fn pages_name_real_pages_people_and_projects() {
+        let keys: Vec<&str> = PAGES.iter().map(|p| p.key).collect();
+        for (i, page) in PAGES.iter().enumerate() {
+            // A parent is made before the pages under it, in the same place.
+            if let Some(parent) = page.parent {
+                let at = keys.iter().position(|k| *k == parent).unwrap_or_else(|| panic!("{parent}"));
+                assert!(at < i, "{} comes before {}", parent, page.key);
+                assert_eq!(PAGES[at].project, page.project, "{} is under a page of its own place", page.key);
+            }
+            // Every page a text mentions is one of these.
+            for text in PAGES.iter().map(|p| p.content).chain(MESSAGES.iter().map(|m| m.body)) {
+                for (_, tail) in text.match_indices("](doc:").map(|(at, _)| text.split_at(at + 6)) {
+                    let key = &tail[..tail.find(')').unwrap()];
+                    assert!(keys.contains(&key), "{key}");
+                }
+            }
+            // The person who edited it may edit it: a member for a workspace page, someone with
+            // edit rights on the project for a project's page.
+            let editor = PEOPLE.iter().find(|p| p.key == page.edited_by).unwrap();
+            match page.project {
+                None => assert_ne!(editor.role, "guest", "{}", page.key),
+                Some(key) => {
+                    let role = editor.projects.iter().find(|(k, _)| *k == key).map(|(_, r)| *r);
+                    let admin = matches!(editor.role, "owner" | "admin");
+                    assert!(
+                        admin || matches!(role, Some("editor" | "manager")),
+                        "{} can't edit {}",
+                        editor.name,
+                        page.key
+                    );
+                }
+            }
+            // The first draft is a real start of the text, and the edit adds to it.
+            let draft = first_draft(page.content);
+            assert!(page.content.starts_with(draft) && draft.len() < page.content.len(), "{}", page.key);
+        }
+        assert_eq!(first_draft("# A\n\nB\n\nC"), "# A\n\nB");
+        assert_eq!(first_draft("one"), "one");
     }
 }

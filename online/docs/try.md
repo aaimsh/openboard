@@ -48,6 +48,12 @@ messages in order, with Markdown, mentions of people and work items, Arabic, and
 message. Each person has the prototype's unread messages, except those before a message of their
 own (posting reads what came before). Messages carry the time the demo was made.
 
+And its nine pages: in the workspace, the Team handbook with Onboarding and How we use OpenBoard
+under it, and an Arabic page; in OB, the Release checklist and Architecture notes; in WEB, the
+Content plan (a table) with an Arabic About draft under it; in HOME, the Kitchen budget. Maya made
+each, and Lina (Rami on WEB, Jonas on HOME) added its last paragraph, so each page's History has
+two versions. Messages and pages that mention a page link to it.
+
 The server makes all of it through its own API, as the person who would do it
 (`crates/ob-sdk/src/demo.rs`); `crates/ob-server/tests/demo.rs` checks it against the prototype.
 
@@ -70,7 +76,7 @@ As Maya (or Omar, the admin):
   Open a window for the new person, `online/scripts/try.sh open sara@client.test` (any new
   email), choose "I have an invite or reset link", paste, Continue, and join. The join screen
   says who invited them and to which projects; they see only those.
-- A project's Members & Access tab (Cmd-Option-4 on it): add the guest to another project or
+- A project's Members & Access tab (Cmd-Option-5 on it): add the guest to another project or
   change their role; their window follows within a second or two.
 - Assign them a work item: it shows under Assigned to me (Cmd-2) in their window.
 - Deactivate them: their window goes back to sign-in and says why; their open work items are

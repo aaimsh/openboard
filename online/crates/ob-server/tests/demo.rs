@@ -1,5 +1,5 @@
 //! The demo workspace `scripts/try.sh` makes (`ob_sdk::demo`): the requirements prototype's people,
-//! access, assignees, Arabic tasks, pins and chat, made through the API. The expected values are
+//! access, assignees, Arabic tasks, pins, chat and pages, made through the API. The expected values are
 //! copied from the prototype (`prototype/data.js`), not from the demo's own tables.
 mod common;
 
@@ -9,9 +9,9 @@ use chrono::NaiveDate;
 use common::TestServer;
 use ob_sdk::demo::{self, Filled, PASSWORD};
 use ob_sdk::{Client, SdkError};
-use ob_shared::chat::person_mention;
+use ob_shared::chat::{doc_mention, person_mention};
 use ob_shared::model::{ChannelKind, Priority, ProjectRole, TaskKind, Visibility, WorkspaceRole};
-use ob_shared::records::{ChannelRecord, MessageRecord, Snapshot, TaskRecord};
+use ob_shared::records::{ChannelRecord, DocRecord, MessageRecord, RevisionRecord, Snapshot, TaskRecord};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -126,6 +126,33 @@ impl Seen {
     fn unread(&self, channel: &str) -> (i64, usize) {
         let r = &self.s.reads[&self.channel(channel).id];
         (r.unread, r.mentions.len())
+    }
+
+    fn page(&self, title: &str) -> &DocRecord {
+        self.s.docs.values().find(|d| d.title == title).unwrap_or_else(|| panic!("no page {title}"))
+    }
+
+    /// The pages of a place (`None`: the workspace) as a tree: (depth, title), in order.
+    fn page_tree(&self, project: Option<&str>) -> Vec<(usize, String)> {
+        let project = project.map(|key| self.project(key));
+        fn under(
+            s: &Snapshot,
+            project: Option<Uuid>,
+            parent: Option<Uuid>,
+            depth: usize,
+            out: &mut Vec<(usize, String)>,
+        ) {
+            let mut here: Vec<&DocRecord> =
+                s.docs.values().filter(|d| d.project_id == project && d.parent_id == parent).collect();
+            here.sort_by(|a, b| a.position.cmp(&b.position));
+            for d in here {
+                out.push((depth, d.title.clone()));
+                under(s, project, Some(d.id), depth + 1, out);
+            }
+        }
+        let mut out = Vec::new();
+        under(&self.s, project, None, 0, &mut out);
+        out
     }
 
     async fn search(&self, q: &str) -> Vec<String> {
@@ -445,4 +472,144 @@ async fn the_demo_workspace_has_the_prototypes_chat() {
     assert_eq!(lina.unread("general"), (0, 0), "her status note came after Omar's reminder");
     let omar = Seen::sign_in(&server, "omar@acme.test").await;
     assert_eq!(omar.unread("general"), (1, 0));
+}
+
+/// The prototype's pages (`prototype/data.js`, `s.docs`), with `{d-rel}` and `{d-arch}` where its
+/// text mentions those pages.
+const PROTOTYPE_PAGES: &[(&str, Option<&str>, Option<&str>, &str)] = &[
+    (
+        "Team handbook",
+        None,
+        None,
+        "# Team handbook\n\nHow Acme Studio works. Start with **Onboarding**.\n\n- Boards live per project.\n- Chat in the project channel, not in DMs, so guests can follow along.\n- Docs autosave. One person edits at a time.",
+    ),
+    (
+        "Onboarding",
+        None,
+        Some("Team handbook"),
+        "# Onboarding\n\n1. Accept your invite link.\n2. Set a password (at least 10 characters).\n3. Pin the projects you work on.\n\n> Guests see only the projects they were added to.",
+    ),
+    (
+        "How we use OpenBoard",
+        None,
+        Some("Team handbook"),
+        "## Lanes\n\nBacklog stays first. Done stays last.\n\n## Keys\n\nEvery task has an id like `OB-12`. Paste one in chat and people can find it with ⌘K.\n\n## Mentions\n\nType @ to mention a person, a work item like @OB-12, or a page like {d-rel}. People who can’t see the item get “Hidden work item” with no title.",
+    ),
+    (
+        "دليل الكتابة بالعربية",
+        None,
+        None,
+        "# دليل الكتابة بالعربية\n\nهذه الصفحة تختبر **اتجاه النص** في كل فقرة على حدة.\n\n- اكتب الأرقام هكذا: ١٢٣ أو 123، كلاهما صحيح.\n- المعرّفات مثل WEB-12 والروابط مثل https://example.com/ar تبقى بترتيبها اللاتيني.\n- التشكيل: مَرْحَبًا بِكُمْ — ولام ألف: لا، لأن.\n\nThis paragraph is English, so it reads left to right, even though the page title is Arabic.\n\n> اقتباس: الشريط يظهر على اليمين في الفقرة العربية.\n\n```\ncode blocks stay left to right\n```",
+    ),
+    (
+        "Release checklist",
+        Some("OB"),
+        None,
+        "# Release checklist\n\n- [ ] Bump version\n- [ ] Run `cargo test --locked`\n- [ ] Notarise the Mac build\n- [ ] Post in #ob\n\nBlocked by @OB-7. See {d-arch}.",
+    ),
+    (
+        "Architecture notes",
+        Some("OB"),
+        None,
+        "# Architecture notes\n\nThe server decides. The client keeps a copy of what you may see.\n\nEvents are an ordered log with a per-workspace sequence number.",
+    ),
+    (
+        "Content plan",
+        Some("WEB"),
+        None,
+        "# Content plan\n\n| Page | Owner |\n|---|---|\n| About | Rami |\n| Contact | Lina |\n\nShip the English site first, then Arabic.",
+    ),
+    (
+        "صفحة من نحن — مسودة",
+        Some("WEB"),
+        Some("Content plan"),
+        "# من نحن\n\nنحن استوديو صغير يصمّم مواقع وتطبيقات منذ عام ٢٠٢٠.\n\nعملنا مع أكثر من 40 عميلاً، منهم مشروع WEB-12 الذي فاز بجائزة.\n\nللتواصل: https://example.com/ar/contact",
+    ),
+    (
+        "Kitchen budget",
+        Some("HOME"),
+        None,
+        "# Kitchen budget\n\n- Counters: 3 quotes pending (HOME-4)\n- Tiles: زليج from the Fez supplier\n- Total cap: 18,000",
+    ),
+];
+
+#[tokio::test]
+async fn the_demo_workspace_has_the_prototypes_pages() {
+    let server = TestServer::start().await;
+    demo::fill(&server.base, &server.setup_token, SAMPLE, day("2026-12-05")).await.unwrap();
+    let maya = Seen::sign_in(&server, "maya@acme.test").await;
+    assert_eq!(maya.s.docs.len(), 9);
+
+    // The prototype's tree: the handbook with two pages under it and the Arabic page in the
+    // workspace; two pages in OB, the content plan with the Arabic About draft under it in WEB, the
+    // kitchen budget in HOME.
+    let tree = |project: Option<&str>| -> Vec<(usize, String)> { maya.page_tree(project) };
+    let t = |depth: usize, title: &str| (depth, title.to_string());
+    assert_eq!(
+        tree(None),
+        [t(0, "Team handbook"), t(1, "Onboarding"), t(1, "How we use OpenBoard"), t(0, "دليل الكتابة بالعربية")]
+    );
+    assert_eq!(tree(Some("OB")), [t(0, "Release checklist"), t(0, "Architecture notes")]);
+    assert_eq!(tree(Some("WEB")), [t(0, "Content plan"), t(1, "صفحة من نحن — مسودة")]);
+    assert_eq!(tree(Some("HOME")), [t(0, "Kitchen budget")]);
+
+    // Their text is the prototype's, its page mentions naming the real pages.
+    let mention = |title: &str| doc_mention(maya.page(title).id, title);
+    for (title, project, parent, text) in PROTOTYPE_PAGES {
+        let page = maya.page(title);
+        let expected =
+            text.replace("{d-rel}", &mention("Release checklist")).replace("{d-arch}", &mention("Architecture notes"));
+        assert_eq!(page.content, expected, "{title}");
+        assert_eq!(page.project_id, project.map(|k| maya.project(k)), "{title}");
+        assert_eq!(page.parent_id, parent.map(|p| maya.page(p).id), "{title}");
+        assert!(page.archived_at.is_none());
+    }
+
+    // History: made by Maya, then edited by Lina (Rami on WEB; Jonas on HOME, which Lina can't
+    // see). Restoring the first revision would give back the text before its last paragraph.
+    for (title, project, _, _) in PROTOTYPE_PAGES {
+        let page = maya.page(title);
+        let revisions: Vec<RevisionRecord> = maya.client.get(&format!("/docs/{}/revisions", page.id)).await.unwrap();
+        let who: Vec<(String, Option<&str>)> =
+            revisions.iter().map(|r| (format!("{:?}", r.note).to_lowercase(), maya.person(r.actor_id))).collect();
+        let editor = match project {
+            Some("WEB") => "Rami Kassem",
+            Some("HOME") => "Jonas Weber",
+            _ => "Lina Saleh",
+        };
+        assert_eq!(who, [("edited".to_string(), Some(editor)), ("created".to_string(), Some("Maya Chen"))], "{title}");
+        assert_eq!(page.version, 2, "{title}");
+        assert_eq!(page.created_by, Some(maya.person_id("Maya Chen")));
+        assert_eq!(page.updated_by, Some(maya.person_id(editor)));
+        let first = &revisions[1].content;
+        assert!(page.content.starts_with(first.as_str()) && first.len() < page.content.len(), "{title}");
+    }
+
+    // The messages that mention pages name the real ones.
+    let general = maya.messages("general").await;
+    assert!(general[6].body.ends_with(&format!("Launch steps are in {}.", mention("Release checklist"))));
+    let web = maya.messages("web").await;
+    let moved = web.iter().find(|m| m.body.starts_with("Moved @WEB-14 to review.")).expect("Rami's note");
+    assert_eq!(moved.body, format!("Moved @WEB-14 to review. Draft: {}", mention("صفحة من نحن — مسودة")));
+
+    // Who sees which: members see the workspace's pages and their projects'; guests only their
+    // projects' pages.
+    let titles = |seen: &Seen| -> BTreeSet<String> { seen.s.docs.values().map(|d| d.title.clone()).collect() };
+    let lina = Seen::sign_in(&server, "lina@acme.test").await;
+    assert!(!titles(&lina).contains("Kitchen budget"), "Lina isn't on HOME");
+    assert_eq!(titles(&lina).len(), 8);
+    let rami = Seen::sign_in(&server, "rami@contractor.test").await;
+    assert_eq!(titles(&rami), BTreeSet::from(["Content plan".to_string(), "صفحة من نحن — مسودة".to_string()]));
+    let noura = Seen::sign_in(&server, "noura@client.test").await;
+    assert_eq!(titles(&noura), BTreeSet::from(["Kitchen budget".to_string()]));
+
+    // Search finds pages by their words, Arabic ones too.
+    for (q, title) in
+        [("budget", "Kitchen budget"), ("الكتابة", "دليل الكتابة بالعربية"), ("استوديو", "صفحة من نحن — مسودة")]
+    {
+        let found: Value =
+            maya.client.get(&format!("/workspaces/{}/search?q={}", maya.ws, urlencode(q))).await.unwrap();
+        let pages: Vec<&str> = found["docs"].as_array().unwrap().iter().map(|d| d["title"].as_str().unwrap()).collect();
+        assert_eq!(pages, [title], "{q}");
+    }
 }

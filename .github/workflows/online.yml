@@ -171,6 +171,19 @@ jobs:
           found=$(curl -fsS -G -H "authorization: Bearer $token" --data-urlencode "q=ترجمة" "$api/workspaces/$ws/search" |
             jq -r '[.tasks[].number] | join(",")')
           [ "$found" = 14 ]
+          found=$(curl -fsS -G -H "authorization: Bearer $token" --data-urlencode "q=الكتابة" "$api/workspaces/$ws/search" |
+            jq -r '[.docs[].title] | join(",")')
+          [ "$found" = "دليل الكتابة بالعربية" ]
+          # The prototype's pages: all nine for the owner, a guest only their project's.
+          pages() {
+            [ "$(login "$1")" = 200 ]
+            token=$(jq -r .token "$OB_TRY_DIR/login.json")
+            ws=$(jq -r '.workspaces[0].id' "$OB_TRY_DIR/login.json")
+            curl -fsS -H "authorization: Bearer $token" "$api/workspaces/$ws/snapshot" | jq -r '.docs | length'
+          }
+          [ "$(pages maya@acme.test)" = 9 ]
+          [ "$(pages rami@contractor.test)" = 2 ]
+          [ "$(pages noura@client.test)" = 1 ]
       - name: Stop, start again with the data kept, reset
         run: |
           scripts/try.sh stop
