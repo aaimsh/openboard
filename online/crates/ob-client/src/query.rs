@@ -1,11 +1,11 @@
 //! What the screens show, computed from the shown snapshot. Pure functions, so the rules behind
 //! each screen (what counts as overdue, who can be assigned, what search finds) are tested here.
-use chrono::{Days, NaiveDate};
+use chrono::{DateTime, Days, NaiveDate, Utc};
 use ob_shared::access::{Level, Person, ProjectFacts, project_level};
 use ob_shared::fold::fold;
-use ob_shared::model::{Priority, TaskStatus, WorkspaceRole};
+use ob_shared::model::{Priority, ProjectRole, TaskStatus, Visibility, WorkspaceRole};
 use ob_shared::records::{
-    LabelRecord, LaneRecord, ModuleRecord, PersonRecord, PinRecord, ProjectRecord, Snapshot, TaskRecord,
+    InviteRecord, LabelRecord, LaneRecord, ModuleRecord, PersonRecord, PinRecord, ProjectRecord, Snapshot, TaskRecord,
 };
 use ob_shared::search::score::{MAX_OTHER_RESULTS, TaskText, module_matches, project_matches, query_words, score_task};
 use uuid::Uuid;
@@ -26,6 +26,18 @@ pub fn level_of(snap: &Snapshot, person: Uuid, project: Uuid) -> Level {
     project_level(
         Person { role: p.role, deactivated: p.deactivated, project_role },
         ProjectFacts { visibility: proj.visibility, archived: proj.archived_at.is_some() },
+    )
+}
+
+/// The level without an archive's cap: what someone may do once the project is unarchived.
+/// Archiving doesn't take anyone's work items away; losing this level does.
+pub fn lasting_level_of(snap: &Snapshot, person: Uuid, project: Uuid) -> Level {
+    let (Some(p), Some(proj)) = (snap.people.get(&person), snap.projects.get(&project)) else { return Level::None };
+    let project_role =
+        snap.project_members.iter().find(|m| m.project_id == project && m.user_id == person).map(|m| m.role);
+    project_level(
+        Person { role: p.role, deactivated: p.deactivated, project_role },
+        ProjectFacts { visibility: proj.visibility, archived: false },
     )
 }
 
@@ -320,4 +332,112 @@ pub fn search<'a>(snap: &'a Snapshot, query: &str, task_limit: usize) -> SearchR
 /// Initials for an avatar: the first letter of the first two words.
 pub fn initials(name: &str) -> String {
     name.split_whitespace().filter_map(|w| w.chars().next()).take(2).collect()
+}
+
+// --- Members and access (M3) ---
+
+/// Everyone this person can see, by name: the Members screen's rows.
+pub fn members(snap: &Snapshot) -> Vec<&PersonRecord> {
+    let mut v: Vec<&PersonRecord> = snap.people.values().collect();
+    v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
+    v
+}
+
+/// People who are not deactivated.
+pub fn active_count(snap: &Snapshot) -> usize {
+    snap.people.values().filter(|p| !p.deactivated).count()
+}
+
+/// The projects (not archived) someone can see, in sidebar order, as far as this person knows.
+pub fn projects_of(snap: &Snapshot, person: Uuid) -> Vec<&ProjectRecord> {
+    let mut v: Vec<&ProjectRecord> = snap
+        .projects
+        .values()
+        .filter(|p| p.archived_at.is_none() && level_of(snap, person, p.id) > Level::None)
+        .collect();
+    by_position(&mut v, |p| &p.position);
+    v
+}
+
+/// Invites that still work, newest first.
+pub fn open_invites(snap: &Snapshot, now: DateTime<Utc>) -> Vec<&InviteRecord> {
+    let mut v: Vec<&InviteRecord> = snap.invites.values().filter(|i| i.is_open(now)).collect();
+    v.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(a.id.cmp(&b.id)));
+    v
+}
+
+/// Why someone has the level they have in a project (the access tab's "Why" column).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    Deactivated,
+    Owner,
+    Admin,
+    ProjectRole,
+    GuestNotAdded,
+    OpenProject,
+    MemberNotAdded,
+}
+
+impl Why {
+    pub fn text(self) -> &'static str {
+        match self {
+            Why::Deactivated => "Deactivated",
+            Why::Owner => "Workspace owner",
+            Why::Admin => "Workspace admin",
+            Why::ProjectRole => "Project role",
+            Why::GuestNotAdded => "Guest, not added",
+            Why::OpenProject => "Member, open project",
+            Why::MemberNotAdded => "Member, not added",
+        }
+    }
+}
+
+/// One person in a project's access tab.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AccessRow<'a> {
+    pub person: &'a PersonRecord,
+    pub why: Why,
+    /// Their row in the project's member list.
+    pub role: Option<ProjectRole>,
+    pub level: Level,
+}
+
+/// Everyone this person can see, with what they can do in `project` and why.
+pub fn access_rows(snap: &Snapshot, project: Uuid) -> Vec<AccessRow<'_>> {
+    let open = snap.projects.get(&project).is_some_and(|p| p.visibility == Visibility::Open);
+    members(snap)
+        .into_iter()
+        .map(|person| {
+            let role = project_role(snap, project, person.id);
+            let why = if person.deactivated {
+                Why::Deactivated
+            } else if person.role == WorkspaceRole::Owner {
+                Why::Owner
+            } else if person.role == WorkspaceRole::Admin {
+                Why::Admin
+            } else if role.is_some() {
+                Why::ProjectRole
+            } else if person.role == WorkspaceRole::Guest {
+                Why::GuestNotAdded
+            } else if open {
+                Why::OpenProject
+            } else {
+                Why::MemberNotAdded
+            };
+            AccessRow { person, why, role, level: level_of(snap, person.id, project) }
+        })
+        .collect()
+}
+
+pub fn project_role(snap: &Snapshot, project: Uuid, person: Uuid) -> Option<ProjectRole> {
+    snap.project_members.iter().find(|m| m.project_id == project && m.user_id == person).map(|m| m.role)
+}
+
+/// Who can be added to a project: active, not in it yet, and not the owner or an admin (they
+/// manage every project already).
+pub fn addable(snap: &Snapshot, project: Uuid) -> Vec<&PersonRecord> {
+    members(snap)
+        .into_iter()
+        .filter(|p| !p.deactivated && !p.role.is_staff() && project_role(snap, project, p.id).is_none())
+        .collect()
 }

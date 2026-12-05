@@ -10,16 +10,19 @@ pub enum Tab {
     Board,
     Archive,
     LabelsAndModules,
+    /// Visibility and who can do what, with why.
+    Access,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Board, Tab::Archive, Tab::LabelsAndModules];
+    pub const ALL: [Tab; 4] = [Tab::Board, Tab::Archive, Tab::LabelsAndModules, Tab::Access];
 
     pub fn title(self) -> &'static str {
         match self {
             Tab::Board => "Board",
             Tab::Archive => "Archive",
             Tab::LabelsAndModules => "Labels and modules",
+            Tab::Access => "Members & access",
         }
     }
 }
@@ -34,6 +37,12 @@ pub enum View {
         id: Uuid,
         tab: Tab,
     },
+    /// The owner's and admins' screens.
+    Members,
+    Invites,
+    Audit,
+    /// The signed-in person's name, password and sessions.
+    Account,
     NotFound,
 }
 
@@ -45,10 +54,17 @@ impl View {
         }
     }
 
+    /// The owner's and admins' screens.
+    pub fn staff_only(self) -> bool {
+        matches!(self, View::Members | View::Invites | View::Audit)
+    }
+
     /// The view as it can be shown to this person now.
     pub fn resolve(self, snap: &Snapshot) -> View {
+        let staff = ob_client::query::my_role(snap).is_some_and(|r| r.is_staff());
         match self {
             View::Project { id, .. } if ob_client::query::level(snap, id) == Level::None => View::NotFound,
+            v if v.staff_only() && !staff => View::NotFound,
             other => other,
         }
     }
@@ -69,5 +85,16 @@ mod tests {
         let hidden = View::Project { id: Uuid::from_u128(5), tab: Tab::Board };
         assert_eq!(hidden.resolve(&snap), View::NotFound);
         assert_eq!(View::Home.resolve(&snap), View::Home);
+    }
+
+    #[test]
+    fn members_invites_and_the_audit_log_are_for_the_owner_and_admins() {
+        use ob_client::fixtures::{GUEST, MEMBER, OWNER, world};
+        for view in [View::Members, View::Invites, View::Audit] {
+            assert_eq!(view.resolve(&world(OWNER)), view);
+            assert_eq!(view.resolve(&world(MEMBER)), View::NotFound);
+            assert_eq!(view.resolve(&world(GUEST)), View::NotFound);
+        }
+        assert_eq!(View::Account.resolve(&world(GUEST)), View::Account, "everyone has an account");
     }
 }

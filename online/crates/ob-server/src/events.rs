@@ -64,16 +64,24 @@ impl Events {
 
     /// Writes the events and commits. Returns the new head, if there were events.
     pub async fn commit(self, mut tx: Transaction<'static, Postgres>, state: &AppState) -> ApiResult<Option<i64>> {
+        let written = self.write(&mut tx).await?;
+        tx.commit().await?;
+        written.notify(state);
+        Ok(written.head)
+    }
+
+    /// Writes the events without committing, for a transaction that changes more than one
+    /// workspace. Call [`Written::notify`] once it is committed.
+    pub async fn write(self, tx: &mut Transaction<'static, Postgres>) -> ApiResult<Written> {
         if self.items.is_empty() {
-            tx.commit().await?;
-            return Ok(None);
+            return Ok(Written { ws: self.ws, head: None });
         }
         let n = self.items.len() as i64;
         let head: i64 =
             sqlx::query_scalar("UPDATE workspace SET event_seq = event_seq + $2 WHERE id = $1 RETURNING event_seq")
                 .bind(self.ws)
                 .bind(n)
-                .fetch_one(&mut *tx)
+                .fetch_one(&mut **tx)
                 .await?;
         let first = head - n + 1;
         let mut seqs = Vec::with_capacity(self.items.len());
@@ -101,12 +109,26 @@ impl Events {
         .bind(&scope_ids)
         .bind(&kinds)
         .bind(&datas)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
-        tx.commit().await?;
-        state.hub.committed(self.ws, head);
-        note_committed(head);
-        Ok(Some(head))
+        Ok(Written { ws: self.ws, head: Some(head) })
+    }
+}
+
+/// Events written in a transaction that is not committed yet.
+#[must_use = "notify once the transaction is committed"]
+pub struct Written {
+    ws: Uuid,
+    pub head: Option<i64>,
+}
+
+impl Written {
+    /// Wakes the live connections; call after the commit.
+    pub fn notify(&self, state: &AppState) {
+        if let Some(head) = self.head {
+            state.hub.committed(self.ws, head);
+            note_committed(head);
+        }
     }
 }
 

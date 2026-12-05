@@ -1,4 +1,5 @@
 //! The client's rules, without a server or a window.
+mod members_tests;
 mod query_tests;
 mod store_tests;
 

@@ -4,149 +4,29 @@
 mod common;
 
 use chrono::Duration;
-use common::{open_window, real_text_cx};
-use gpui_kit::{
-    AnyWindowHandle, AppContext, ElementId, Entity, KeyBinding, TestAppContext, base::Root, px, size,
-    test::TestWindowExt,
-};
+use common::real_text_cx;
+use common::screen::*;
+use gpui_kit::{AppContext as _, KeyBinding, px, test::TestWindowExt};
 use ob_app::state::nav::{Tab, View};
 use ob_app::state::overlay::Overlay;
-use ob_app::state::ui::Ui;
 use ob_app::views::actions::{self, COMMANDS, MenuName};
 use ob_app::views::palette::{self, Item};
-use ob_app::views::shell::Shell;
 use ob_client::fixtures::*;
 use ob_client::ops::Op;
-use ob_client::store::{Cmd, Conn, Update};
+use ob_client::store::{Conn, Update};
 use ob_shared::model::Priority;
-use ob_shared::records::Snapshot;
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
-use uuid::Uuid;
 
-const SECONDARY: &str = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
-
-struct Screen {
-    cx: TestAppContext,
-    window: AnyWindowHandle,
-    shell: Entity<Shell>,
-    ui: Entity<Ui>,
-    cmds: UnboundedReceiver<Cmd>,
-}
-
-fn eid(s: &str) -> ElementId {
-    ElementId::Name(s.to_string().into())
-}
-
-fn id(prefix: &str, n: u128) -> String {
-    format!("{prefix}-{}", uid(n))
-}
-
-fn open(me: u128, snap: Snapshot, view: View) -> Screen {
-    let mut cx = real_text_cx();
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        actions::bind_keys(cx);
-    });
-    let (tx, cmds) = unbounded_channel();
-    let ui = cx.new(|_| {
-        let mut ui = Ui::new();
-        ui.attach(tx);
-        ui.today = Some(today());
-        ui.receive(Update::Snapshot(Box::new(snap)), t0());
-        ui.receive(Update::Status(Conn::Live), t0());
-        ui.go(view);
-        ui
-    });
-    let _ = me;
-    let u = ui.clone();
-    let (window, shell) =
-        open_window(&mut cx, size(px(1400.), px(900.)), move |_, cx| cx.new(|cx| Shell::new(u, None, cx)));
-    let window: AnyWindowHandle = window.into();
-    let mut s = Screen { cx, window, shell, ui, cmds };
-    s.act(|w, cx, shell| {
-        let focus = shell.read(cx).focus.clone();
-        w.focus(&focus, cx);
-    });
-    s
-}
-
-fn board(me: u128) -> Screen {
-    open(me, world(me), View::Project { id: uid(WEB), tab: Tab::Board })
-}
-
-impl Screen {
-    /// Runs `f` on the window, then lets the window settle and draws a frame.
-    fn act(&mut self, f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App, &Entity<Shell>)) {
-        let shell = self.shell.clone();
-        self.cx
-            .update_window(self.window, |_, w, cx| {
-                w.render_frame(cx);
-                f(w, cx, &shell);
-            })
-            .unwrap();
-        self.cx.run_until_parked();
-        self.cx.update_window(self.window, |_, w, cx| w.render_frame(cx)).unwrap();
-    }
-
-    fn click(&mut self, target: &str) {
-        let t = target.to_string();
-        self.act(move |w, cx, _| w.click(eid(&t), cx));
-    }
-
-    fn press(&mut self, key: &str) {
-        let k = key.to_string();
-        self.act(move |w, cx, _| w.press(&k, cx));
-    }
-
-    fn type_text(&mut self, text: &str) {
-        let t = text.to_string();
-        self.act(move |w, cx, _| w.input(&t, cx));
-    }
-
-    fn shows(&mut self, target: &str) -> bool {
-        let t = target.to_string();
-        self.cx.update_window(self.window, |_, w, _| w.try_find(eid(&t)).is_some()).unwrap()
-    }
-
-    fn overlay(&mut self) -> Option<Overlay> {
-        self.ui.read_with(&self.cx, |ui, _| ui.overlays.current().cloned())
-    }
-
-    fn shown(&mut self) -> Snapshot {
-        self.ui.read_with(&self.cx, |ui, _| ui.store.shown().cloned().expect("loaded"))
-    }
-
-    fn view(&mut self) -> View {
-        self.ui.read_with(&self.cx, |ui, _| ui.view())
-    }
-
-    fn toasts(&mut self) -> Vec<String> {
-        self.ui.read_with(&self.cx, |ui, _| ui.toasts().iter().map(|t| t.text.clone()).collect())
-    }
-
-    /// The changes sent to the server so far.
-    fn sent(&mut self) -> Vec<Op> {
-        let mut out = vec![];
-        while let Ok(cmd) = self.cmds.try_recv() {
-            if let Cmd::Perform { change, .. } = cmd {
-                out.push(change);
-            }
-        }
-        out
-    }
-
-    fn receive(&mut self, update: Update) {
-        self.ui.update(&mut self.cx, |ui, cx| {
-            ui.receive(update, t0());
-            cx.notify();
-        });
-        self.cx.run_until_parked();
-        self.cx.update_window(self.window, |_, w, cx| w.render_frame(cx)).unwrap();
-    }
-
-    fn lane_of(&mut self, task: u128) -> Uuid {
-        self.shown().tasks[&uid(task)].lane_id
-    }
+#[test]
+fn shortcuts_work_as_soon_as_the_window_opens() {
+    // Nothing has focus when the shell opens (the sign-in field that had it is gone); shortcuts
+    // reach the shell through focus, so it takes it.
+    let mut s = open(OWNER, world(OWNER), View::Home);
+    s.press(&format!("{SECONDARY}-k"));
+    assert_eq!(s.overlay(), Some(Overlay::Palette));
+    s.press("escape");
+    assert_eq!(s.overlay(), None);
+    s.press(&format!("{SECONDARY}-2"));
+    assert_eq!(s.view(), View::Assigned, "focus comes back to the shell when an overlay closes");
 }
 
 #[test]
@@ -414,6 +294,3 @@ fn every_command_has_a_menu_item_a_shortcut_and_a_place_in_the_command_bar() {
         }
     }
 }
-
-#[allow(dead_code)]
-fn _root(_: gpui_kit::WindowHandle<Root>) {}

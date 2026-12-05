@@ -89,6 +89,32 @@ jobs:
             online/target/release/examples/rtl_lab.exe
           if-no-files-found: ignore
 
+  # The guest flow end to end (crates/ob-app/tests/guest_flow.rs): two app windows, the owner's and
+  # a guest's, against the real server and Postgres.
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: online
+          key: e2e
+      - name: GPUI system packages
+        run: scripts/gpui-deps.sh
+      - name: The guest flow through two app windows
+        run: cargo test --locked -p ob-app --test guest_flow -- --ignored
+
   # scripts/try.sh on a Mac, as someone trying the app runs it: Postgres 16 from Homebrew, a build
   # with the Command Line Tools only (no Xcode), the demo workspace, the app opened, then the API
   # as the demo people, a restart that keeps the data, and a reset.

@@ -1,6 +1,7 @@
 //! The sidebar: workspace, search, Home, Assigned to me, Pinned, the projects (archived ones
-//! after, dimmed), and the signed-in person with the connection state. Channels, direct messages
-//! and docs join it in M4 and M5; members and invites in M3.
+//! after, dimmed), the owner's and admins' Workspace section (Members, Invites, Audit log), and
+//! the signed-in person with the connection state, who opens their Account. Channels, direct
+//! messages and docs join it in M4 and M5.
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
@@ -42,6 +43,9 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
     let assigned = query::assigned_to_me(snap).len();
     let pinned = query::pinned(snap).len();
     let guest = query::my_role(snap) == Some(WorkspaceRole::Guest);
+    let staff = query::my_role(snap).is_some_and(WorkspaceRole::is_staff);
+    let active_people = query::active_count(snap);
+    let open_invites = query::open_invites(snap, chrono::Utc::now()).len();
     let workspace = snap.workspace.name.clone();
 
     let nav_item = |id: &'static str, text: &'static str, view: View, n: Option<usize>, cx: &mut Context<Shell>| {
@@ -141,7 +145,13 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
                         )),
                     )
                 }))
-                .children(projects),
+                .children(projects)
+                .when(staff, |d| {
+                    d.child(section("Workspace"))
+                        .child(nav_item("nav-members", "Members", View::Members, Some(active_people), cx))
+                        .child(nav_item("nav-invites", "Invites", View::Invites, Some(open_invites), cx))
+                        .child(nav_item("nav-audit", "Audit log", View::Audit, None, cx))
+                }),
         )
         .child(
             div()
@@ -152,23 +162,41 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .border_t_1()
                 .border_color(style::line())
                 .when_some(me, |d, me| {
-                    d.child(style::avatar(&me, 26.)).child(
+                    // The person opens their Account.
+                    d.child(
                         div()
+                            .id("nav-account")
+                            .test_support()
                             .flex_1()
                             .min_w(px(0.))
                             .flex()
-                            .flex_col()
-                            .child(div().overflow_hidden().child(label(me.name.clone())))
+                            .items_center()
+                            .gap_2()
+                            .p_1()
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .when(current == View::Account, |d| d.bg(style::selected()))
+                            .hover(|s| s.bg(style::hover()))
+                            .child(style::avatar(&me, 26.))
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w(px(0.))
                                     .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .text_size(px(11.))
-                                    .text_color(style::mute())
-                                    .child(div().size(px(7.)).rounded_full().bg(dot))
-                                    .child(format!("{state} · {}", me.role.display())),
-                            ),
+                                    .flex_col()
+                                    .child(div().overflow_hidden().child(label(me.name.clone())))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .text_size(px(11.))
+                                            .text_color(style::mute())
+                                            .child(div().size(px(7.)).rounded_full().bg(dot))
+                                            .child(format!("{state} · {}", me.role.as_str())),
+                                    ),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.go(View::Account, cx))),
                     )
                 })
                 .child(style::button("sign-out", "Sign out", style::Look::Ghost, true).on_click(

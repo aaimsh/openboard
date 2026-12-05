@@ -3,9 +3,10 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use ob_shared::access::check_project_role;
 use ob_shared::model::{ProjectRole, WorkspaceRole};
+use ob_shared::records::InviteRecord;
 use ob_shared::wire::EventKind;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -15,8 +16,9 @@ use crate::audit;
 use crate::auth::{Member, Session};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{Events, Scope};
+use crate::repo;
 use crate::security::{check_password_rules, email_norm, hash_password, new_token, token_hash, verify_password};
-use crate::service::auth::{SignedIn, check_email, check_name, new_session, user};
+use crate::service::auth::{SignedIn, check_email, check_name, new_session, session_label, user};
 use crate::service::members::{member_event, reconcile_access};
 use crate::state::AppState;
 
@@ -35,18 +37,6 @@ pub struct CreateBody {
     pub max_uses: Option<i32>,
     #[serde(default)]
     pub expires_in_days: Option<i64>,
-}
-
-#[derive(Serialize, sqlx::FromRow)]
-pub struct InviteInfo {
-    pub id: Uuid,
-    pub role: String,
-    pub created_by: Uuid,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
-    pub max_uses: i32,
-    pub uses: i32,
-    pub revoked_at: Option<DateTime<Utc>>,
 }
 
 pub fn check_invite(role: WorkspaceRole, projects: &[InviteProject]) -> ApiResult<()> {
@@ -116,16 +106,32 @@ pub async fn create(
             .execute(&mut *tx)
             .await?;
     }
+    // The audit row names each project by its key too, so it reads well after a project is gone.
+    let keys: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, key FROM project WHERE id = ANY($1)")
+        .bind(body.projects.iter().map(|p| p.project_id).collect::<Vec<_>>())
+        .fetch_all(&mut *tx)
+        .await?;
+    let projects: Vec<serde_json::Value> = body
+        .projects
+        .iter()
+        .map(|p| {
+            let key = keys.iter().find(|(id, _)| *id == p.project_id).map(|(_, k)| k.as_str()).unwrap_or_default();
+            json!({ "project_id": p.project_id, "role": p.role, "key": key })
+        })
+        .collect();
     audit::write(
         &mut tx,
         Some(ws),
         Some(me.user_id),
         "invite.created",
         &id.to_string(),
-        json!({ "role": body.role, "projects": body.projects }),
+        json!({ "role": body.role, "projects": projects }),
     )
     .await?;
-    tx.commit().await?;
+    let record = repo::invite(&mut tx, ws, id).await?;
+    let mut events = Events::new(ws, Some(me.user_id));
+    events.push(Scope::Admins, EventKind::InviteCreated, &record);
+    events.commit(tx, &state).await?;
     Ok((StatusCode::CREATED, Json(json!({ "id": id, "token": token, "expires_at": expires }))))
 }
 
@@ -133,18 +139,11 @@ pub async fn list(
     State(state): State<AppState>,
     session: Session,
     Path(ws): Path<Uuid>,
-) -> ApiResult<Json<Vec<InviteInfo>>> {
+) -> ApiResult<Json<Vec<InviteRecord>>> {
     let me = Member::load(&state, session, ws).await?;
     me.staff()?;
-    Ok(Json(
-        sqlx::query_as(
-            "SELECT id, role, created_by, created_at, expires_at, max_uses, uses, revoked_at FROM invite
-             WHERE workspace_id = $1 ORDER BY created_at DESC",
-        )
-        .bind(ws)
-        .fetch_all(&state.pool)
-        .await?,
-    ))
+    let mut conn = state.pool.acquire().await?;
+    Ok(Json(repo::invites(&mut conn, ws, None).await?))
 }
 
 pub async fn revoke(
@@ -166,15 +165,19 @@ pub async fn revoke(
         return Err(ApiError::not_found());
     }
     audit::write(&mut tx, Some(ws), Some(me.user_id), "invite.revoked", &id.to_string(), json!({})).await?;
-    tx.commit().await?;
+    let record = repo::invite(&mut tx, ws, id).await?;
+    let mut events = Events::new(ws, Some(me.user_id));
+    events.push(Scope::Admins, EventKind::InviteUpdated, &record);
+    events.commit(tx, &state).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-type InviteRow = (Uuid, Uuid, String, String, String);
+/// id, workspace, role, workspace name, inviter's name, inviter's id
+type InviteRow = (Uuid, Uuid, String, String, String, Uuid);
 
 async fn usable_invite(conn: &mut sqlx::PgConnection, token: &str, lock: bool) -> ApiResult<InviteRow> {
     let sql = format!(
-        "SELECT i.id, i.workspace_id, i.role, w.name, u.name FROM invite i
+        "SELECT i.id, i.workspace_id, i.role, w.name, u.name, i.created_by FROM invite i
          JOIN workspace w ON w.id = i.workspace_id JOIN app_user u ON u.id = i.created_by
          WHERE i.token_hash = $1 AND i.revoked_at IS NULL AND i.expires_at > now() AND i.uses < i.max_uses{}",
         if lock { " FOR UPDATE OF i" } else { "" }
@@ -193,7 +196,7 @@ async fn usable_invite(conn: &mut sqlx::PgConnection, token: &str, lock: bool) -
 /// What the Join screen shows before someone accepts.
 pub async fn show(State(state): State<AppState>, Path(token): Path<String>) -> ApiResult<Json<serde_json::Value>> {
     let mut conn = state.pool.acquire().await?;
-    let (_, _, role, workspace, inviter) = usable_invite(&mut conn, &token, false).await?;
+    let (_, _, role, workspace, inviter, _) = usable_invite(&mut conn, &token, false).await?;
     Ok(Json(json!({ "workspace_name": workspace, "role": role, "invited_by": inviter })))
 }
 
@@ -202,6 +205,8 @@ pub struct AcceptBody {
     pub name: String,
     pub email: String,
     pub password: String,
+    #[serde(default)]
+    pub device: String,
 }
 
 pub async fn accept(
@@ -215,7 +220,7 @@ pub async fn accept(
     let new_hash = hash_password(body.password.clone()).await?;
 
     let mut tx = state.pool.begin().await?;
-    let (invite_id, ws, role, _, _) = usable_invite(&mut tx, &token, true).await?;
+    let (invite_id, ws, role, _, _, invited_by) = usable_invite(&mut tx, &token, true).await?;
     let role = WorkspaceRole::parse(&role).ok_or_else(|| ApiError::internal("invite role"))?;
     // An existing account joins with its own password; otherwise a new account is made.
     let existing: Option<(Uuid, String)> =
@@ -296,8 +301,17 @@ pub async fn accept(
     sqlx::query("UPDATE invite SET uses = uses + 1 WHERE id = $1").bind(invite_id).execute(&mut *tx).await?;
     member_event(&mut tx, &mut events, EventKind::MemberJoined, user_id).await?;
     reconcile_access(&mut tx, &mut events, ws, user_id, &[]).await?;
-    audit::write(&mut tx, Some(ws), Some(user_id), "invite.accepted", &invite_id.to_string(), json!({})).await?;
-    let token = new_session(&mut tx, &state, user_id, "join").await?;
+    audit::write(
+        &mut tx,
+        Some(ws),
+        Some(user_id),
+        "invite.accepted",
+        &invite_id.to_string(),
+        json!({ "role": role, "invited_by": invited_by }),
+    )
+    .await?;
+    events.push(Scope::Admins, EventKind::InviteUpdated, &repo::invite(&mut tx, ws, invite_id).await?);
+    let token = new_session(&mut tx, &state, user_id, session_label(&body.device, "join")).await?;
     let user = user(&mut tx, user_id).await?;
     let workspaces = vec![crate::service::auth::WorkspaceRef {
         id: ws,

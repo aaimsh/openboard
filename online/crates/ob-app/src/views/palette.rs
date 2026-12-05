@@ -55,8 +55,11 @@ fn available(c: &Command, snap: &Snapshot, view: View) -> bool {
     if name.starts_with("New Project") {
         return query::my_role(snap) != Some(WorkspaceRole::Guest);
     }
-    if matches!(name, "Board" | "Archive" | "Labels and Modules") {
+    if matches!(name, "Board" | "Archive" | "Labels and Modules" | "Members & Access") {
         return project.is_some();
+    }
+    if matches!(name, "Invite People…" | "Members" | "Invites" | "Audit Log") {
+        return query::my_role(snap).is_some_and(WorkspaceRole::is_staff);
     }
     // Pin and archive act on the open work item; the command bar replaces it.
     !name.contains("Work Item") || name.starts_with("New")

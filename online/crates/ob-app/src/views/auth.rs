@@ -46,6 +46,8 @@ pub struct AuthView {
     invite: Option<(String, InviteInfo)>,
     reset: Option<String>,
     pub error: Option<String>,
+    /// Why this screen came back (the server ended the session), until the person acts.
+    pub notice: Option<String>,
     busy: bool,
 }
 
@@ -83,6 +85,7 @@ impl AuthView {
             invite: None,
             reset: None,
             error: None,
+            notice: None,
             busy: false,
         };
         for input in [&this.password, &this.link] {
@@ -103,6 +106,7 @@ impl AuthView {
     pub fn go(&mut self, step: Step, cx: &mut Context<Self>) {
         self.step = step;
         self.error = None;
+        self.notice = None;
         self.invite = None;
         self.reset = None;
         self.link_server = None;
@@ -119,9 +123,10 @@ impl AuthView {
         F: std::future::Future<Output = Result<SignedIn, SdkError>> + Send + 'static,
     {
         let server = self.server(cx);
-        let client = Client::new(server.clone());
+        let client = Client::new(server.clone()).with_device(crate::app::device_label());
         self.busy = true;
         self.error = None;
+        self.notice = None;
         let me = cx.entity().downgrade();
         let future = work(client.clone());
         runtime::spawn(cx, future, move |result, cx| {
@@ -156,8 +161,8 @@ impl AuthView {
                     self.error = Some("Enter your email and password.".into());
                     return cx.notify();
                 }
-                let device = format!("OpenBoard Online on {}", std::env::consts::OS);
-                self.call(cx, move |c| async move { c.login(&email, &password, &device).await });
+                // The session is named by the client's device ("Mac · OpenBoard Online 0.1").
+                self.call(cx, move |c| async move { c.login(&email, &password, "").await });
             }
             Step::Setup => {
                 let token = Self::value(&self.setup_token, cx);
@@ -236,7 +241,19 @@ impl Render for AuthView {
                 .on_click(cx.listener(move |this, _, _, cx| this.go(step, cx)))
         };
         let back = link("auth-back", "Back to sign in", Step::SignIn, cx);
-        let mut form = div().w(px(400.)).flex().flex_col().gap_3();
+        let mut form = div().w(px(400.)).flex().flex_col().gap_3().when_some(self.notice.clone(), |d, n| {
+            d.child(
+                div()
+                    .id("auth-notice")
+                    .test_support()
+                    .p_3()
+                    .rounded(px(8.))
+                    .bg(style::warn().opacity(0.12))
+                    .text_color(style::warn())
+                    .text_size(px(13.))
+                    .child(n),
+            )
+        });
         let main_label;
         match self.step {
             Step::SignIn => {

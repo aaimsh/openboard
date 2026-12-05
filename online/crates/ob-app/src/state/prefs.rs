@@ -49,16 +49,6 @@ impl Prefs {
         write_private(&tmp, &bytes)?;
         std::fs::rename(tmp, path)
     }
-
-    pub fn load() -> Prefs {
-        dir().map(|d| Prefs::load_from(&d)).unwrap_or_default()
-    }
-
-    pub fn save(&self) {
-        if let Some(d) = dir() {
-            let _ = self.save_to(&d);
-        }
-    }
 }
 
 #[cfg(unix)]

@@ -17,6 +17,7 @@ use ob_shared::replica::{Applied, add_bundle, apply};
 use ob_shared::wire::EventEnvelope;
 use uuid::Uuid;
 
+use crate::calls::{Call, CallId};
 use crate::ops::Op;
 use crate::query;
 
@@ -52,6 +53,11 @@ pub enum Update {
         op: OpId,
         result: Result<Option<i64>, SdkError>,
     },
+    /// The server's answer to a call (the window handles it; the store has nothing to do).
+    Answer {
+        id: CallId,
+        result: Result<serde_json::Value, SdkError>,
+    },
 }
 
 /// From the store to the live session.
@@ -60,6 +66,7 @@ pub enum Cmd {
     Reload,
     FetchBundle(Uuid),
     Perform { op: OpId, change: Op },
+    Call { id: CallId, call: Call },
 }
 
 /// Something to tell the person.
@@ -204,6 +211,7 @@ impl Store {
                 }
                 self.recompute(now);
             }
+            Update::Answer { .. } => {}
         }
         cmds
     }
@@ -238,12 +246,35 @@ impl Store {
 
 /// The access check the server will make, so a viewer's click is refused here first.
 fn allowed(snap: &Snapshot, op: &Op) -> bool {
+    use ob_shared::model::{ProjectRole, WorkspaceRole as W};
+    let me = query::my_role(snap);
+    let staff = me.is_some_and(W::is_staff);
+    let role_of = |user: &uuid::Uuid| snap.people.get(user).map(|p| p.role);
+    // Nobody does this to their own account, and only the owner to the owner's.
+    let can_touch = |user: &uuid::Uuid| staff && *user != snap.me && role_of(user).is_some_and(|r| r != W::Owner);
     match op {
-        Op::CreateProject(_) => query::my_role(snap).is_some_and(|r| r != ob_shared::model::WorkspaceRole::Guest),
+        Op::CreateProject(_) => me.is_some_and(|r| r != W::Guest),
         Op::Pin { .. } | Op::Unpin { .. } => op.project(snap).is_some_and(|p| query::level(snap, p) >= Level::View),
         Op::ArchiveProject { .. } | Op::UnarchiveProject { .. } | Op::UpdateProject { .. } => {
             op.project(snap).is_some_and(|p| query::level(snap, p) >= Level::Manage)
         }
+        Op::SetRole { user, role } => {
+            can_touch(user)
+                && *role != W::Owner
+                // Only the owner makes admins.
+                && (*role != W::Admin || me == Some(W::Owner) || role_of(user) == Some(W::Admin))
+        }
+        Op::Deactivate { user } | Op::Reactivate { user } => can_touch(user),
+        Op::SetProjectMember { project_id, user, role } => {
+            query::level(snap, *project_id) >= Level::Manage
+                && role_of(user).is_some_and(|r| !(r == W::Guest && *role == ProjectRole::Manager))
+        }
+        Op::RemoveProjectMember { project_id, user } => {
+            query::level(snap, *project_id) >= Level::Manage
+                && snap.project_members.iter().any(|m| m.project_id == *project_id && m.user_id == *user)
+        }
+        Op::Rename { name } => !name.trim().is_empty(),
+        Op::RevokeInvite { id } => staff && snap.invites.get(id).is_some_and(|i| i.revoked_at.is_none()),
         _ => op.project(snap).is_some_and(|p| query::level(snap, p) >= Level::Edit),
     }
 }
@@ -265,4 +296,13 @@ fn refusal_notice(op: &Op, e: &SdkError) -> Notice {
         SdkError::Decode(_) => "The server's answer was not understood; the change may not be saved.".to_string(),
     };
     Notice::Refused { message }
+}
+
+/// A call's failure in words: the server's own message for a refusal.
+pub fn error_text(e: &SdkError) -> String {
+    match e {
+        SdkError::Api(_) => e.to_string(),
+        SdkError::Network(_) => "The server could not be reached. Try again when the connection is back.".to_string(),
+        SdkError::Decode(_) => "The server's answer was not understood.".to_string(),
+    }
 }

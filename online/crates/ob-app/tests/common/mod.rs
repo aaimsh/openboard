@@ -2,6 +2,8 @@
 //! caret and hit-testing are the ones users get. GPUI's default test context uses a dummy text
 //! system that cannot show any of this.
 #![allow(dead_code)]
+pub mod screen;
+
 use std::borrow::Cow;
 use std::sync::Arc;
 

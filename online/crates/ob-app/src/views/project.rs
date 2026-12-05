@@ -97,7 +97,7 @@ pub fn view(shell: &mut Shell, id: Uuid, tab: Tab, window: &mut Window, cx: &mut
             Visibility::Open => "Open to all members",
         }))
         .when(archived, |d| d.child(style::chip().child("Archived: read-only")))
-        .child(style::chip().child(format!("You can {}", level.as_str())))
+        .child(style::tag(level.as_str(), format!("You can {}", level.as_str())))
         .child(div().flex_1())
         .child(tabs)
         .when(manage, |d| {
@@ -118,6 +118,7 @@ pub fn view(shell: &mut Shell, id: Uuid, tab: Tab, window: &mut Window, cx: &mut
         Tab::Board => board(shell, &snap, id, editable, cx),
         Tab::Archive => archive(shell, &snap, id, editable, cx),
         Tab::LabelsAndModules => structure(shell, &snap, id, editable, window, cx),
+        Tab::Access => super::access::tab(shell, &snap, id, writable, cx),
     };
     div().size_full().flex().flex_col().child(header).child(div().flex_1().min_h(px(0.)).child(body)).into_any_element()
 }
@@ -169,6 +170,7 @@ fn filter_options(snap: &Snapshot, project: Uuid, which: Dropdown, current: &Fil
                 ));
             }
         }
+        Dropdown::Role(_) | Dropdown::ProjectRole(_) | Dropdown::AddPerson | Dropdown::AddRole => {}
         Dropdown::Priority => {
             out.push(("opt-priority-any".into(), "Any priority".into(), Filter { priority: None, ..current.clone() }));
             for p in Priority::ALL.iter().rev() {
@@ -200,7 +202,7 @@ fn filter_bar(
     let label_text = f.label.and_then(|l| snap.labels.get(&l)).map(|l| l.name.clone()).unwrap_or("Label".into());
     let module_text = f.module.and_then(|m| snap.modules.get(&m)).map(|m| m.name.clone()).unwrap_or("Module".into());
     let priority_text = f.priority.map(|p| p.display().to_string()).unwrap_or("Priority".into());
-    let dropdown = shell.dropdown.map(|which| {
+    let dropdown = shell.dropdown.filter(|d| d.is_filter()).map(|which| {
         let options = filter_options(snap, project, which, f);
         div()
             .id("dropdown")

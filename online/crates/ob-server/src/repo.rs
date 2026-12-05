@@ -2,8 +2,8 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use ob_shared::model::{PinKind, Priority, ProjectRole, TaskKind, TaskStatus, Visibility, WorkspaceRole};
 use ob_shared::records::{
-    LabelRecord, LaneRecord, ModuleRecord, PersonRecord, PinRecord, ProjectMemberRecord, ProjectRecord, TaskRecord,
-    Theme, WorkspaceRecord,
+    InviteProjectRecord, InviteRecord, LabelRecord, LaneRecord, ModuleRecord, PersonRecord, PinRecord,
+    ProjectMemberRecord, ProjectRecord, TaskRecord, Theme, WorkspaceRecord,
 };
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -321,4 +321,53 @@ pub fn pin_of((id, project_id, kind, task, module, position): PinRow) -> PinReco
         item_id: task.or(module).expect("a pin points at a task or a module"),
         position,
     }
+}
+
+#[derive(sqlx::FromRow)]
+struct InviteRow {
+    id: Uuid,
+    role: String,
+    projects: sqlx::types::Json<Vec<InviteProjectRecord>>,
+    created_by: Uuid,
+    created_at: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+    max_uses: i32,
+    uses: i32,
+    revoked_at: Option<DateTime<Utc>>,
+}
+
+/// The workspace's invites (or the ones named), newest first.
+pub async fn invites(conn: &mut PgConnection, ws: Uuid, only: Option<&[Uuid]>) -> ApiResult<Vec<InviteRecord>> {
+    let rows: Vec<InviteRow> = sqlx::query_as(
+        "SELECT i.id, i.role, i.created_by, i.created_at, i.expires_at, i.max_uses, i.uses, i.revoked_at,
+             coalesce((SELECT json_agg(json_build_object('project_id', ip.project_id, 'role', ip.role)
+                                       ORDER BY ip.project_id)
+                       FROM invite_project ip WHERE ip.invite_id = i.id), '[]') AS projects
+         FROM invite i
+         WHERE i.workspace_id = $1 AND ($2::uuid[] IS NULL OR i.id = ANY($2))
+         ORDER BY i.created_at DESC, i.id",
+    )
+    .bind(ws)
+    .bind(only)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| InviteRecord {
+            id: r.id,
+            role: text(&r.role, WorkspaceRole::parse),
+            projects: r.projects.0,
+            created_by: r.created_by,
+            created_at: r.created_at,
+            expires_at: r.expires_at,
+            max_uses: r.max_uses,
+            uses: r.uses,
+            revoked_at: r.revoked_at,
+        })
+        .collect())
+}
+
+/// One invite, for its event.
+pub async fn invite(conn: &mut PgConnection, ws: Uuid, id: Uuid) -> ApiResult<InviteRecord> {
+    invites(conn, ws, Some(&[id])).await?.pop().ok_or_else(ApiError::not_found)
 }

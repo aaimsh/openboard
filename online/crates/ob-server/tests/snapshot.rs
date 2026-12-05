@@ -13,26 +13,33 @@ async fn snapshot(w: &World, client: &Client) -> Snapshot {
 }
 
 /// What a client does: apply the events after its snapshot, fetching a project's bundle when
-/// access to it is granted.
-async fn catch_up(w: &World, client: &Client, snap: &mut Snapshot) -> usize {
-    let mut bundles = 0;
-    let page: Value = client.get(&format!("/workspaces/{}/events?after={}", w.ws, snap.head_seq)).await.unwrap();
-    let events: Vec<EventEnvelope> = serde_json::from_value(page["events"].clone()).unwrap();
-    assert!(events.len() < 500, "one page is enough for this test");
-    for ev in &events {
-        match apply(snap, ev) {
-            Applied::Done | Applied::Ignored => {}
-            Applied::NeedsProject(project) => {
-                let bundle: ProjectBundle = client.get(&format!("/projects/{project}/snapshot")).await.unwrap();
-                add_bundle(snap, bundle);
-                bundles += 1;
+/// access to it is granted and reloading when told to. Returns (bundles, reloads).
+async fn catch_up(w: &World, client: &Client, snap: &mut Snapshot) -> (usize, usize) {
+    let (mut bundles, mut reloads) = (0, 0);
+    'pages: loop {
+        let page: Value = client.get(&format!("/workspaces/{}/events?after={}", w.ws, snap.head_seq)).await.unwrap();
+        let events: Vec<EventEnvelope> = serde_json::from_value(page["events"].clone()).unwrap();
+        assert!(events.len() < 500, "one page is enough for this test");
+        for ev in &events {
+            match apply(snap, ev) {
+                Applied::Done | Applied::Ignored => {}
+                Applied::NeedsProject(project) => {
+                    let bundle: ProjectBundle = client.get(&format!("/projects/{project}/snapshot")).await.unwrap();
+                    add_bundle(snap, bundle);
+                    bundles += 1;
+                }
+                Applied::NeedsResync => {
+                    *snap = snapshot(w, client).await;
+                    reloads += 1;
+                    continue 'pages;
+                }
+                other => panic!("{other:?} for {ev:?}"),
             }
-            other => panic!("{other:?} for {ev:?}"),
         }
+        // Events the person may not see still move their cursor.
+        snap.head_seq = page["head_seq"].as_i64().unwrap();
+        return (bundles, reloads);
     }
-    // Events the person may not see still move their cursor.
-    snap.head_seq = page["head_seq"].as_i64().unwrap();
-    bundles
 }
 
 #[tokio::test]
@@ -107,7 +114,7 @@ async fn snapshot_plus_later_events_equals_later_snapshot() {
 
     for ((who, client), mut snap) in viewers.iter().zip(before) {
         let start = snap.clone();
-        let bundles = catch_up(&w, client, &mut snap).await;
+        let (bundles, reloads) = catch_up(&w, client, &mut snap).await;
         // The guest gains App; the member, made admin at the end, gains the two private projects.
         let gained = match *who {
             "guest" => 1,
@@ -115,6 +122,9 @@ async fn snapshot_plus_later_events_equals_later_snapshot() {
             _ => 0,
         };
         assert_eq!(bundles, gained, "{who}: projects gained");
+        // The member reloads for their new role; the guest when Website goes private and the
+        // member, who saw it as open, drops out of the people the guest may see.
+        assert_eq!(reloads, usize::from(*who != "owner"), "{who}: reloads");
         let after = snapshot(&w, client).await;
         assert_eq!(snap.projects, after.projects, "{who}: projects");
         assert_eq!(snap.lanes, after.lanes, "{who}: lanes");

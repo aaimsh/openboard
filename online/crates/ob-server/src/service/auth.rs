@@ -106,6 +106,14 @@ pub struct SetupBody {
     pub name: String,
     pub email: String,
     pub password: String,
+    #[serde(default)]
+    pub device: String,
+}
+
+/// A session's label: the device the app said it runs on, or how the session began.
+pub fn session_label<'a>(device: &'a str, otherwise: &'a str) -> &'a str {
+    let device = device.trim();
+    if device.is_empty() { otherwise } else { device }
 }
 
 pub async fn setup(
@@ -152,7 +160,7 @@ pub async fn setup(
         .execute(&mut *tx)
         .await?;
     audit::write(&mut tx, Some(ws), Some(user_id), "workspace.setup", "", json!({})).await?;
-    let token = new_session(&mut tx, &state, user_id, "setup").await?;
+    let token = new_session(&mut tx, &state, user_id, session_label(&body.device, "setup")).await?;
     let user = user(&mut tx, user_id).await?;
     let workspaces = workspaces(&mut tx, user_id).await?;
     tx.commit().await?;
@@ -271,21 +279,23 @@ pub async fn update_me(
         .execute(&mut *tx)
         .await?;
     let user = user(&mut tx, session.user_id).await?;
-    // Everyone who can see this person hears about it, workspace by workspace.
-    let wss: Vec<Uuid> = sqlx::query_scalar("SELECT workspace_id FROM workspace_member WHERE user_id = $1")
+    // Everyone who can see this person hears about it, workspace by workspace, in this
+    // transaction (in workspace order, so two such changes lock the counters in one order).
+    let mut wss: Vec<Uuid> = sqlx::query_scalar("SELECT workspace_id FROM workspace_member WHERE user_id = $1")
         .bind(session.user_id)
         .fetch_all(&mut *tx)
         .await?;
-    tx.commit().await?;
+    wss.sort();
+    let mut written = Vec::new();
     for ws in wss {
-        let tx = state.pool.begin().await?;
         let mut events = crate::events::Events::new(ws, Some(session.user_id));
-        events.push(
-            crate::events::Scope::All,
-            ob_shared::wire::EventKind::MemberUpdated,
-            json!({ "user_id": user.id, "user": user }),
-        );
-        events.commit(tx, &state).await?;
+        crate::service::members::member_event(&mut tx, &mut events, ob_shared::wire::EventKind::MemberUpdated, user.id)
+            .await?;
+        written.push(events.write(&mut tx).await?);
+    }
+    tx.commit().await?;
+    for w in &written {
+        w.notify(&state);
     }
     Ok(Json(user))
 }
@@ -408,6 +418,8 @@ pub async fn create_reset(
 #[derive(Deserialize)]
 pub struct ResetBody {
     pub password: String,
+    #[serde(default)]
+    pub device: String,
 }
 
 /// Uses a reset link: sets the password, signs out every session, and signs in here.
@@ -445,7 +457,7 @@ pub async fn use_reset(
     if workspaces.is_empty() {
         return Err(ApiError::forbidden("This account is deactivated. Ask an admin."));
     }
-    let token = new_session(&mut tx, &state, user_id, "reset").await?;
+    let token = new_session(&mut tx, &state, user_id, session_label(&body.device, "reset")).await?;
     let user = user(&mut tx, user_id).await?;
     tx.commit().await?;
     state.hub.recheck(user_id);

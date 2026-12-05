@@ -5,13 +5,15 @@ mod common;
 use std::time::Duration;
 
 use chrono::Utc;
-use common::{World, id};
+use common::{PASSWORD, World, id};
+use ob_client::calls::{AuditRow, Call, CallId, MadeLink, SessionRow};
 use ob_client::ops::{NewTask, Op, TaskPatch};
 use ob_client::query;
 use ob_client::session::{self, Link};
-use ob_client::store::{Conn, Notice, Store};
-use ob_sdk::Client;
-use ob_shared::model::{Priority, TaskKind};
+use ob_client::store::{Cmd, Conn, Notice, Store, Update};
+use ob_sdk::{Client, SdkError};
+use ob_shared::model::{Priority, ProjectRole, TaskKind, WorkspaceRole};
+use ob_shared::records::InviteProjectRecord;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -20,11 +22,48 @@ const WAIT: Duration = Duration::from_secs(10);
 struct App {
     store: Store,
     link: Link,
+    /// Answers to calls, as they came.
+    answers: Vec<(CallId, Result<Value, SdkError>)>,
+    next_call: CallId,
 }
 
 impl App {
     fn start(client: Client, ws: Uuid) -> Self {
-        Self { store: Store::new(), link: session::start(&tokio::runtime::Handle::current(), client, ws) }
+        Self {
+            store: Store::new(),
+            link: session::start(&tokio::runtime::Handle::current(), client, ws),
+            answers: Vec::new(),
+            next_call: 0,
+        }
+    }
+
+    /// Makes a call and waits for its answer, keeping the store current meanwhile.
+    async fn call(&mut self, call: Call) -> Result<Value, SdkError> {
+        self.next_call += 1;
+        let id = self.next_call;
+        self.link.cmds.send(Cmd::Call { id, call }).unwrap();
+        let result = tokio::time::timeout(WAIT, async {
+            loop {
+                if let Some(i) = self.answers.iter().position(|(a, _)| *a == id) {
+                    return self.answers.remove(i).1;
+                }
+                self.take_one().await;
+            }
+        })
+        .await;
+        result.expect("the call was answered")
+    }
+
+    /// Takes one update from the session into the store (answers are kept aside).
+    async fn take_one(&mut self) {
+        match self.link.updates.recv().await.expect("the session is running") {
+            Update::Answer { id, result } => self.answers.push((id, result)),
+            update => {
+                for cmd in self.store.receive(update, Utc::now()) {
+                    self.link.cmds.send(cmd).unwrap();
+                }
+            }
+        }
     }
 
     /// Starts a new session for this app's store, as after a restart of the connection.
@@ -43,10 +82,7 @@ impl App {
     async fn until(&mut self, what: &str, done: impl Fn(&Store) -> bool) {
         let result = tokio::time::timeout(WAIT, async {
             while !done(&self.store) {
-                let update = self.link.updates.recv().await.expect("the session is running");
-                for cmd in self.store.receive(update, Utc::now()) {
-                    self.link.cmds.send(cmd).unwrap();
-                }
+                self.take_one().await;
             }
         })
         .await;
@@ -204,4 +240,132 @@ async fn a_deactivated_person_is_signed_out() {
         .unwrap();
     b.until("signed out", |s| *s.conn() == Conn::SignedOut).await;
     assert!(!b.store.writable());
+}
+
+/// The owner's day with people, from the app: an invite link, the guest who uses it, their
+/// project role, a reset link, deactivation, the audit log, and the owner's own account.
+#[tokio::test]
+async fn people_and_access_are_managed_from_the_app() {
+    let w = World::new().await;
+    let web = id(&w.project(&w.owner, "Website").await);
+    let mut a = App::start(w.owner.clone(), w.ws);
+    a.live().await;
+    let shown = |a: &App| a.store.shown().unwrap().clone();
+
+    // An invite link, shown once; the list follows by event.
+    let made = a
+        .call(Call::CreateInvite {
+            role: WorkspaceRole::Guest,
+            projects: vec![InviteProjectRecord { project_id: web, role: ProjectRole::Viewer }],
+            max_uses: 1,
+        })
+        .await
+        .unwrap();
+    let invite = id(&made);
+    let link: MadeLink = serde_json::from_value(made).unwrap();
+    a.until("the invite is listed", |s| s.shown().is_some_and(|x| x.invites.contains_key(&invite))).await;
+    let joined: Value = w
+        .anon()
+        .post(
+            &format!("/invites/{}/accept", link.token),
+            &json!({ "name": "نورة", "email": "noura@example.com", "password": PASSWORD }),
+        )
+        .await
+        .unwrap();
+    let noura = id(&joined["user"]);
+    let guest = w.anon().with_token(joined["token"].as_str().unwrap());
+    a.until("the guest joined and the invite is used", |s| {
+        s.shown().is_some_and(|x| x.people.contains_key(&noura) && x.invites[&invite].uses == 1)
+    })
+    .await;
+    assert!(query::open_invites(&shown(&a), Utc::now()).is_empty());
+
+    // Their project role, from the access tab.
+    a.begin(Op::SetProjectMember { project_id: web, user: noura, role: ProjectRole::Editor });
+    a.until("the new role settled", settled).await;
+    assert_eq!(query::level_of(&shown(&a), noura, web), ob_shared::access::Level::Edit);
+    let rows: Vec<Value> = w.owner.get(&format!("/projects/{web}/members")).await.unwrap();
+    assert!(rows.iter().any(|r| r["user_id"] == noura.to_string() && r["role"] == "editor"));
+
+    // A reset link works once.
+    let reset: MadeLink = serde_json::from_value(a.call(Call::ResetLink { user: noura }).await.unwrap()).unwrap();
+    let anon = w.anon();
+    anon.use_reset(&reset.token, "a brand new secret").await.unwrap();
+    assert!(anon.use_reset(&reset.token, "another new secret").await.is_err(), "used");
+
+    // Deactivated: signed out and shown so at once; reactivated.
+    a.begin(Op::Deactivate { user: noura });
+    assert!(shown(&a).people[&noura].deactivated);
+    a.until("deactivation settled", settled).await;
+    assert_eq!(guest.get::<Value>("/me").await.unwrap_err().status(), Some(401));
+    a.begin(Op::Reactivate { user: noura });
+    a.until("reactivation settled", settled).await;
+    assert!(!shown(&a).people[&noura].deactivated);
+
+    // The audit log says what happened, newest first.
+    let rows: Vec<AuditRow> = serde_json::from_value(a.call(Call::Audit { before: None }).await.unwrap()).unwrap();
+    let texts: Vec<String> = rows.iter().take(6).map(|r| r.text(&shown(&a))).collect();
+    assert_eq!(
+        texts,
+        [
+            "Reactivated نورة",
+            "Deactivated نورة; 0 open tasks unassigned",
+            "Created a password reset link for نورة",
+            "Set نورة to editor on Website",
+            "Joined as guest with invite from Olivia Owner",
+            "Created a guest invite (WEB)",
+        ]
+    );
+    let older: Vec<AuditRow> =
+        serde_json::from_value(a.call(Call::Audit { before: Some(rows[0].id) }).await.unwrap()).unwrap();
+    assert_eq!(older[0].id, rows[1].id, "paging back from a row");
+
+    // The owner's own account: name, sessions, password.
+    a.begin(Op::Rename { name: "Olivia O.".into() });
+    a.until("the rename settled", settled).await;
+    assert_eq!(query::me(&shown(&a)).unwrap().name, "Olivia O.");
+    let other = w.anon().login("owner@example.com", PASSWORD, "Windows PC · OpenBoard Online").await.unwrap();
+    let sessions: Vec<SessionRow> = serde_json::from_value(a.call(Call::Sessions).await.unwrap()).unwrap();
+    assert_eq!(sessions.iter().filter(|s| s.current).count(), 1);
+    assert!(sessions.iter().any(|s| s.label == "Windows PC · OpenBoard Online"));
+    let wrong = a.call(Call::ChangePassword { current: "not it at all".into(), new: "a new password 1".into() }).await;
+    assert_eq!(wrong.unwrap_err().to_string(), "The current password is wrong.");
+    a.call(Call::ChangePassword { current: PASSWORD.into(), new: "a new password 1".into() }).await.unwrap();
+    let other = w.anon().with_token(other.token);
+    assert_eq!(other.get::<Value>("/me").await.unwrap_err().status(), Some(401), "other sessions end");
+    assert!(a.store.writable(), "this one stays");
+}
+
+/// A guest's app follows what is done to them: a new project with its people, a new role, and
+/// a project taken away.
+#[tokio::test]
+async fn a_guests_app_follows_their_access() {
+    let w = World::new().await;
+    let web = id(&w.private_project(&w.owner, "Website").await);
+    let home = id(&w.private_project(&w.owner, "Home").await);
+    let (_, lina) = w.join("Lina Member", "member", &[(web, "manager")]).await;
+    let (noura, noura_id) = w.join("Noura Guest", "guest", &[(home, "viewer")]).await;
+    let mut g = App::start(noura, w.ws);
+    g.live().await;
+    assert!(!g.store.shown().unwrap().people.contains_key(&lina));
+    w.owner
+        .put::<_, Value>(&format!("/projects/{web}/members/{noura_id}"), &json!({ "role": "editor" }))
+        .await
+        .unwrap();
+    g.until("Website and Lina show", |s| {
+        s.shown().is_some_and(|x| x.projects.contains_key(&web) && x.people.contains_key(&lina))
+    })
+    .await;
+    assert!(query::assignable(g.store.shown().unwrap(), web).iter().any(|p| p.id == lina));
+    w.owner.delete(&format!("/projects/{web}/members/{noura_id}")).await.unwrap();
+    g.until("Website and Lina went", |s| {
+        s.shown().is_some_and(|x| !x.projects.contains_key(&web) && !x.people.contains_key(&lina))
+    })
+    .await;
+    w.owner
+        .patch::<_, Value>(&format!("/workspaces/{}/members/{noura_id}", w.ws), &json!({ "role": "member" }))
+        .await
+        .unwrap();
+    g.until("a member sees Lina again", |s| s.shown().is_some_and(|x| x.people.contains_key(&lina))).await;
+    assert_eq!(query::my_role(g.store.shown().unwrap()), Some(WorkspaceRole::Member));
 }

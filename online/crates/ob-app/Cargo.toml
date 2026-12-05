@@ -30,6 +30,11 @@ futures-util.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 gpui-kit = { version = "=0.12.0", features = ["test-support"] }
 
+# The end-to-end test (tests/guest_flow.rs) runs the real server; it needs Postgres, so only the
+# Linux CI job that has one runs it.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+ob-server = { path = "../ob-server", features = ["testing"] }
+
 # Tests build the macOS text system directly: the full platform needs the main thread.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gpui-pre-apple = { version = "=0.3.15", features = ["font-kit"] }

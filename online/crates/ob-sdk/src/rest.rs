@@ -77,6 +77,8 @@ pub struct Client {
     base: String,
     token: Option<String>,
     version: String,
+    /// Names the sessions this client starts ("Mac · OpenBoard Online 0.1.0").
+    device: String,
 }
 
 impl Client {
@@ -87,7 +89,18 @@ impl Client {
             base: base.into().trim_end_matches('/').to_string(),
             token: None,
             version: CLIENT_VERSION.to_string(),
+            device: String::new(),
         }
+    }
+
+    /// Names the sessions this client starts by signing in, setting up, joining or using a
+    /// reset link, as the person's Account screen lists them.
+    pub fn with_device(&self, device: impl Into<String>) -> Self {
+        Self { device: device.into(), ..self.clone() }
+    }
+
+    pub fn device(&self) -> &str {
+        &self.device
     }
 
     pub fn with_token(&self, token: impl Into<String>) -> Self {

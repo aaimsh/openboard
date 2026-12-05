@@ -3,9 +3,12 @@
 //! arrives (design rule 1); the request carries the client's id for creates (design rule 5) and
 //! anchors for moves (design rule 4).
 use chrono::{DateTime, NaiveDate, Utc};
-use ob_shared::model::{PinKind, Priority, TaskKind, Visibility};
+use ob_shared::access::Level;
+use ob_shared::model::{PinKind, Priority, ProjectRole, TaskKind, TaskStatus, Visibility, WorkspaceRole};
 use ob_shared::position;
-use ob_shared::records::{LabelRecord, ModuleRecord, PinRecord, ProjectRecord, Snapshot, TaskRecord, Theme};
+use ob_shared::records::{
+    LabelRecord, ModuleRecord, PinRecord, ProjectMemberRecord, ProjectRecord, Snapshot, TaskRecord, Theme,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -143,6 +146,35 @@ pub enum Op {
     Unpin {
         pin_id: Uuid,
     },
+    /// Someone's role in the workspace (the owner and admins).
+    SetRole {
+        user: Uuid,
+        role: WorkspaceRole,
+    },
+    /// Signs them out everywhere and unassigns their open work items (the owner and admins).
+    Deactivate {
+        user: Uuid,
+    },
+    Reactivate {
+        user: Uuid,
+    },
+    /// Adds someone to a project or changes their role there (the project's managers).
+    SetProjectMember {
+        project_id: Uuid,
+        user: Uuid,
+        role: ProjectRole,
+    },
+    RemoveProjectMember {
+        project_id: Uuid,
+        user: Uuid,
+    },
+    /// The signed-in person's own name.
+    Rename {
+        name: String,
+    },
+    RevokeInvite {
+        id: Uuid,
+    },
 }
 
 /// An HTTP request, relative to `/api/v1`.
@@ -171,6 +203,13 @@ impl Op {
             Op::CreateProject(p) => p.id,
             Op::Pin { item_id, .. } => *item_id,
             Op::Unpin { pin_id } => *pin_id,
+            Op::SetRole { user, .. }
+            | Op::Deactivate { user }
+            | Op::Reactivate { user }
+            | Op::SetProjectMember { user, .. }
+            | Op::RemoveProjectMember { user, .. } => *user,
+            Op::Rename { .. } => Uuid::nil(),
+            Op::RevokeInvite { id } => *id,
             Op::UpdateTask { id, .. }
             | Op::MoveTask { id, .. }
             | Op::ArchiveTask { id }
@@ -207,6 +246,12 @@ impl Op {
             Op::UpdateLabel { id, .. } | Op::DeleteLabel { id } => snap.labels.get(id).map(|l| l.project_id),
             Op::UpdateModule { id, .. } | Op::DeleteModule { id } => snap.modules.get(id).map(|m| m.project_id),
             Op::Unpin { pin_id } => snap.pins.get(pin_id).map(|p| p.project_id),
+            Op::SetProjectMember { project_id, .. } | Op::RemoveProjectMember { project_id, .. } => Some(*project_id),
+            Op::SetRole { .. }
+            | Op::Deactivate { .. }
+            | Op::Reactivate { .. }
+            | Op::Rename { .. }
+            | Op::RevokeInvite { .. } => None,
         }
     }
 
@@ -251,6 +296,16 @@ impl Op {
                 Request::new(M::POST, String::new(), Some(json!({ "kind": kind, "item_id": item_id })))
             }
             Op::Unpin { pin_id } => Request::new(M::DELETE, format!("/pins/{pin_id}"), None),
+            Op::SetRole { role, .. } => Request::new(M::PATCH, String::new(), Some(json!({ "role": role }))),
+            Op::Deactivate { .. } | Op::Reactivate { .. } => Request::new(M::POST, String::new(), None),
+            Op::SetProjectMember { project_id, user, role } => {
+                Request::new(M::PUT, format!("/projects/{project_id}/members/{user}"), Some(json!({ "role": role })))
+            }
+            Op::RemoveProjectMember { project_id, user } => {
+                Request::new(M::DELETE, format!("/projects/{project_id}/members/{user}"), None)
+            }
+            Op::Rename { name } => Request::new(M::PATCH, "/me".into(), Some(json!({ "name": name.trim() }))),
+            Op::RevokeInvite { .. } => Request::new(M::DELETE, String::new(), None),
         }
     }
 
@@ -260,6 +315,10 @@ impl Op {
         match self {
             Op::CreateProject(_) => req.path = format!("/workspaces/{ws}/projects"),
             Op::Pin { .. } => req.path = format!("/workspaces/{ws}/pins"),
+            Op::SetRole { user, .. } => req.path = format!("/workspaces/{ws}/members/{user}"),
+            Op::Deactivate { user } => req.path = format!("/workspaces/{ws}/members/{user}/deactivate"),
+            Op::Reactivate { user } => req.path = format!("/workspaces/{ws}/members/{user}/reactivate"),
+            Op::RevokeInvite { id } => req.path = format!("/workspaces/{ws}/invites/{id}"),
             _ => {}
         }
         req
@@ -461,6 +520,78 @@ impl Op {
             Op::Unpin { pin_id } => {
                 snap.pins.remove(pin_id);
             }
+            Op::SetRole { user, role } => {
+                if let Some(p) = snap.people.get_mut(user) {
+                    p.role = *role;
+                }
+                // A guest can't be a manager: their manager rows become editor rows.
+                if *role == WorkspaceRole::Guest {
+                    for m in snap.project_members.iter_mut().filter(|m| m.user_id == *user) {
+                        if m.role == ProjectRole::Manager {
+                            m.role = ProjectRole::Editor;
+                        }
+                    }
+                }
+                unassign_where_cannot_edit(snap, *user, now);
+            }
+            Op::Deactivate { user } => {
+                if let Some(p) = snap.people.get_mut(user) {
+                    p.deactivated = true;
+                }
+                unassign_open(snap, *user, None, now);
+            }
+            Op::Reactivate { user } => {
+                if let Some(p) = snap.people.get_mut(user) {
+                    p.deactivated = false;
+                }
+            }
+            Op::SetProjectMember { project_id, user, role } => {
+                snap.project_members.retain(|m| !(m.project_id == *project_id && m.user_id == *user));
+                snap.project_members.push(ProjectMemberRecord { project_id: *project_id, user_id: *user, role: *role });
+                snap.project_members.sort();
+                unassign_where_cannot_edit(snap, *user, now);
+            }
+            Op::RemoveProjectMember { project_id, user } => {
+                snap.project_members.retain(|m| !(m.project_id == *project_id && m.user_id == *user));
+                unassign_where_cannot_edit(snap, *user, now);
+            }
+            Op::Rename { name } => {
+                let me = snap.me;
+                if let Some(p) = snap.people.get_mut(&me) {
+                    p.name = name.trim().to_string();
+                }
+            }
+            Op::RevokeInvite { id } => {
+                if let Some(i) = snap.invites.get_mut(id) {
+                    i.revoked_at.get_or_insert(now);
+                }
+            }
+        }
+    }
+}
+
+/// Clears `user` from open work items (not done, not archived), in `project` or everywhere, as
+/// the server does when someone is deactivated or can no longer edit.
+fn unassign_open(snap: &mut Snapshot, user: Uuid, project: Option<Uuid>, now: DateTime<Utc>) {
+    let done: Vec<Uuid> = snap.lanes.values().filter(|l| l.status == TaskStatus::Done).map(|l| l.id).collect();
+    for t in snap.tasks.values_mut() {
+        if t.assignee_id == Some(user)
+            && project.is_none_or(|p| t.project_id == p)
+            && !done.contains(&t.lane_id)
+            && t.archived_at.is_none()
+        {
+            t.assignee_id = None;
+            t.updated_at = now;
+        }
+    }
+}
+
+/// Someone who can no longer edit a project can't stay assigned there.
+fn unassign_where_cannot_edit(snap: &mut Snapshot, user: Uuid, now: DateTime<Utc>) {
+    let projects: Vec<Uuid> = snap.projects.keys().copied().collect();
+    for project in projects {
+        if crate::query::lasting_level_of(snap, user, project) < Level::Edit {
+            unassign_open(snap, user, Some(project), now);
         }
     }
 }

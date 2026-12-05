@@ -49,6 +49,10 @@ event_kinds! {
     MemberUpdated = "member.updated",
     AccessProjectGranted = "access.project_granted",
     AccessProjectRevoked = "access.project_revoked",
+    // The people this person may see changed: reload the snapshot.
+    AccessPeopleChanged = "access.people_changed",
+    InviteCreated = "invite.created",
+    InviteUpdated = "invite.updated",
     ProjectCreated = "project.created",
     ProjectUpdated = "project.updated",
     ProjectDeleted = "project.deleted",

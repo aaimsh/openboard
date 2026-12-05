@@ -242,3 +242,157 @@ pub fn any(e: impl IntoElement) -> AnyElement {
 pub fn short_date(d: chrono::NaiveDate) -> String {
     d.format("%b %-d").to_string()
 }
+
+/// How long ago, like the prototype: "just now", "5m ago", "3h ago", then the date.
+pub fn ago(at: chrono::DateTime<chrono::Utc>, now: chrono::DateTime<chrono::Utc>) -> String {
+    let minutes = ((now - at).num_seconds() as f64 / 60.).round() as i64;
+    if minutes < 1 {
+        "just now".into()
+    } else if minutes < 60 {
+        format!("{minutes}m ago")
+    } else if minutes < 1440 {
+        format!("{}h ago", (minutes as f64 / 60.).round() as i64)
+    } else {
+        short_date(at.with_timezone(&chrono::Local).date_naive())
+    }
+}
+
+/// A choice of one, in the app's own words: a ring, filled when chosen.
+pub fn radio(id: impl Into<ElementId>, text: impl Into<SharedString>, on: bool, enabled: bool) -> Clickable {
+    let text: SharedString = text.into();
+    div()
+        .id(id)
+        .test_support()
+        .flex()
+        .items_center()
+        .gap_2()
+        .min_h(px(26.))
+        .when(enabled, |d| d.cursor_pointer())
+        .when(!enabled, |d| d.opacity(0.55))
+        .child(
+            div()
+                .flex_none()
+                .size(px(14.))
+                .rounded_full()
+                .border_1()
+                .border_color(if on { accent() } else { faint() })
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(on, |d| d.child(div().size(px(7.)).rounded_full().bg(accent()))),
+        )
+        .child(text)
+}
+
+/// A checkbox. Its text is added by the caller (user text goes in through `label`).
+pub fn checkbox(id: impl Into<ElementId>, on: bool, enabled: bool) -> Clickable {
+    div()
+        .id(id)
+        .test_support()
+        .flex()
+        .items_center()
+        .gap_2()
+        .min_h(px(26.))
+        .when(enabled, |d| d.cursor_pointer())
+        .when(!enabled, |d| d.opacity(0.55))
+        .child(
+            div()
+                .flex_none()
+                .size(px(14.))
+                .rounded(px(3.))
+                .border_1()
+                .border_color(if on { accent() } else { faint() })
+                .when(on, |d| d.bg(accent()))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(hex(0xffffff))
+                .text_size(px(10.))
+                .when(on, |d| d.child("✓")),
+        )
+}
+
+/// A table column's width: fixed, or a share of the room left (at least `min`).
+#[derive(Clone, Copy, Debug)]
+pub enum Col {
+    Fixed(f32),
+    Grow(f32),
+}
+
+/// A table cell of `col`'s width.
+pub fn cell(col: Col) -> gpui_kit::Div {
+    let d = match col {
+        Col::Fixed(w) => div().flex_none().w(px(w)),
+        Col::Grow(min) => div().flex_1().min_w(px(min)),
+    };
+    d.flex().items_center().gap_2()
+}
+
+/// A table's header row, in the app's own words.
+pub fn table_head(cols: &[(Col, &'static str)]) -> gpui_kit::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .px_2()
+        .h(px(30.))
+        .border_b_1()
+        .border_color(line())
+        .text_size(px(12.))
+        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+        .text_color(mute())
+        .children(cols.iter().map(|(c, t)| cell(*c).child(*t)))
+}
+
+/// A table row; the caller adds one `cell` per column.
+pub fn table_row(id: impl Into<ElementId>) -> Clickable {
+    div().id(id).test_support().flex().items_center().gap_3().px_2().min_h(px(40.)).border_b_1().border_color(line())
+}
+
+/// A role or access level as a small tag in its own colour, as the prototype shows them. `kind`
+/// is the role or level ("owner", "guest", "manage", "none"...) and picks the colour.
+pub fn tag(kind: &str, text: impl Into<SharedString>) -> gpui_kit::Div {
+    let (back, fore) = match kind {
+        "owner" => (hex(0xf3d9fa), hex(0x862e9c)),
+        "admin" | "edit" => (hex(0xdbe4ff), hex(0x364fc7)),
+        "guest" => (hex(0xfff3bf), hex(0x8a6100)),
+        "manage" => (hex(0xd3f9d8), hex(0x2b8a3e)),
+        "none" => (hex(0xffe3e3), hex(0xc92a2a)),
+        _ => (side(), mute()),
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .px(px(6.))
+        .h(px(18.))
+        .rounded(px(4.))
+        .bg(back)
+        .text_color(fore)
+        .text_size(px(11.))
+        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+        .child(text.into())
+}
+
+/// A role or level under its own name ("member", "edit").
+pub fn role_chip(kind: &'static str) -> gpui_kit::Div {
+    tag(kind, kind)
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{Duration, TimeZone, Utc};
+
+    use super::ago;
+
+    #[test]
+    fn times_read_like_the_prototype() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 5, 12, 0, 0).unwrap();
+        assert_eq!(ago(now - Duration::seconds(20), now), "just now");
+        assert_eq!(ago(now - Duration::minutes(5), now), "5m ago");
+        assert_eq!(ago(now - Duration::minutes(59), now), "59m ago");
+        assert_eq!(ago(now - Duration::minutes(150), now), "3h ago");
+        let old = now - Duration::days(3);
+        assert_eq!(ago(old, now), old.with_timezone(&chrono::Local).format("%b %-d").to_string());
+    }
+}

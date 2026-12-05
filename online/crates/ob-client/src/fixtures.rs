@@ -142,6 +142,7 @@ pub fn world(me: u128) -> Snapshot {
         modules: BTreeMap::new(),
         tasks,
         pins: BTreeMap::new(),
+        invites: BTreeMap::new(),
     }
 }
 

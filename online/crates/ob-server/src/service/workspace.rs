@@ -80,6 +80,11 @@ pub async fn snapshot(
         modules: repo::modules(&mut tx, &ids).await?.into_iter().map(|x| (x.id, x)).collect(),
         tasks: repo::tasks_in_projects(&mut tx, &ids).await?.into_iter().map(|x| (x.id, x)).collect(),
         pins: repo::pins(&mut tx, ws, me.user_id, &ids).await?.into_iter().map(|x| (x.id, x)).collect(),
+        invites: if me.role.is_staff() {
+            repo::invites(&mut tx, ws, None).await?.into_iter().map(|x| (x.id, x)).collect()
+        } else {
+            Default::default()
+        },
     };
     tx.commit().await?;
     Ok(Json(snapshot))

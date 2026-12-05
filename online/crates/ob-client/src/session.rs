@@ -1,6 +1,7 @@
 //! The live session: loads the snapshot, keeps the WebSocket open, resumes after a drop with
-//! backoff, fetches bundles and reloads when the store asks, and sends changes one at a time in
-//! the order they were made. Runs on a Tokio runtime; talks to the store only through channels.
+//! backoff, fetches bundles and reloads when the store asks, and sends changes and calls one at a
+//! time in the order they were made. Runs on a Tokio runtime; talks to the store only through
+//! channels.
 use std::time::Duration;
 
 use ob_sdk::{Client, SdkError};
@@ -9,6 +10,8 @@ use ob_shared::wire::ServerFrame;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use uuid::Uuid;
 
+use crate::calls::{Call, CallId};
+use crate::ops::Op;
 use crate::store::{Cmd, Conn, Update};
 use ob_sdk::ws::{Connection, Ended};
 
@@ -63,7 +66,8 @@ async fn run(client: Client, ws: Uuid, mut cmds: UnboundedReceiver<Cmd>, updates
                 _ = &mut sleep => break,
                 cmd = cmds.recv() => match cmd {
                     None => return,
-                    Some(Cmd::Perform { op, change }) => { let _ = perform_tx.send((op, change)); }
+                    Some(Cmd::Perform { op, change }) => { let _ = perform_tx.send(Work::Change(op, change)); }
+                    Some(Cmd::Call { id, call }) => { let _ = perform_tx.send(Work::Call(id, call)); }
                     // A reload happens anyway once connected again.
                     Some(Cmd::Reload) => cursor = None,
                     Some(Cmd::FetchBundle(_)) => cursor = None,
@@ -92,7 +96,7 @@ async fn connected(
     cursor: &mut Option<i64>,
     cmds: &mut UnboundedReceiver<Cmd>,
     updates: &UnboundedSender<Update>,
-    perform_tx: &UnboundedSender<(u64, crate::ops::Op)>,
+    perform_tx: &UnboundedSender<Work>,
     backoff: &mut u64,
 ) -> Exit {
     let mut conn: Connection = match client.connect(ws).await {
@@ -142,7 +146,8 @@ async fn connected(
                     conn.close().await;
                     return Exit::Stop;
                 }
-                Some(Cmd::Perform { op, change }) => { let _ = perform_tx.send((op, change)); }
+                Some(Cmd::Perform { op, change }) => { let _ = perform_tx.send(Work::Change(op, change)); }
+                Some(Cmd::Call { id, call }) => { let _ = perform_tx.send(Work::Call(id, call)); }
                 Some(Cmd::Reload) => {
                     match load(client, ws, updates).await {
                         Ok(h) => *cursor = Some(h),
@@ -165,18 +170,31 @@ async fn connected(
     }
 }
 
-/// Sends changes one at a time, in order, so two quick moves of one card land in order.
-async fn performer(
-    client: Client,
-    ws: Uuid,
-    mut rx: UnboundedReceiver<(u64, crate::ops::Op)>,
-    updates: UnboundedSender<Update>,
-) {
-    while let Some((op, change)) = rx.recv().await {
-        let req = change.request_in(ws);
-        let body = req.body.map(|b| serde_json::to_vec(&b).expect("bodies serialize"));
-        let result = client.send_change(req.method, &req.path, body).await.map(|(_, _, seq)| seq);
-        if updates.send(Update::Done { op, result }).is_err() {
+/// What the performer sends.
+enum Work {
+    Change(u64, Op),
+    Call(CallId, Call),
+}
+
+/// Sends changes and calls one at a time, in order, so two quick moves of one card land in
+/// order, and an invite naming a new project comes after the project.
+async fn performer(client: Client, ws: Uuid, mut rx: UnboundedReceiver<Work>, updates: UnboundedSender<Update>) {
+    while let Some(work) = rx.recv().await {
+        let update = match work {
+            Work::Change(op, change) => {
+                let req = change.request_in(ws);
+                let body = req.body.map(|b| serde_json::to_vec(&b).expect("bodies serialize"));
+                let result = client.send_change(req.method, &req.path, body).await.map(|(_, _, seq)| seq);
+                Update::Done { op, result }
+            }
+            Work::Call(id, call) => {
+                let req = call.request_in(ws);
+                let body = req.body.map(|b| serde_json::to_vec(&b).expect("bodies serialize"));
+                let result = client.send_raw(req.method, &req.path, body).await.map(|(_, value)| value);
+                Update::Answer { id, result }
+            }
+        };
+        if updates.send(update).is_err() {
             return;
         }
     }

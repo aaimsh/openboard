@@ -5006,6 +5006,7 @@ dependencies = [
  "image",
  "ob-client",
  "ob-sdk",
+ "ob-server",
  "ob-shared",
  "pulldown-cmark",
  "serde",

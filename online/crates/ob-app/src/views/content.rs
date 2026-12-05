@@ -110,7 +110,8 @@ pub fn view(shell: &mut Shell, view: View, cx: &mut Context<Shell>) -> AnyElemen
                 if rows.is_empty() { vec![empty("Nothing pinned. Open a work item and choose Pin.")] } else { rows };
             page("Pinned", Some("Pins are yours alone. Anyone who can view a project can pin from it."), body)
         }
-        View::NotFound | View::Project { .. } => page(
+        // Projects and the people screens are drawn by their own modules.
+        View::NotFound | View::Project { .. } | View::Members | View::Invites | View::Audit | View::Account => page(
             "Not found",
             None,
             vec![
@@ -196,7 +197,7 @@ fn home(snap: &Snapshot, today: chrono::NaiveDate, cx: &mut Context<Shell>) -> A
                         .gap_2()
                         .child(style::project_glyph(&p.project.key, &p.project.color, 22.))
                         .child(div().flex_1().min_w(px(0.)).child(label(p.project.name.clone())))
-                        .child(style::chip().child(format!("You can {}", p.level.as_str()))),
+                        .child(style::role_chip(p.level.as_str())),
                 )
                 .child(
                     div().h(px(6.)).rounded_full().bg(style::line()).child(

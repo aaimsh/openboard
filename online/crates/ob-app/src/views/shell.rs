@@ -16,13 +16,16 @@ use ob_shared::model::{PinKind, WorkspaceRole};
 use ob_shared::records::Snapshot;
 use uuid::Uuid;
 
+use super::access::AddChoice;
 use super::actions::*;
+use super::invite::InviteSheet;
 use super::new_project::NewProjectSheet;
 use super::new_task::NewTaskSheet;
 use super::palette::Palette;
+use super::people::AccountInputs;
 use super::style::{self, Look, button};
 use super::task_sheet::TaskSheet;
-use super::{content, project, sidebar};
+use super::{content, people, project, sidebar};
 use crate::state::nav::{Tab, View};
 use crate::state::overlay::Overlay;
 use crate::state::ui::Ui;
@@ -31,13 +34,27 @@ use crate::text::{label, markdown_view};
 /// Asks the app to sign out (the shell itself can't end its session).
 pub struct SignOutRequested;
 
-/// A dropdown opened from the content (a board filter). Counts as the one overlay.
+/// A dropdown opened from the content (a board filter or a select). Counts as the one overlay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dropdown {
     Assignee,
     Label,
     Module,
     Priority,
+    /// A person's workspace role, on the Members screen.
+    Role(Uuid),
+    /// A person's role in the open project, on its Members & access tab.
+    ProjectRole(Uuid),
+    /// Who to add to the open project, and as what.
+    AddPerson,
+    AddRole,
+}
+
+impl Dropdown {
+    /// The board's filters, drawn under the filter bar.
+    pub fn is_filter(self) -> bool {
+        matches!(self, Dropdown::Assignee | Dropdown::Label | Dropdown::Module | Dropdown::Priority)
+    }
 }
 
 pub struct Shell {
@@ -52,7 +69,12 @@ pub struct Shell {
     task_sheet: Option<Entity<TaskSheet>>,
     new_task: Option<Entity<NewTaskSheet>>,
     new_project: Option<Entity<NewProjectSheet>>,
+    invite: Option<Entity<InviteSheet>>,
     pub(crate) structure: Option<project::StructureInputs>,
+    /// The Account screen's fields, while it is open.
+    pub account: Option<AccountInputs>,
+    /// The access tab's "add someone" choices.
+    pub(crate) access_add: Option<AddChoice>,
 }
 
 impl EventEmitter<SignOutRequested> for Shell {}
@@ -70,7 +92,10 @@ impl Shell {
             task_sheet: None,
             new_task: None,
             new_project: None,
+            invite: None,
             structure: None,
+            account: None,
+            access_add: None,
         }
     }
 
@@ -89,6 +114,8 @@ impl Shell {
 
     pub fn go(&mut self, view: View, cx: &mut Context<Self>) {
         self.dropdown = None;
+        // The Account screen's fields start afresh each time it opens.
+        self.account = None;
         self.ui.update(cx, |ui, cx| {
             ui.go(view);
             cx.notify();
@@ -173,6 +200,30 @@ impl Shell {
         self.open(Overlay::NewProject, cx);
     }
 
+    /// Whether the signed-in person is the owner or an admin.
+    fn staff(&self, cx: &App) -> bool {
+        self.ui.read(cx).store.shown().and_then(query::my_role).is_some_and(WorkspaceRole::is_staff)
+    }
+
+    /// Opens the invite dialog (the owner and admins).
+    pub fn invite_people(&mut self, cx: &mut Context<Self>) {
+        if !self.staff(cx) {
+            self.toast("Only the owner and admins can invite people.", cx);
+            return;
+        }
+        self.ui.update(cx, |ui, _| ui.invite_error = None);
+        self.open(Overlay::Invite, cx);
+    }
+
+    /// Goes to one of the owner's and admins' screens.
+    fn go_staff(&mut self, view: View, cx: &mut Context<Self>) {
+        if !self.staff(cx) {
+            self.toast("Members, invites and the audit log are for the owner and admins.", cx);
+            return;
+        }
+        self.go(view, cx);
+    }
+
     fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         match self.current_project(cx) {
             Some(id) => self.go(View::Project { id, tab }, cx),
@@ -253,6 +304,16 @@ impl Shell {
             }
             _ => self.new_project = None,
         }
+        match &current {
+            Some(Overlay::Invite) => {
+                if self.invite.is_none() {
+                    let shell = cx.entity();
+                    let ui = self.ui.clone();
+                    self.invite = Some(cx.new(|cx| InviteSheet::new(shell, ui, cx)));
+                }
+            }
+            _ => self.invite = None,
+        }
     }
 
     fn render_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -264,6 +325,12 @@ impl Shell {
             Overlay::NewProject => self.new_project.clone()?.into_any_element(),
             Overlay::NotesConflict { task, mine, theirs, theirs_version } => {
                 self.conflict(task, mine, theirs, theirs_version, cx)
+            }
+            Overlay::Invite => self.invite.clone()?.into_any_element(),
+            Overlay::InviteReady { link } => people::invite_ready(link, cx),
+            Overlay::ResetReady { user, link } => {
+                let name = self.ui.read(cx).store.shown().map(|s| people::name_of(s, user)).unwrap_or_default();
+                people::reset_ready(name, link, cx)
             }
         };
         let scrim = div()
@@ -416,6 +483,11 @@ pub fn sheet_frame(width: f32) -> gpui_kit::Div {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Shortcuts reach the shell through focus. When focus is outside it (just signed in: the
+        // field that had it is gone), take it, before an overlay opened now focuses its field.
+        if !self.focus.contains_focused(window, cx) {
+            window.focus(&self.focus, cx);
+        }
         self.sync_overlay(window, cx);
         let overlay = self.render_overlay(cx);
         let banner = self.banner(cx);
@@ -425,6 +497,10 @@ impl Render for Shell {
             let view = self.ui.read(cx).view();
             match view {
                 View::Project { id, tab } => project::view(self, id, tab, window, cx),
+                View::Members => people::members(self, cx),
+                View::Invites => people::invites(self, cx),
+                View::Audit => people::audit(self, cx),
+                View::Account => people::account(self, window, cx),
                 other => content::view(self, other, cx),
             }
         } else {
@@ -457,6 +533,12 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ShowBoard, _, cx| this.show_tab(Tab::Board, cx)))
             .on_action(cx.listener(|this, _: &ShowArchive, _, cx| this.show_tab(Tab::Archive, cx)))
             .on_action(cx.listener(|this, _: &ShowLabels, _, cx| this.show_tab(Tab::LabelsAndModules, cx)))
+            .on_action(cx.listener(|this, _: &ShowAccess, _, cx| this.show_tab(Tab::Access, cx)))
+            .on_action(cx.listener(|this, _: &InvitePeople, _, cx| this.invite_people(cx)))
+            .on_action(cx.listener(|this, _: &GoMembers, _, cx| this.go_staff(View::Members, cx)))
+            .on_action(cx.listener(|this, _: &GoInvites, _, cx| this.go_staff(View::Invites, cx)))
+            .on_action(cx.listener(|this, _: &GoAudit, _, cx| this.go_staff(View::Audit, cx)))
+            .on_action(cx.listener(|this, _: &ShowAccount, _, cx| this.go(View::Account, cx)))
             .on_action(cx.listener(|this, _: &TogglePin, _, cx| match this.current_task(cx) {
                 Some(t) => this.toggle_pin(t, cx),
                 None => this.toast("Open a work item to pin it.", cx),

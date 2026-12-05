@@ -3,8 +3,8 @@
 use uuid::Uuid;
 
 use crate::records::{
-    AccessChange, Deleted, LabelRecord, LaneRecord, MemberChange, ModuleRecord, PinRecord, ProjectMemberRecord,
-    ProjectRecord, Snapshot, TaskRecord, WorkspaceRecord,
+    AccessChange, Deleted, InviteRecord, LabelRecord, LaneRecord, MemberChange, ModuleRecord, PinRecord,
+    ProjectMemberRecord, ProjectRecord, Snapshot, TaskRecord, WorkspaceRecord,
 };
 use crate::wire::{EventEnvelope, EventKind};
 
@@ -15,7 +15,8 @@ pub enum Applied {
     Ignored,
     /// Access to a project was granted: fetch its bundle.
     NeedsProject(Uuid),
-    /// Too much changed at once (an import): reload the snapshot.
+    /// Too much changed at once (an import), or what this person may see changed in a way
+    /// events don't carry (their own role, the people they may see): reload the snapshot.
     NeedsResync,
     /// The data did not have the expected shape: reload the snapshot.
     Malformed(String),
@@ -40,7 +41,21 @@ fn apply_kind(snap: &mut Snapshot, ev: &EventEnvelope) -> Result<Applied, Applie
         K::WorkspaceUpdated => snap.workspace = data::<WorkspaceRecord>(ev)?,
         K::MemberJoined | K::MemberUpdated => {
             let m: MemberChange = data(ev)?;
+            // A new role of one's own changes what one may see everywhere (people, invites).
+            let my_role_changed =
+                m.user_id == snap.me && snap.people.get(&m.user_id).is_some_and(|p| p.role != m.person.role);
             snap.people.insert(m.user_id, m.person);
+            if my_role_changed {
+                return Ok(Applied::NeedsResync);
+            }
+        }
+        K::AccessPeopleChanged => {
+            let a: crate::records::UserRef = data(ev)?;
+            return Ok(if a.user_id == snap.me { Applied::NeedsResync } else { Applied::Ignored });
+        }
+        K::InviteCreated | K::InviteUpdated => {
+            let i: InviteRecord = data(ev)?;
+            snap.invites.insert(i.id, i);
         }
         K::AccessProjectGranted => {
             let a: AccessChange = data(ev)?;
@@ -132,6 +147,9 @@ fn remove_project(snap: &mut Snapshot, id: Uuid) {
     snap.modules.retain(|_, x| x.project_id != id);
     snap.tasks.retain(|_, x| x.project_id != id);
     snap.pins.retain(|_, x| x.project_id != id);
+    for invite in snap.invites.values_mut() {
+        invite.projects.retain(|p| p.project_id != id);
+    }
 }
 
 /// Adds a project bundle fetched after access was granted.

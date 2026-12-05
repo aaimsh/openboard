@@ -13,7 +13,7 @@ pub mod markdown_view;
 pub mod wrapped;
 
 pub use field::field;
-pub use label::label;
+pub use label::{label, label_ltr};
 pub use markdown_editor::markdown_editor;
 pub use markdown_view::markdown_view;
 pub use wrapped::wrapped;

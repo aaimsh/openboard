@@ -20,6 +20,17 @@ pub enum Overlay {
         theirs: String,
         theirs_version: i64,
     },
+    /// The invite dialog: role, projects, how many uses.
+    Invite,
+    /// A new invite link, shown once (the server keeps only its hash).
+    InviteReady {
+        link: String,
+    },
+    /// A new password reset link for someone, shown once.
+    ResetReady {
+        user: Uuid,
+        link: String,
+    },
 }
 
 #[derive(Debug, Default)]

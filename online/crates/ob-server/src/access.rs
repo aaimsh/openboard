@@ -1,10 +1,15 @@
 //! Access checks against the database, through `ob_project_level` (the SQL twin of
 //! `ob_shared::access::project_level`). Hidden answers 404; visible but not allowed answers 403.
+use std::collections::HashMap;
+
 use ob_shared::access::Level;
+use ob_shared::records::UserRef;
+use ob_shared::wire::EventKind;
 use uuid::Uuid;
 
 use crate::auth::Member;
 use crate::error::{ApiError, ApiResult};
+use crate::events::{Events, Scope};
 
 fn parse(level: &str) -> Level {
     match level {
@@ -59,6 +64,39 @@ pub async fn visible_projects(conn: &mut sqlx::PgConnection, ws: Uuid, user: Uui
         .fetch_all(conn)
         .await?;
     Ok(rows.into_iter().map(|(id, l)| (id, parse(&l))).collect())
+}
+
+/// Who each guest may see (and each of `also`, whatever their role), by `ob_visible_people`.
+/// Taken before and after a change of access, it tells whose people list changed.
+pub type PeopleViews = HashMap<Uuid, Vec<Uuid>>;
+
+pub async fn people_views(conn: &mut sqlx::PgConnection, ws: Uuid, also: &[Uuid]) -> ApiResult<PeopleViews> {
+    let rows: Vec<(Uuid, Vec<Uuid>)> = sqlx::query_as(
+        "SELECT m.user_id, coalesce(array_agg(v.person ORDER BY v.person) FILTER (WHERE v.person IS NOT NULL), '{}')
+         FROM workspace_member m
+         LEFT JOIN LATERAL ob_visible_people(m.workspace_id, m.user_id) AS v(person) ON true
+         WHERE m.workspace_id = $1 AND m.deactivated_at IS NULL AND (m.role = 'guest' OR m.user_id = ANY($2))
+         GROUP BY m.user_id",
+    )
+    .bind(ws)
+    .bind(also)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// Tells each person whose people list differs between `before` and `after` to reload: events
+/// about people they can no longer see don't reach them, and people they can now see have sent
+/// none.
+pub fn people_changed(events: &mut Events, before: &PeopleViews, after: &PeopleViews) {
+    let mut users: Vec<Uuid> = before.keys().chain(after.keys()).copied().collect();
+    users.sort();
+    users.dedup();
+    for user in users {
+        if before.get(&user) != after.get(&user) {
+            events.push(Scope::User(user), EventKind::AccessPeopleChanged, UserRef { user_id: user });
+        }
+    }
 }
 
 /// The project a task, lane, label or module belongs to, if it is in this workspace.

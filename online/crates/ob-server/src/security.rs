@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::error::ApiError;
 
-pub const MIN_PASSWORD_LEN: usize = 8;
+pub const MIN_PASSWORD_LEN: usize = 10;
 
 /// A new secret: 32 random bytes, URL-safe text. Only its hash is stored.
 pub fn new_token() -> String {

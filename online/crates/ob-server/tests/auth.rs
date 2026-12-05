@@ -107,12 +107,14 @@ async fn password_change_revokes_other_sessions() {
         .await
         .unwrap_err();
     assert_eq!(wrong.status(), Some(422));
+    // At least 10 characters, as the app says.
     let short = w
         .owner
-        .post::<_, Value>("/me/password", &json!({ "current_password": PASSWORD, "new_password": "short" }))
+        .post::<_, Value>("/me/password", &json!({ "current_password": PASSWORD, "new_password": "nine char" }))
         .await
         .unwrap_err();
     assert_eq!(short.status(), Some(422));
+    assert_eq!(short.to_string(), "A password has at least 10 characters.");
     w.owner
         .send_raw(
             reqwest::Method::POST,
@@ -176,4 +178,37 @@ async fn admin_reset_link_works_once() {
         )
         .await;
     assert_eq!(expired.unwrap_err().status(), Some(410));
+}
+
+/// The Account screen lists sessions by the device they were made on, however they were made:
+/// setup, sign-in, an invite or a reset link.
+#[tokio::test]
+async fn sessions_are_named_by_their_device() {
+    let server = TestServer::start().await;
+    let mac = Client::new(&server.base).with_device("Mac · OpenBoard Online 0.1.0");
+    let signed = mac.setup(&server.setup_token, "Team", "Olivia Owner", "owner@example.com", PASSWORD).await.unwrap();
+    let owner = mac.with_token(&signed.token);
+    let ws = signed.workspaces[0].id;
+    let pc = Client::new(&server.base).with_device("Windows PC · OpenBoard Online 0.1.0");
+    pc.login("owner@example.com", PASSWORD, "").await.unwrap();
+    let invite: Value = owner.post(&format!("/workspaces/{ws}/invites"), &json!({ "role": "member" })).await.unwrap();
+    let joined =
+        pc.accept_invite(invite["token"].as_str().unwrap(), "Mia Member", "mia@example.com", PASSWORD).await.unwrap();
+    let reset: Value =
+        owner.post(&format!("/workspaces/{ws}/members/{}/password-reset", joined.user.id), &json!({})).await.unwrap();
+    let mia = mac.use_reset(reset["token"].as_str().unwrap(), "a new password 1").await.unwrap();
+
+    let labels = |sessions: Vec<Value>| -> Vec<(String, bool)> {
+        sessions.iter().map(|s| (s["label"].as_str().unwrap().to_string(), s["current"] == true)).collect()
+    };
+    let mine: Vec<Value> = owner.get("/me/sessions").await.unwrap();
+    assert_eq!(
+        labels(mine),
+        [
+            ("Windows PC · OpenBoard Online 0.1.0".to_string(), false),
+            ("Mac · OpenBoard Online 0.1.0".to_string(), true)
+        ]
+    );
+    let theirs: Vec<Value> = mac.with_token(&mia.token).get("/me/sessions").await.unwrap();
+    assert_eq!(labels(theirs), [("Mac · OpenBoard Online 0.1.0".to_string(), true)], "the reset ended the join's");
 }

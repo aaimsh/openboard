@@ -15,7 +15,8 @@ use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::access::{project_level, require, visible_projects};
+use crate::access::{PeopleViews, people_changed, people_views, project_level, require, visible_projects};
+use crate::audit;
 use crate::auth::{Member, Session};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{Events, Scope};
@@ -292,8 +293,10 @@ pub async fn update(
     };
     let notes = body.notes.clone().unwrap_or(current.notes.clone());
     let visibility = body.visibility.unwrap_or(current.visibility);
-    // Visibility moves who can see it: note everyone's access before.
-    let watchers = if visibility != current.visibility { members_access(&mut tx, me.ws).await? } else { Vec::new() };
+    // Visibility moves who can see it: note everyone's access before, and who guests can see.
+    let moved = visibility != current.visibility;
+    let watchers = if moved { members_access(&mut tx, me.ws).await? } else { Vec::new() };
+    let people_before = if moved { people_views(&mut tx, me.ws, &[]).await? } else { PeopleViews::new() };
     sqlx::query(
         "UPDATE project SET name = $2, key = $3, notes = $4, icon = $5, color = $6, theme = $7, visibility = $8, search_norm = $9
          WHERE id = $1",
@@ -314,6 +317,18 @@ pub async fn update(
     events.push(Scope::Project(id), EventKind::ProjectUpdated, &project);
     for (user, before) in watchers {
         reconcile_access(&mut tx, &mut events, me.ws, user, &before).await?;
+    }
+    if moved {
+        people_changed(&mut events, &people_before, &people_views(&mut tx, me.ws, &[]).await?);
+        audit::write(
+            &mut tx,
+            Some(me.ws),
+            Some(me.user_id),
+            "project.visibility",
+            &id.to_string(),
+            json!({ "visibility": visibility, "name": project.name }),
+        )
+        .await?;
     }
     events.commit(tx, &state).await?;
     Ok(Json(project))
@@ -414,6 +429,8 @@ pub async fn delete(State(state): State<AppState>, session: Session, Path(id): P
     let mut tx = state.pool.begin().await?;
     require(&mut tx, &me, id, Level::Manage).await?;
     sqlx::query("SELECT id FROM project WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *tx).await?;
+    let gone = repo::project(&mut tx, id).await?;
+    let people_before = people_views(&mut tx, me.ws, &[]).await?;
     // Once it is gone nobody "can see" it, so each person who could gets the event addressed to them.
     let viewers: Vec<Uuid> = sqlx::query_scalar(
         "SELECT m.user_id FROM workspace_member m WHERE m.workspace_id = $1 AND EXISTS
@@ -428,7 +445,16 @@ pub async fn delete(State(state): State<AppState>, session: Session, Path(id): P
     for user in viewers {
         events.push(Scope::User(user), EventKind::ProjectDeleted, Deleted { id });
     }
-    crate::audit::write(&mut tx, Some(me.ws), Some(me.user_id), "project.deleted", &id.to_string(), json!({})).await?;
+    people_changed(&mut events, &people_before, &people_views(&mut tx, me.ws, &[]).await?);
+    audit::write(
+        &mut tx,
+        Some(me.ws),
+        Some(me.user_id),
+        "project.deleted",
+        &id.to_string(),
+        json!({ "name": gone.name, "key": gone.key }),
+    )
+    .await?;
     events.commit(tx, &state).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -488,7 +514,18 @@ pub async fn set_member(
     require(&mut tx, &me, id, Level::Manage).await?;
     let role = role_of(&mut tx, me.ws, user).await?;
     check_project_role(role, body.role)?;
+    let record = ProjectMemberRecord { project_id: id, user_id: user, role: body.role };
+    let from: Option<String> =
+        sqlx::query_scalar("SELECT role FROM project_member WHERE project_id = $1 AND user_id = $2 FOR UPDATE")
+            .bind(id)
+            .bind(user)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if from.as_deref() == Some(body.role.as_str()) {
+        return Ok(Json(record));
+    }
     let before = visible_projects(&mut tx, me.ws, user).await?;
+    let people_before = people_views(&mut tx, me.ws, &[]).await?;
     sqlx::query(
         "INSERT INTO project_member (workspace_id, project_id, user_id, role) VALUES ($1, $2, $3, $4)
          ON CONFLICT (project_id, user_id) DO UPDATE SET role = EXCLUDED.role",
@@ -499,10 +536,20 @@ pub async fn set_member(
     .bind(body.role.as_str())
     .execute(&mut *tx)
     .await?;
-    let record = ProjectMemberRecord { project_id: id, user_id: user, role: body.role };
     let mut events = Events::new(me.ws, Some(me.user_id));
     events.push(Scope::Project(id), EventKind::ProjectMemberSet, &record);
     reconcile_access(&mut tx, &mut events, me.ws, user, &before).await?;
+    people_changed(&mut events, &people_before, &people_views(&mut tx, me.ws, &[]).await?);
+    let name = repo::project(&mut tx, id).await?.name;
+    audit::write(
+        &mut tx,
+        Some(me.ws),
+        Some(me.user_id),
+        "project.member_set",
+        &id.to_string(),
+        json!({ "user_id": user, "role": body.role, "from": from, "name": name }),
+    )
+    .await?;
     events.commit(tx, &state).await?;
     state.hub.recheck(user);
     Ok(Json(record))
@@ -517,6 +564,7 @@ pub async fn remove_member(
     let mut tx = state.pool.begin().await?;
     require(&mut tx, &me, id, Level::Manage).await?;
     let before = visible_projects(&mut tx, me.ws, user).await?;
+    let people_before = people_views(&mut tx, me.ws, &[]).await?;
     let n = sqlx::query("DELETE FROM project_member WHERE project_id = $1 AND user_id = $2")
         .bind(id)
         .bind(user)
@@ -529,6 +577,17 @@ pub async fn remove_member(
     let mut events = Events::new(me.ws, Some(me.user_id));
     events.push(Scope::Project(id), EventKind::ProjectMemberRemoved, AccessChange { user_id: user, project_id: id });
     reconcile_access(&mut tx, &mut events, me.ws, user, &before).await?;
+    people_changed(&mut events, &people_before, &people_views(&mut tx, me.ws, &[]).await?);
+    let name = repo::project(&mut tx, id).await?.name;
+    audit::write(
+        &mut tx,
+        Some(me.ws),
+        Some(me.user_id),
+        "project.member_removed",
+        &id.to_string(),
+        json!({ "user_id": user, "name": name }),
+    )
+    .await?;
     events.commit(tx, &state).await?;
     state.hub.recheck(user);
     Ok(StatusCode::NO_CONTENT)

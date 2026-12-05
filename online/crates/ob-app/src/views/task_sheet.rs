@@ -325,7 +325,11 @@ impl Render for TaskSheet {
                     t.assignee_id.is_none(),
                     Choice::Assignee(None),
                 )];
-                v.extend(query::assignable(&snap, t.project_id).into_iter().map(|p| {
+                let assignable = query::assignable(&snap, t.project_id);
+                // Someone who can no longer be assigned stays shown while they are.
+                let current =
+                    t.assignee_id.filter(|a| !assignable.iter().any(|p| p.id == *a)).and_then(|a| snap.people.get(&a));
+                v.extend(assignable.into_iter().chain(current).map(|p| {
                     (
                         format!("opt-assignee-{}", p.id),
                         p.name.clone(),
@@ -432,6 +436,7 @@ impl Render for TaskSheet {
             t.label_ids.iter().filter_map(|l| snap.labels.get(l)).map(|l| l.name.clone()).collect();
         let creator =
             t.created_by.and_then(|c| snap.people.get(&c)).map(|p| p.name.clone()).unwrap_or("Unknown".into());
+        let key = snap.projects.get(&t.project_id).map(|p| p.key.clone()).unwrap_or_default();
 
         let mut props = div().w(px(300.)).flex_none().flex().flex_col().gap_1();
         for (prop, name, value) in [
@@ -447,35 +452,40 @@ impl Render for TaskSheet {
                 props = props.child(list(cx));
             }
         }
-        props = props
-            .child(prop_row(
-                "Due",
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .child(if editable {
-                        field(&self.due).into_any_element()
-                    } else {
-                        style::note(t.due_date.map(|d| d.to_string()).unwrap_or("None".into())).into_any_element()
-                    })
-                    .when_some(self.due_error.clone(), |d, e| d.child(style::note(e).text_color(style::red())))
-                    .into_any_element(),
-            ))
-            .child(prop_row("Created by", div().child(label(creator)).into_any_element()))
-            .child(style::note("One assignee per work item. Only people who can edit this project are listed.").mt_2())
-            .child(div().flex().gap_2().mt_2().when(
-                editable || (writable && archived && query::level(&snap, t.project_id) >= Level::Edit),
-                |d| {
-                    d.child(
-                        button("task-archive", if archived { "Restore" } else { "Archive" }, Look::Plain, true)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let id = this.task;
-                                this.shell.update(cx, |sh, cx| sh.toggle_archived(id, cx));
-                            })),
-                    )
-                },
-            ));
+        props =
+            props
+                .child(prop_row(
+                    "Due",
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .child(if editable {
+                            field(&self.due).into_any_element()
+                        } else {
+                            style::note(t.due_date.map(|d| d.to_string()).unwrap_or("None".into())).into_any_element()
+                        })
+                        .when_some(self.due_error.clone(), |d, e| d.child(style::note(e).text_color(style::red())))
+                        .into_any_element(),
+                ))
+                .child(prop_row("Created by", div().child(label(creator)).into_any_element()))
+                .child(
+                    div().mt_2().text_size(px(12.)).text_color(style::mute()).child(label(format!(
+                        "One assignee per work item. Only people who can edit {key} are listed."
+                    ))),
+                )
+                .child(div().flex().gap_2().mt_2().when(
+                    editable || (writable && archived && query::level(&snap, t.project_id) >= Level::Edit),
+                    |d| {
+                        d.child(
+                            button("task-archive", if archived { "Restore" } else { "Archive" }, Look::Plain, true)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let id = this.task;
+                                    this.shell.update(cx, |sh, cx| sh.toggle_archived(id, cx));
+                                })),
+                        )
+                    },
+                ));
 
         let history: Vec<AnyElement> = self
             .history

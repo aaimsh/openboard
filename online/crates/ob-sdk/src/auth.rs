@@ -64,7 +64,9 @@ impl Client {
         self.get("/me").await
     }
 
+    /// Signs in. An empty `device` names the session by [`Client::with_device`].
     pub async fn login(&self, email: &str, password: &str, device: &str) -> Result<SignedIn, SdkError> {
+        let device = if device.trim().is_empty() { self.device() } else { device };
         self.post("/auth/login", &json!({ "email": email, "password": password, "device": device })).await
     }
 
@@ -82,7 +84,7 @@ impl Client {
     ) -> Result<SignedIn, SdkError> {
         let body = json!({
             "setup_token": setup_token, "workspace_name": workspace_name,
-            "name": name, "email": email, "password": password,
+            "name": name, "email": email, "password": password, "device": self.device(),
         });
         self.post("/setup", &body).await
     }
@@ -98,12 +100,13 @@ impl Client {
         email: &str,
         password: &str,
     ) -> Result<SignedIn, SdkError> {
-        let body = json!({ "name": name, "email": email, "password": password });
+        let body = json!({ "name": name, "email": email, "password": password, "device": self.device() });
         self.post(&format!("/invites/{}/accept", path_part(token)), &body).await
     }
 
     pub async fn use_reset(&self, token: &str, password: &str) -> Result<SignedIn, SdkError> {
-        self.post(&format!("/password-resets/{}", path_part(token)), &json!({ "password": password })).await
+        let body = json!({ "password": password, "device": self.device() });
+        self.post(&format!("/password-resets/{}", path_part(token)), &body).await
     }
 }
 

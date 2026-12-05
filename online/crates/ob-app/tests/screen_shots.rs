@@ -1,4 +1,4 @@
-//! Screenshots of the M2 screens with Arabic work items, rendered by the platform's headless
+//! Screenshots of the screens with Arabic work items and names, rendered by the platform's headless
 //! renderer (wgpu on Linux, Metal on macOS; Windows has none in this GPUI). Run with
 //! `cargo test -p ob-app --test screen_shots -- --ignored --test-threads=1`. Images go to
 //! `OB_RTL_SHOTS` (default `target/rtl-shots`), next to the Arabic corpus.
@@ -13,8 +13,8 @@ use ob_app::state::ui::Ui;
 use ob_app::views::shell::Shell;
 use ob_client::fixtures::*;
 use ob_client::store::{Conn, Update};
-use ob_shared::model::{Priority, TaskKind};
-use ob_shared::records::Snapshot;
+use ob_shared::model::{Priority, ProjectRole, TaskKind, WorkspaceRole};
+use ob_shared::records::{InviteProjectRecord, InviteRecord, ProjectMemberRecord, Snapshot};
 
 fn shots_dir() -> std::path::PathBuf {
     std::env::var_os("OB_RTL_SHOTS")
@@ -38,10 +38,32 @@ fn workspace() -> Snapshot {
     extra.assignee_id = Some(uid(OWNER));
     extra.due_date = Some(today() - chrono::Duration::days(1));
     s.tasks.insert(extra.id, extra);
+    // An Arabic name among the people, a guest on WEB.
+    let (id, noura) = person(5, "نورة الحربي", WorkspaceRole::Guest);
+    s.people.insert(id, noura);
+    s.project_members.push(ProjectMemberRecord { project_id: uid(WEB), user_id: id, role: ProjectRole::Viewer });
+    s.people.get_mut(&uid(VIEWER)).unwrap().deactivated = true;
+    let invite = InviteRecord {
+        id: uid(900),
+        role: WorkspaceRole::Guest,
+        projects: vec![InviteProjectRecord { project_id: uid(WEB), role: ProjectRole::Editor }],
+        created_by: uid(OWNER),
+        created_at: t0(),
+        expires_at: chrono::Utc::now() + chrono::Duration::days(6),
+        max_uses: 5,
+        uses: 1,
+        revoked_at: None,
+    };
+    s.invites.insert(invite.id, invite);
     s
 }
 
 fn shoot(name: &str, view: View, overlay: Option<Overlay>) {
+    shoot_with(name, view, overlay, |_| {});
+}
+
+/// Like `shoot`, after `prep` has fed the window what the server would answer.
+fn shoot_with(name: &str, view: View, overlay: Option<Overlay>, prep: impl FnOnce(&mut Ui) + 'static) {
     if cfg!(target_os = "windows") {
         eprintln!("skipped: no headless renderer on Windows");
         return;
@@ -61,7 +83,9 @@ fn shoot(name: &str, view: View, overlay: Option<Overlay>) {
                 ui.today = Some(today());
                 ui.receive(Update::Snapshot(Box::new(workspace())), t0());
                 ui.receive(Update::Status(Conn::Live), t0());
+                ui.server = "https://board.acme.test".into();
                 ui.go(view);
+                prep(&mut ui);
                 if let Some(o) = overlay {
                     ui.overlays.open(o);
                 }
@@ -105,4 +129,66 @@ fn home() {
 #[ignore = "needs a GPU or software renderer; run with --ignored"]
 fn command_bar() {
     shoot("m2-palette", View::Project { id: uid(WEB), tab: Tab::Board }, Some(Overlay::Palette));
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn members() {
+    shoot("m3-members", View::Members, None);
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn invites() {
+    shoot("m3-invites", View::Invites, None);
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn invite_dialog() {
+    shoot("m3-invite", View::Invites, Some(Overlay::Invite));
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn reset_link() {
+    shoot(
+        "m3-reset-link",
+        View::Members,
+        Some(Overlay::ResetReady { user: uid(5), link: "https://board.acme.test/join#reset-Qm9vZDNkYXk".into() }),
+    );
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn access_tab() {
+    shoot("m3-access", View::Project { id: uid(WEB), tab: Tab::Access }, None);
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn audit_log() {
+    shoot_with("m3-audit", View::Audit, None, |ui| {
+        let rows = serde_json::json!([
+            { "id": 3, "at": chrono::Utc::now() - chrono::Duration::minutes(4), "actor_id": uid(OWNER), "action": "project.member_set",
+              "target": uid(WEB).to_string(), "data": { "user_id": uid(5), "role": "viewer", "from": null, "name": "Website" } },
+            { "id": 2, "at": chrono::Utc::now() - chrono::Duration::hours(3), "actor_id": uid(5), "action": "invite.accepted",
+              "target": uid(5).to_string(), "data": { "role": "guest", "invited_by": uid(OWNER) } },
+            { "id": 1, "at": t0() - chrono::Duration::days(2), "actor_id": uid(OWNER), "action": "member.deactivated",
+              "target": uid(VIEWER).to_string(), "data": { "unassigned": 2 } },
+        ]);
+        ui.receive(ob_client::store::Update::Answer { id: 1, result: Ok(rows) }, t0());
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn account() {
+    shoot_with("m3-account", View::Account, None, |ui| {
+        let sessions = serde_json::json!([
+            { "id": uid(70), "label": "Linux · OpenBoard Online 0.1", "created_at": t0(), "last_used_at": t0(), "current": true },
+            { "id": uid(71), "label": "Mac · OpenBoard Online 0.1", "created_at": t0(), "last_used_at": t0() - chrono::Duration::days(2), "current": false },
+        ]);
+        ui.receive(ob_client::store::Update::Answer { id: 1, result: Ok(sessions) }, t0());
+    });
 }

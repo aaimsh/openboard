@@ -1,12 +1,16 @@
 //! The window's root: the sign-in screens until a session exists, then the shell. A saved token
-//! is tried first; if the server says it's no longer good, the sign-in screen comes back.
+//! is tried first; if the server says it's no longer good, the sign-in screen comes back. So it
+//! does when the live session's token stops working (signed out elsewhere, deactivated).
+use std::path::PathBuf;
+
 use gpui_kit::{AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Window, div};
+use ob_client::store::Conn;
 use ob_sdk::auth::WorkspaceRef;
 use ob_sdk::{Client, SdkError};
 use uuid::Uuid;
 
 use crate::net::{live, runtime};
-use crate::state::prefs::Prefs;
+use crate::state::prefs::{self, Prefs};
 use crate::state::ui::Ui;
 use crate::text::label;
 use crate::views::auth::{AuthView, Authenticated};
@@ -22,10 +26,32 @@ pub enum Screen {
 
 pub struct OpenBoard {
     pub screen: Screen,
+    /// Where the session is kept; `None` keeps nothing.
+    prefs_dir: Option<PathBuf>,
     prefs: Prefs,
     client: Option<Client>,
     needs_auth: bool,
+    /// Why the sign-in screen came back, shown on it.
+    notice: Option<String>,
     _sub: Option<Subscription>,
+    /// Watches the live session for a token that stopped working.
+    _watch: Option<Subscription>,
+}
+
+/// What the sign-in screen says when the server ended the session.
+pub const SIGNED_OUT: &str =
+    "You were signed out: your session ended or your account was deactivated. Sign in again to continue.";
+
+/// How this app's sessions are named on the Account screen: "Mac · OpenBoard Online 0.1".
+pub fn device_label() -> String {
+    let os = if cfg!(target_os = "macos") {
+        "Mac"
+    } else if cfg!(target_os = "windows") {
+        "Windows PC"
+    } else {
+        "Linux"
+    };
+    format!("{os} · OpenBoard Online {}.{}", env!("CARGO_PKG_VERSION_MAJOR"), env!("CARGO_PKG_VERSION_MINOR"))
 }
 
 /// The workspace to open: the one used last if it's still there, else the first.
@@ -35,8 +61,22 @@ pub fn pick_workspace(workspaces: &[WorkspaceRef], last: Option<Uuid>) -> Option
 
 impl OpenBoard {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let prefs = Prefs::load();
-        let mut this = Self { screen: Screen::Opening, prefs, client: None, needs_auth: false, _sub: None };
+        Self::with_prefs_dir(prefs::dir(), window, cx)
+    }
+
+    /// The app keeping its session in `dir` (each test computer has its own).
+    pub fn with_prefs_dir(dir: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let prefs = dir.as_deref().map(Prefs::load_from).unwrap_or_default();
+        let mut this = Self {
+            screen: Screen::Opening,
+            prefs_dir: dir,
+            prefs,
+            client: None,
+            needs_auth: false,
+            notice: None,
+            _sub: None,
+            _watch: None,
+        };
         match this.prefs.token.clone() {
             Some(token) if !this.prefs.server.is_empty() => {
                 let client = Client::new(this.prefs.server.clone()).with_token(token);
@@ -64,9 +104,20 @@ impl OpenBoard {
         this
     }
 
+    fn save_prefs(&self) {
+        if let Some(dir) = &self.prefs_dir {
+            let _ = self.prefs.save_to(dir);
+        }
+    }
+
     fn show_auth(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (server, email) = (self.prefs.server.clone(), self.prefs.email.clone());
-        let auth = cx.new(|cx| AuthView::new(server, email, window, cx));
+        let notice = self.notice.take();
+        let auth = cx.new(|cx| {
+            let mut auth = AuthView::new(server, email, window, cx);
+            auth.notice = notice;
+            auth
+        });
         self._sub = Some(cx.subscribe(&auth, |this, _, ev: &Authenticated, cx| {
             let ws = pick_workspace(&ev.signed.workspaces, this.prefs.workspace);
             this.prefs.server = ev.client.base().to_string();
@@ -74,7 +125,7 @@ impl OpenBoard {
             this.prefs.token = Some(ev.signed.token.clone());
             match ws {
                 Some(ws) => this.open_shell(ev.client.clone(), ws, cx),
-                None => this.prefs.save(),
+                None => this.save_prefs(),
             }
         }));
         self.screen = Screen::Auth(auth);
@@ -83,9 +134,21 @@ impl OpenBoard {
 
     fn open_shell(&mut self, client: Client, ws: Uuid, cx: &mut Context<Self>) {
         self.prefs.workspace = Some(ws);
-        self.prefs.save();
-        let ui = cx.new(|_| Ui::new());
+        self.save_prefs();
+        let server = client.base().to_string();
+        let ui = cx.new(|_| {
+            let mut ui = Ui::new();
+            // Invite and reset links made here point at this server.
+            ui.server = server;
+            ui
+        });
         live::start(&ui, client.clone(), ws, cx);
+        self._watch = Some(cx.observe(&ui, |this, ui, cx| {
+            if *ui.read(cx).store.conn() == Conn::SignedOut {
+                this.notice = Some(SIGNED_OUT.into());
+                this.signed_out(cx);
+            }
+        }));
         let shell = cx.new(|cx| Shell::new(ui, Some(client.clone()), cx));
         self._sub = Some(cx.subscribe(&shell, |this, _, _: &SignOutRequested, cx| this.sign_out(cx)));
         self.client = Some(client);
@@ -103,11 +166,12 @@ impl OpenBoard {
 
     fn signed_out(&mut self, cx: &mut Context<Self>) {
         self.prefs.token = None;
-        self.prefs.save();
+        self.save_prefs();
         self.client = None;
         // The sign-in screen needs a window to build its fields; it is built on the next frame.
         self.screen = Screen::Opening;
         self._sub = None;
+        self._watch = None;
         self.needs_auth = true;
         cx.notify();
     }
@@ -141,6 +205,20 @@ mod tests {
 
     fn ws(n: u128) -> WorkspaceRef {
         WorkspaceRef { id: Uuid::from_u128(n), name: format!("W{n}"), slug: format!("w{n}"), role: "member".into() }
+    }
+
+    #[test]
+    fn sessions_are_named_by_the_computer_and_the_app_version() {
+        let label = device_label();
+        assert!(label.ends_with(" · OpenBoard Online 0.1"), "{label}");
+        let os = if cfg!(target_os = "macos") {
+            "Mac"
+        } else if cfg!(target_os = "windows") {
+            "Windows PC"
+        } else {
+            "Linux"
+        };
+        assert!(label.starts_with(os), "{label}");
     }
 
     #[test]

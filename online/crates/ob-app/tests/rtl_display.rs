@@ -296,3 +296,39 @@ fn d9_harakat_sit_above_their_letters() {
         assert!(lowest < 1.5, "no mark in this line sinks below its letter (lowest offset {lowest}, all {ys:?})");
     });
 }
+
+/// An email address or link reads left to right even when its name is Arabic: the domain stays
+/// after the name, as the prototype's `dir="ltr"` shows it.
+#[test]
+fn an_email_reads_left_to_right_whatever_its_letters() {
+    struct Email {
+        ltr: bool,
+        probe: Rc<RefCell<Option<LabelProbe>>>,
+    }
+    impl Render for Email {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let text = "نورة.الحربي@acme.test";
+            let l = if self.ltr { ob_app::text::label_ltr(text) } else { label(text) };
+            *self.probe.borrow_mut() = Some(l.probe());
+            div().size_full().p_4().font_family(FONT).text_size(px(16.)).child(div().w(px(400.)).child(l))
+        }
+    }
+    for ltr in [false, true] {
+        let mut cx = real_text_cx();
+        cx.update(gpui_kit::init);
+        let probe = Rc::new(RefCell::new(None));
+        let p = probe.clone();
+        let (window, _) = open_window(&mut cx, size(px(480.), px(120.)), |_, cx| cx.new(|_| Email { ltr, probe: p }));
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        let probe = probe.borrow().clone().expect("drawn");
+        let shown = probe.shown().unwrap();
+        let name = shown.find('ن').unwrap();
+        let domain_end = shown.rfind('t').unwrap();
+        let (name_x, domain_x) = (probe.x_of(name).unwrap(), probe.x_of(domain_end).unwrap());
+        if ltr {
+            assert!(domain_x > name_x, "the domain follows the name on the right: {domain_x} > {name_x}");
+        } else {
+            assert!(domain_x < name_x, "plain user text takes the Arabic direction: {domain_x} < {name_x}");
+        }
+    }
+}

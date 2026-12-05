@@ -1,0 +1,462 @@
+//! The M3 screens: Members, Invites, the invite dialog, reset links, the Audit log, Account and a
+//! project's Members & access tab, driven like a person would on a real window. Changes and calls
+//! are read from the channel the live session reads; the server's answers are fed back in.
+mod common;
+
+use chrono::{Duration, Utc};
+use common::screen::*;
+use ob_app::state::nav::{Tab, View};
+use ob_app::state::overlay::Overlay;
+use ob_app::views::access::GUEST_NOT_MANAGER;
+use ob_app::views::actions::COMMANDS;
+use ob_app::views::invite::GUEST_NEEDS_A_PROJECT;
+use ob_app::views::palette::{self, Item};
+use ob_client::calls::{AUDIT_PAGE, Call};
+use ob_client::fixtures::*;
+use ob_client::ops::{Op, ProjectPatch};
+use ob_shared::model::{ProjectRole, Visibility, WorkspaceRole};
+use ob_shared::records::{InviteProjectRecord, InviteRecord, Snapshot};
+use serde_json::json;
+
+fn members(me: u128) -> Screen {
+    open(me, world(me), View::Members)
+}
+
+/// The world with Omar Member made an admin, seen by him.
+fn admin_world() -> Snapshot {
+    let mut s = world(MEMBER);
+    s.people.get_mut(&uid(MEMBER)).unwrap().role = WorkspaceRole::Admin;
+    s
+}
+
+fn invite(n: u128, role: WorkspaceRole, uses: (i32, i32), revoked: bool, expires_in: Duration) -> InviteRecord {
+    InviteRecord {
+        id: uid(n),
+        role,
+        projects: vec![InviteProjectRecord { project_id: uid(WEB), role: ProjectRole::Viewer }],
+        created_by: uid(OWNER),
+        created_at: t0() + Duration::minutes(n as i64),
+        expires_at: Utc::now() + expires_in,
+        max_uses: uses.1,
+        uses: uses.0,
+        revoked_at: revoked.then(t0),
+    }
+}
+
+fn call_of(s: &mut Screen) -> (u64, Call) {
+    let calls = s.calls();
+    assert_eq!(calls.len(), 1, "one call: {calls:?}");
+    calls.into_iter().next().unwrap()
+}
+
+// --- Sidebar and commands ---
+
+#[test]
+fn the_workspace_section_is_for_the_owner_and_admins() {
+    let mut s = open(OWNER, world(OWNER), View::Home);
+    for item in ["nav-members", "nav-invites", "nav-audit"] {
+        assert!(s.shows(item), "{item}");
+    }
+    s.click("nav-members");
+    assert_eq!(s.view(), View::Members);
+    s.click("nav-invites");
+    assert_eq!(s.view(), View::Invites);
+
+    let mut admin = open(MEMBER, admin_world(), View::Home);
+    assert!(admin.shows("nav-members"), "admins too");
+
+    for who in [MEMBER, GUEST] {
+        let mut s = open(who, world(who), View::Home);
+        assert!(!s.shows("nav-members"));
+        assert!(!s.shows("nav-audit"));
+        s.press(&format!("{SECONDARY}-4"));
+        assert_eq!(s.view(), View::Home, "the shortcut doesn't open Members");
+        assert_eq!(s.toasts(), vec!["Members, invites and the audit log are for the owner and admins."]);
+        s.press(&format!("{SECONDARY}-shift-i"));
+        assert_eq!(s.overlay(), None, "no invite dialog");
+    }
+}
+
+#[test]
+fn the_staff_commands_are_offered_only_to_the_owner_and_admins() {
+    let names = |snap: &Snapshot, view: View| -> Vec<&'static str> {
+        palette::items(snap, view, "")
+            .into_iter()
+            .filter_map(|i| match i {
+                Item::Command(n) => Some(COMMANDS[n].name),
+                _ => None,
+            })
+            .collect()
+    };
+    let staff = ["Invite People…", "Members", "Invites", "Audit Log"];
+    let owner = names(&world(OWNER), View::Home);
+    let admin = names(&admin_world(), View::Home);
+    for c in staff {
+        assert!(owner.contains(&c), "{c} for the owner");
+        assert!(admin.contains(&c), "{c} for an admin");
+    }
+    for who in [MEMBER, GUEST] {
+        let offered = names(&world(who), View::Home);
+        for c in staff {
+            assert!(!offered.contains(&c), "{c} is not offered to {who}");
+        }
+        assert!(offered.contains(&"Account…"), "everyone has an account");
+    }
+    assert!(!owner.contains(&"Members & Access"), "needs a project");
+    let on_board = names(&world(GUEST), View::Project { id: uid(WEB), tab: Tab::Board });
+    assert!(on_board.contains(&"Members & Access"), "anyone who sees a project reads its access");
+}
+
+#[test]
+fn the_person_at_the_bottom_of_the_sidebar_opens_their_account() {
+    let mut s = open(GUEST, world(GUEST), View::Home);
+    s.click("nav-account");
+    assert_eq!(s.view(), View::Account);
+    assert_eq!(call_of(&mut s).1, Call::Sessions);
+    s.press(&format!("{SECONDARY}-1"));
+    s.press(&format!("{SECONDARY}-,"));
+    assert_eq!(s.view(), View::Account, "Account… has a shortcut too");
+}
+
+// --- Members ---
+
+#[test]
+fn the_owner_changes_a_role_from_its_select() {
+    let mut s = members(OWNER);
+    assert!(s.shows("members"));
+    assert!(!s.shows(&id("role", OWNER)), "the owner's own row is locked");
+    s.click(&id("role", MEMBER));
+    assert!(s.shows("select-menu"), "the options open");
+    s.click(&format!("role-{}-guest", uid(MEMBER)));
+    assert_eq!(s.sent(), vec![Op::SetRole { user: uid(MEMBER), role: WorkspaceRole::Guest }]);
+    assert_eq!(s.shown().people[&uid(MEMBER)].role, WorkspaceRole::Guest, "shown at once");
+    assert!(!s.shows("select-menu"), "picking closes the options");
+    // Only the owner makes admins.
+    s.click(&id("role", VIEWER));
+    s.click(&format!("role-{}-admin", uid(VIEWER)));
+    assert_eq!(s.sent(), vec![Op::SetRole { user: uid(VIEWER), role: WorkspaceRole::Admin }]);
+}
+
+#[test]
+fn an_admin_cannot_make_admins_or_change_the_owner() {
+    let mut s = open(MEMBER, admin_world(), View::Members);
+    assert!(!s.shows(&id("role", OWNER)));
+    assert!(!s.shows(&id("deactivate", OWNER)));
+    assert!(!s.shows(&id("role", MEMBER)), "nor their own role");
+    s.click(&id("role", VIEWER));
+    s.click(&format!("role-{}-admin", uid(VIEWER)));
+    assert_eq!(s.sent(), vec![], "the admin option is off");
+    s.click(&format!("role-{}-guest", uid(VIEWER)));
+    assert_eq!(s.sent(), vec![Op::SetRole { user: uid(VIEWER), role: WorkspaceRole::Guest }]);
+}
+
+#[test]
+fn deactivating_and_reactivating_someone() {
+    let mut s = members(OWNER);
+    s.click(&id("deactivate", VIEWER));
+    assert_eq!(s.sent(), vec![Op::Deactivate { user: uid(VIEWER) }]);
+    assert!(s.shown().people[&uid(VIEWER)].deactivated);
+    assert!(!s.shows(&id("deactivate", VIEWER)));
+    s.click(&id("role", VIEWER));
+    assert!(!s.shows("select-menu"), "a deactivated person's role can't be changed");
+    s.click(&id("reactivate", VIEWER));
+    assert_eq!(s.sent(), vec![Op::Reactivate { user: uid(VIEWER) }]);
+    assert!(!s.shown().people[&uid(VIEWER)].deactivated);
+}
+
+#[test]
+fn a_reset_link_is_made_on_request_and_shown_once() {
+    let mut s = members(OWNER);
+    s.click(&id("reset-link", MEMBER));
+    let (call, what) = call_of(&mut s);
+    assert_eq!(what, Call::ResetLink { user: uid(MEMBER) });
+    s.click(&id("reset-link", MEMBER));
+    assert_eq!(s.calls(), vec![], "one at a time");
+    s.answer(call, json!({ "token": "r3S7", "expires_at": t0() }));
+    let link = "https://board.acme.test/join#reset-r3S7".to_string();
+    assert_eq!(s.overlay(), Some(Overlay::ResetReady { user: uid(MEMBER), link: link.clone() }));
+    assert!(s.shows("link-ready"));
+    s.click("link-copy");
+    assert_eq!(s.clipboard().as_deref(), Some(link.as_str()));
+    assert_eq!(s.toasts(), vec!["Copied."]);
+    s.press("escape");
+    assert_eq!(s.overlay(), None);
+}
+
+// --- Invites ---
+
+#[test]
+fn the_invite_dialog_makes_a_guest_link() {
+    let mut s = members(OWNER);
+    s.click("invite-people");
+    assert_eq!(s.overlay(), Some(Overlay::Invite));
+    assert!(s.shows("invite-sheet"));
+    assert!(s.shows("invite-role-admin"), "the owner can invite admins");
+    // A guest invite with no project is refused here, with the prototype's words.
+    s.click("invite-create");
+    assert_eq!(s.calls(), vec![]);
+    assert!(s.shows("invite-error"));
+    assert_eq!(s.ui.read_with(&s.cx, |ui, _| ui.invite_error.clone()).as_deref(), Some(GUEST_NEEDS_A_PROJECT));
+    // A guest is never a manager.
+    s.click(&format!("invite-prole-{}-manager", uid(WEB)));
+    s.click(&format!("invite-prole-{}-viewer", uid(SECRET)));
+    s.click("invite-uses-5");
+    s.click("invite-create");
+    let (call, what) = call_of(&mut s);
+    assert_eq!(
+        what,
+        Call::CreateInvite {
+            role: WorkspaceRole::Guest,
+            projects: vec![InviteProjectRecord { project_id: uid(SECRET), role: ProjectRole::Viewer }],
+            max_uses: 5,
+        }
+    );
+    s.answer(call, json!({ "id": uid(900), "token": "k3Fz9Q", "expires_at": t0() }));
+    assert_eq!(s.overlay(), Some(Overlay::InviteReady { link: "https://board.acme.test/join#k3Fz9Q".into() }));
+    assert!(s.shows("link-box"));
+}
+
+#[test]
+fn the_server_refusing_an_invite_says_why_in_the_dialog() {
+    let mut s = members(OWNER);
+    s.press(&format!("{SECONDARY}-shift-i"));
+    s.click("invite-role-member");
+    s.click("invite-create");
+    let (call, what) = call_of(&mut s);
+    assert_eq!(what, Call::CreateInvite { role: WorkspaceRole::Member, projects: vec![], max_uses: 1 });
+    let refusal = ob_sdk::SdkError::from_status(
+        403,
+        &json!({ "error": { "code": "forbidden", "message": "Only the owner can invite admins." } }).to_string(),
+    );
+    s.receive(ob_client::store::Update::Answer { id: call, result: Err(refusal) });
+    assert_eq!(s.overlay(), Some(Overlay::Invite), "the dialog stays open");
+    assert!(s.shows("invite-error"));
+}
+
+#[test]
+fn an_admin_invites_members_and_guests_but_not_admins() {
+    let mut s = open(MEMBER, admin_world(), View::Invites);
+    s.click("invite-people");
+    assert!(s.shows("invite-role-member"));
+    assert!(s.shows("invite-role-guest"));
+    assert!(!s.shows("invite-role-admin"));
+}
+
+#[test]
+fn the_invites_screen_lists_the_links_that_still_work() {
+    let mut snap = world(OWNER);
+    for i in [
+        invite(901, WorkspaceRole::Guest, (0, 1), false, Duration::days(7)),
+        invite(902, WorkspaceRole::Member, (0, 5), true, Duration::days(7)),
+        invite(903, WorkspaceRole::Member, (0, 5), false, Duration::days(-1)),
+        invite(904, WorkspaceRole::Member, (5, 5), false, Duration::days(7)),
+    ] {
+        snap.invites.insert(i.id, i);
+    }
+    let mut s = open(OWNER, snap, View::Invites);
+    assert!(s.shows(&id("invite", 901)));
+    for gone in [902, 903, 904] {
+        assert!(!s.shows(&id("invite", gone)), "revoked, expired and used-up links are not listed ({gone})");
+    }
+    s.click(&id("revoke", 901));
+    assert_eq!(s.sent(), vec![Op::RevokeInvite { id: uid(901) }]);
+    assert!(!s.shows(&id("invite", 901)), "gone at once");
+}
+
+// --- Audit log ---
+
+#[test]
+fn the_audit_log_reads_its_rows_in_words_and_pages_back() {
+    let mut s = open(OWNER, world(OWNER), View::Home);
+    s.click("nav-audit");
+    let (call, what) = call_of(&mut s);
+    assert_eq!(what, Call::Audit { before: None });
+    let rows: Vec<serde_json::Value> = (0..AUDIT_PAGE)
+        .map(|i| {
+            json!({ "id": 1000 - i, "at": t0(), "actor_id": uid(OWNER), "action": "member.deactivated",
+                    "target": uid(VIEWER).to_string(), "data": { "unassigned": 2 } })
+        })
+        .collect();
+    s.answer(call, json!(rows));
+    assert!(s.shows("audit-1000"));
+    let text = s.ui.read_with(&s.cx, |ui, _| ui.audit.rows[0].clone()).text(&s.shown());
+    assert_eq!(text, "Deactivated Vera Viewer; 2 open tasks unassigned");
+    s.scroll_down("audit", 6000.);
+    s.click("audit-more");
+    assert_eq!(call_of(&mut s).1, Call::Audit { before: Some(1000 - AUDIT_PAGE + 1) });
+}
+
+// --- Account ---
+
+#[test]
+fn the_account_screen_renames_changes_the_password_and_signs_out_sessions() {
+    let mut s = open(MEMBER, world(MEMBER), View::Home);
+    s.press(&format!("{SECONDARY}-,"));
+    let (call, what) = call_of(&mut s);
+    assert_eq!(what, Call::Sessions);
+    let (this, other) = (uid(70), uid(71));
+    s.answer(
+        call,
+        json!([
+            { "id": this, "label": "Linux · OpenBoard Online 0.1", "created_at": t0(), "last_used_at": t0(), "current": true },
+            { "id": other, "label": "Mac · OpenBoard Online 0.1", "created_at": t0(), "last_used_at": t0(), "current": false },
+        ]),
+    );
+    assert!(s.shows(&format!("session-{this}")));
+    assert!(!s.shows(&format!("session-end-{this}")), "this app's own session isn't ended here");
+    s.click(&format!("session-end-{other}"));
+    let (call, what) = call_of(&mut s);
+    assert_eq!(what, Call::EndSession { id: other });
+    s.answer(call, serde_json::Value::Null);
+    assert!(!s.shows(&format!("session-{other}")));
+
+    // Rename.
+    s.act(|w, cx, shell| {
+        let name = shell.read(cx).account.as_ref().unwrap().name.clone();
+        name.update(cx, |f, cx| f.set_value("عمر الحسن", w, cx));
+    });
+    s.click("account-save-name");
+    assert_eq!(s.sent(), vec![Op::Rename { name: "عمر الحسن".into() }]);
+    assert_eq!(s.shown().people[&uid(MEMBER)].name, "عمر الحسن");
+
+    // A password needs the current one and 10 characters.
+    let set = |s: &mut Screen, current: &'static str, new: &'static str| {
+        s.act(move |w, cx, shell| {
+            let a = shell.read(cx).account.as_ref().unwrap();
+            let (c, n) = (a.current.clone(), a.new.clone());
+            c.update(cx, |f, cx| f.set_value(current, w, cx));
+            n.update(cx, |f, cx| f.set_value(new, w, cx));
+        });
+    };
+    set(&mut s, "old password 1", "nine char");
+    s.click("account-password");
+    assert_eq!(s.calls(), vec![]);
+    assert!(s.shows("account-error"));
+    set(&mut s, "old password 1", "a new password 1");
+    s.click("account-password");
+    let (call, what) = call_of(&mut s);
+    assert_eq!(what, Call::ChangePassword { current: "old password 1".into(), new: "a new password 1".into() });
+    assert!(!s.shows("account-error"));
+    s.answer(call, serde_json::Value::Null);
+    assert_eq!(s.toasts().last().map(String::as_str), Some("Password changed. Your other sessions are signed out."));
+    assert_eq!(call_of(&mut s).1, Call::Sessions, "the sessions are read again");
+    let cleared = s.cx.read(|cx| {
+        let shell = s.shell.read(cx);
+        let a = shell.account.as_ref().unwrap();
+        (a.current.read(cx).value().to_string(), a.new.read(cx).value().to_string())
+    });
+    assert_eq!(cleared, (String::new(), String::new()), "the password fields clear");
+}
+
+// --- A project's Members & access tab ---
+
+fn access(me: u128, project: u128) -> Screen {
+    open(me, world(me), View::Project { id: uid(project), tab: Tab::Access })
+}
+
+#[test]
+fn the_access_tab_shows_everyone_with_what_they_can_do_and_why() {
+    let mut s = access(OWNER, WEB);
+    assert!(s.shows("access"));
+    for who in [OWNER, MEMBER, GUEST, VIEWER] {
+        assert!(s.shows(&id("access", who)), "{who}");
+    }
+    assert!(s.shows(&id("prole", GUEST)), "people with a row have a role select");
+    assert!(!s.shows(&id("prole", MEMBER)), "an open project's member has no row");
+    // Make it private.
+    s.click("vis-private");
+    assert_eq!(
+        s.sent(),
+        vec![Op::UpdateProject {
+            id: uid(WEB),
+            patch: ProjectPatch { visibility: Some(Visibility::Private), ..Default::default() }
+        }]
+    );
+    // Change a role; the guest's manager option is off.
+    s.click(&id("prole", GUEST));
+    s.click(&format!("prole-{}-manager", uid(GUEST)));
+    assert_eq!(s.sent(), vec![]);
+    s.click(&format!("prole-{}-viewer", uid(GUEST)));
+    assert_eq!(
+        s.sent(),
+        vec![Op::SetProjectMember { project_id: uid(WEB), user: uid(GUEST), role: ProjectRole::Viewer }]
+    );
+    // Remove someone.
+    s.click(&id("premove", VIEWER));
+    assert_eq!(s.sent(), vec![Op::RemoveProjectMember { project_id: uid(WEB), user: uid(VIEWER) }]);
+    assert!(!s.shows(&id("premove", VIEWER)));
+}
+
+#[test]
+fn people_are_added_to_a_project_with_a_role() {
+    let mut s = access(OWNER, SECRET);
+    // Gus Guest comes first by name; pick Omar instead, as manager.
+    s.click("add-person");
+    s.click(&format!("add-person-{}", uid(MEMBER)));
+    s.click("add-role");
+    s.click("add-role-manager");
+    s.click("add-to-project");
+    assert_eq!(
+        s.sent(),
+        vec![Op::SetProjectMember { project_id: uid(SECRET), user: uid(MEMBER), role: ProjectRole::Manager }]
+    );
+    assert!(s.shows(&id("prole", MEMBER)), "Omar has a row now");
+    // The next person shows; a guest picked as manager is added as editor, and told so.
+    s.click("add-to-project");
+    assert_eq!(
+        s.sent(),
+        vec![Op::SetProjectMember { project_id: uid(SECRET), user: uid(GUEST), role: ProjectRole::Editor }]
+    );
+    assert_eq!(s.toasts(), vec![GUEST_NOT_MANAGER]);
+}
+
+#[test]
+fn people_who_do_not_manage_a_project_read_its_access() {
+    let mut s = access(MEMBER, WEB);
+    assert!(s.shows(&id("access", GUEST)));
+    assert!(!s.shows("add-to-project"));
+    assert!(!s.shows(&id("premove", GUEST)));
+    s.click(&id("prole", GUEST));
+    assert!(!s.shows("select-menu"));
+    s.click("vis-private");
+    assert_eq!(s.sent(), vec![]);
+    let mut guest = access(GUEST, WEB);
+    assert!(guest.shows("access"), "a guest reads the access of a project they're in");
+    assert!(!guest.shows("add-to-project"));
+}
+
+#[test]
+fn the_access_tab_has_its_tab_and_shortcut() {
+    let mut s = open(OWNER, world(OWNER), View::Project { id: uid(WEB), tab: Tab::Board });
+    s.click("tab-Access");
+    assert_eq!(s.view(), View::Project { id: uid(WEB), tab: Tab::Access });
+    s.press(&format!("alt-{SECONDARY}-1"));
+    s.press(&format!("alt-{SECONDARY}-4"));
+    assert_eq!(s.view(), View::Project { id: uid(WEB), tab: Tab::Access });
+}
+
+// --- Assignees ---
+
+#[test]
+fn only_people_who_can_edit_are_offered_as_assignees_and_the_current_one_stays() {
+    let mut snap = world(OWNER);
+    // Vera only views WEB, yet task 12 is still hers.
+    snap.tasks.get_mut(&uid(12)).unwrap().assignee_id = Some(uid(VIEWER));
+    let mut s = open(OWNER, snap, View::Project { id: uid(WEB), tab: Tab::Board });
+    s.click(&id("card", 11));
+    s.click("prop-Assignee");
+    for who in [OWNER, MEMBER, GUEST] {
+        assert!(s.shows(&id("opt-assignee", who)), "{who} can edit WEB");
+    }
+    assert!(!s.shows(&id("opt-assignee", VIEWER)), "a viewer can't be assigned");
+    s.press("escape");
+    s.click(&id("card", 12));
+    s.click("prop-Assignee");
+    assert!(s.shows(&id("opt-assignee", VIEWER)), "the current assignee stays shown");
+    s.click(&id("opt-assignee", GUEST));
+    let sent = s.sent();
+    assert!(
+        matches!(&sent[..], [Op::UpdateTask { id, patch }] if *id == uid(12) && patch.assignee_id == Some(Some(uid(GUEST)))),
+        "{sent:?}"
+    );
+}

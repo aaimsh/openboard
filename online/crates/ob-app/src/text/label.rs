@@ -20,6 +20,18 @@ pub fn label(text: impl Into<SharedString>) -> UserLabel {
     UserLabel { dir: paragraph_dir(&clean), text: clean.into(), laid: Rc::default() }
 }
 
+/// One line that always reads left to right, whatever its letters: an email address or a link.
+/// A left-to-right mark in front makes the line's direction left to right, so an address with an
+/// Arabic name keeps "@example.com" after the name.
+pub fn label_ltr(text: impl Into<SharedString>) -> UserLabel {
+    let text: SharedString = text.into();
+    let clean = strip_controls(&text.replace('\n', " "));
+    UserLabel { dir: Dir::Ltr, text: format!("{LRM}{clean}").into(), laid: Rc::default() }
+}
+
+/// U+200E LEFT-TO-RIGHT MARK: a strong left-to-right character with no glyph.
+const LRM: char = '\u{200E}';
+
 pub struct UserLabel {
     text: SharedString,
     dir: Dir,
@@ -46,6 +58,11 @@ pub struct LabelProbe(Rc<RefCell<Option<Laid>>>);
 impl LabelProbe {
     pub fn shown(&self) -> Option<String> {
         self.0.borrow().as_ref().map(|l| l.shown.to_string())
+    }
+
+    /// Where a caret before byte `offset` of the shown text sits, from the line's left edge.
+    pub fn x_of(&self, offset: usize) -> Option<f32> {
+        self.0.borrow().as_ref().map(|l| l.row.map.x_for_index(offset))
     }
 }
 

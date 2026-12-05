@@ -122,6 +122,36 @@ pub struct PinRecord {
     pub position: String,
 }
 
+/// A project an invite adds its guest or member to, with their role there.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct InviteProjectRecord {
+    pub project_id: Uuid,
+    pub role: ProjectRole,
+}
+
+/// An invite link as the owner and admins see it. The link itself is shown once, when it is
+/// made: the server keeps only its hash.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InviteRecord {
+    pub id: Uuid,
+    pub role: WorkspaceRole,
+    /// Ordered by project id.
+    pub projects: Vec<InviteProjectRecord>,
+    pub created_by: Uuid,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    pub max_uses: i32,
+    pub uses: i32,
+    pub revoked_at: Option<DateTime<Utc>>,
+}
+
+impl InviteRecord {
+    /// It still works: not revoked, not expired, not used up.
+    pub fn is_open(&self, now: DateTime<Utc>) -> bool {
+        self.revoked_at.is_none() && self.expires_at > now && self.uses < self.max_uses
+    }
+}
+
 /// What one person may see of a workspace, as of `head_seq`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -136,6 +166,9 @@ pub struct Snapshot {
     pub modules: BTreeMap<Uuid, ModuleRecord>,
     pub tasks: BTreeMap<Uuid, TaskRecord>,
     pub pins: BTreeMap<Uuid, PinRecord>,
+    /// The invites, for the owner and admins only.
+    #[serde(default)]
+    pub invites: BTreeMap<Uuid, InviteRecord>,
 }
 
 /// One project's share of a snapshot, sent when someone gains access to it.
@@ -160,6 +193,12 @@ pub struct Deleted {
 pub struct AccessChange {
     pub user_id: Uuid,
     pub project_id: Uuid,
+}
+
+/// Event data that names one person.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserRef {
+    pub user_id: Uuid,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
