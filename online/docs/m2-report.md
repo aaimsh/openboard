@@ -55,9 +55,10 @@ project, archive Restore, filters.
 
 ## Not verified
 
-- **macOS**: the screen tests and screenshots run in CI on push; I have not seen them pass on a Mac
-  yet. Please try the app on your Mac (sign in, drag, Cmd-K, an Arabic title and notes).
-- **Windows**: not checked, as you asked.
+- **macOS**: CI is green on a Mac: the 19 screen tests pass and the 4 screenshots render. I have
+  not seen the Mac screenshots (the proxy blocks artifact downloads). Please try the app on your
+  Mac: sign in, drag, Cmd-K, an Arabic title and notes.
+- **Windows**: not checked, as you asked (its CI job happens to pass).
 - The sign-in screens are checked by rendering and by the server's tests, not by clicking through
   them in a test.
 - Task history in the sheet comes from the server; the screen tests have no server, so they show
