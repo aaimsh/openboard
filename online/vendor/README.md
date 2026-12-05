@@ -1,6 +1,6 @@
 # Vendored crates
 
-Three crates are vendored with small, marked patches (search for `OpenBoard patch`). Both are pulled in
+Four crates are vendored with small, marked patches (search for `OpenBoard patch`). Both are pulled in
 through `[patch.crates-io]` in `../Cargo.toml`, so every crate in the graph uses the patched copy.
 When moving the gpui-kit pin, diff these against the new upstream versions and carry the patches.
 
@@ -43,4 +43,12 @@ DirectWrite line layout (`src/direct_write.rs`, `DrawGlyphRun`).
   indices, as the macOS and Linux shapers return them, and a line's runs are sorted by x.
 - Found by the Arabic display checks (D2, D4) and editing checks (E2 to E5, E7, E8) on the Windows
   CI runner, once the tests used the real DirectWrite text system.
+
+## gpui-pre-apple 0.3.15 (Apache-2.0, GPUI's shared Apple text and rendering)
+
+Core Text line layout (`src/text_system.rs`, `layout_line`).
+
+- A glyph's vertical offset changes sign: Core Text's y grows upward, GPUI's downward. Upstream kept
+  the sign, so the marks a font raises (fatha, damma, shadda, sukun) were drawn lowered by as much,
+  inside their letters. Found by the owner on a Mac; check D9 now covers it on every platform.
 

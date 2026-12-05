@@ -48,3 +48,4 @@ lto = "thin"
 gpui-bidi = { path = "vendor/gpui-bidi" }
 gpui-base = { path = "vendor/gpui-base" }
 gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
+gpui-pre-apple = { path = "vendor/gpui-pre-apple" }

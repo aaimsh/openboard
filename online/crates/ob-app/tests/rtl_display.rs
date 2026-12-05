@@ -238,3 +238,29 @@ fn d8_the_bundled_font_is_used() {
         );
     });
 }
+
+#[test]
+fn d9_harakat_sit_above_their_letters() {
+    // Shapers give a mark's vertical offset; a platform that reads it with the wrong sign draws
+    // fatha, damma, shadda and sukun down inside the letters (seen on macOS: Core Text's offsets
+    // point up, GPUI's point down).
+    let mut cx = real_text_cx();
+    let window = cx.add_empty_window();
+    window.update(|window, _| {
+        let text = corpus::TASHKEEL;
+        let run = TextRun {
+            len: text.len(),
+            font: font(FONT),
+            color: black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window.text_system().shape_line(text.into(), px(16.), &[run], None);
+        let ys: Vec<f32> = line.runs.iter().flat_map(|r| r.glyphs.iter().map(|g| f32::from(g.position.y))).collect();
+        let highest = ys.iter().copied().fold(f32::INFINITY, f32::min);
+        let lowest = ys.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!(highest < -2.0, "marks are raised above the baseline (highest offset {highest}, all {ys:?})");
+        assert!(lowest < 1.5, "no mark in this line sinks below its letter (lowest offset {lowest}, all {ys:?})");
+    });
+}
