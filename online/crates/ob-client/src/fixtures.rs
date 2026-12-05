@@ -2,9 +2,10 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
-use ob_shared::model::{Priority, ProjectRole, TaskKind, TaskStatus, Visibility, WorkspaceRole};
+use ob_shared::model::{ChannelKind, Priority, ProjectRole, TaskKind, TaskStatus, Visibility, WorkspaceRole};
 use ob_shared::records::{
-    LaneRecord, PersonRecord, ProjectMemberRecord, ProjectRecord, Snapshot, TaskRecord, Theme, WorkspaceRecord,
+    ChannelMemberRecord, ChannelRecord, LaneRecord, MessageRecord, PersonRecord, ProjectMemberRecord, ProjectRecord,
+    ReadState, Snapshot, TaskRecord, Theme, WorkspaceRecord,
 };
 use ob_shared::wire::EventEnvelope;
 use uuid::Uuid;
@@ -156,6 +157,81 @@ pub fn event(seq: i64, actor: u128, kind: &str, data: impl serde::Serialize) -> 
         actor: Some(uid(actor)),
         scope: "project".into(),
         scope_id: Some(uid(WEB)),
+        kind: kind.into(),
+        data: serde_json::to_value(data).unwrap(),
+    }
+}
+
+// --- Chat ---
+
+/// #general (public), #leads (private: the owner and the member), WEB's channel, and the direct
+/// message between the owner and the member.
+pub const GENERAL: u128 = 300;
+pub const LEADS: u128 = 301;
+pub const WEB_CHANNEL: u128 = 302;
+pub const DM_OWNER_MEMBER: u128 = 303;
+
+pub fn channel(n: u128, kind: ChannelKind, name: &str, project: Option<u128>, maker: u128) -> ChannelRecord {
+    ChannelRecord {
+        id: uid(n),
+        kind,
+        name: name.into(),
+        topic: String::new(),
+        project_id: project.map(uid),
+        created_by: Some(uid(maker)),
+        created_at: t0() + chrono::Duration::seconds(n as i64),
+    }
+}
+
+/// [`world`] with the channels `me` can see, all read.
+pub fn chat_world(me: u128) -> Snapshot {
+    let mut snap = world(me);
+    let all = [
+        (channel(GENERAL, ChannelKind::Public, "general", None, OWNER), vec![]),
+        (channel(LEADS, ChannelKind::Private, "leads", None, OWNER), vec![OWNER, MEMBER]),
+        (channel(WEB_CHANNEL, ChannelKind::Project, "web", Some(WEB), OWNER), vec![]),
+        (channel(DM_OWNER_MEMBER, ChannelKind::Dm, "", None, OWNER), vec![OWNER, MEMBER]),
+    ];
+    let role = snap.people[&uid(me)].role;
+    for (c, members) in all {
+        let visible = match c.kind {
+            ChannelKind::Public => role != WorkspaceRole::Guest,
+            ChannelKind::Project => c.project_id.is_some_and(|p| snap.projects.contains_key(&p)),
+            ChannelKind::Private | ChannelKind::Dm => members.contains(&me),
+        };
+        if !visible {
+            continue;
+        }
+        snap.channel_members.extend(members.iter().map(|m| ChannelMemberRecord { channel_id: c.id, user_id: uid(*m) }));
+        snap.reads.insert(c.id, ReadState::new(c.id));
+        snap.channels.insert(c.id, c);
+    }
+    snap.channel_members.sort();
+    snap
+}
+
+pub fn message(channel: u128, seq: i64, author: u128, body: &str) -> MessageRecord {
+    MessageRecord {
+        id: Uuid::from_u128(channel * 1_000_000 + seq as u128),
+        channel_id: uid(channel),
+        seq,
+        author_id: uid(author),
+        body: body.into(),
+        mentions: ob_shared::chat::mentioned_people(body),
+        created_at: t0() + chrono::Duration::minutes(seq),
+        edited_at: None,
+        deleted_at: None,
+    }
+}
+
+/// A chat event in `channel`.
+pub fn chat_event(seq: i64, actor: u128, kind: &str, channel: u128, data: impl serde::Serialize) -> EventEnvelope {
+    EventEnvelope {
+        seq,
+        at: t0(),
+        actor: Some(uid(actor)),
+        scope: "channel".into(),
+        scope_id: Some(uid(channel)),
         kind: kind.into(),
         data: serde_json::to_value(data).unwrap(),
     }

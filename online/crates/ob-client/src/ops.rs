@@ -4,10 +4,11 @@
 //! anchors for moves (design rule 4).
 use chrono::{DateTime, NaiveDate, Utc};
 use ob_shared::access::Level;
-use ob_shared::model::{PinKind, Priority, ProjectRole, TaskKind, TaskStatus, Visibility, WorkspaceRole};
+use ob_shared::model::{ChannelKind, PinKind, Priority, ProjectRole, TaskKind, TaskStatus, Visibility, WorkspaceRole};
 use ob_shared::position;
 use ob_shared::records::{
-    LabelRecord, ModuleRecord, PinRecord, ProjectMemberRecord, ProjectRecord, Snapshot, TaskRecord, Theme,
+    ChannelMemberRecord, ChannelRecord, LabelRecord, ModuleRecord, PinRecord, ProjectMemberRecord, ProjectRecord,
+    ReadState, Snapshot, TaskRecord, Theme,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -74,6 +75,17 @@ pub struct ProjectPatch {
     pub notes: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub visibility: Option<Visibility>,
+}
+
+/// A new public or private channel, with the id made here.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct NewChannel {
+    pub id: Uuid,
+    pub kind: ChannelKind,
+    pub name: String,
+    pub topic: String,
+    /// For a private channel: who else is in it.
+    pub members: Vec<Uuid>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -175,6 +187,49 @@ pub enum Op {
     RevokeInvite {
         id: Uuid,
     },
+    /// A message, with the id made here, so a retry posts it once.
+    PostMessage {
+        id: Uuid,
+        channel_id: Uuid,
+        body: String,
+    },
+    /// One's own message.
+    EditMessage {
+        id: Uuid,
+        channel_id: Uuid,
+        body: String,
+    },
+    DeleteMessage {
+        id: Uuid,
+        channel_id: Uuid,
+    },
+    /// Moves this person's read mark in a channel up to `seq`.
+    MarkRead {
+        channel_id: Uuid,
+        seq: i64,
+    },
+    CreateChannel(NewChannel),
+    /// The name and topic of a public or private channel.
+    UpdateChannel {
+        id: Uuid,
+        name: String,
+        topic: String,
+    },
+    /// The direct message with `user`, made with `id` unless there is one already.
+    OpenDm {
+        id: Uuid,
+        user: Uuid,
+    },
+    /// Lets someone into a private channel.
+    AddChannelMember {
+        channel_id: Uuid,
+        user: Uuid,
+    },
+    /// Takes someone out of a private channel; oneself, to leave it.
+    RemoveChannelMember {
+        channel_id: Uuid,
+        user: Uuid,
+    },
 }
 
 /// An HTTP request, relative to `/api/v1`.
@@ -210,6 +265,11 @@ impl Op {
             | Op::RemoveProjectMember { user, .. } => *user,
             Op::Rename { .. } => Uuid::nil(),
             Op::RevokeInvite { id } => *id,
+            Op::PostMessage { id, .. } | Op::EditMessage { id, .. } | Op::DeleteMessage { id, .. } => *id,
+            Op::MarkRead { channel_id, .. } => *channel_id,
+            Op::CreateChannel(c) => c.id,
+            Op::UpdateChannel { id, .. } | Op::OpenDm { id, .. } => *id,
+            Op::AddChannelMember { user, .. } | Op::RemoveChannelMember { user, .. } => *user,
             Op::UpdateTask { id, .. }
             | Op::MoveTask { id, .. }
             | Op::ArchiveTask { id }
@@ -252,6 +312,31 @@ impl Op {
             | Op::Reactivate { .. }
             | Op::Rename { .. }
             | Op::RevokeInvite { .. } => None,
+            // Chat changes are checked against the channel (see `store::allowed`).
+            Op::PostMessage { .. }
+            | Op::EditMessage { .. }
+            | Op::DeleteMessage { .. }
+            | Op::MarkRead { .. }
+            | Op::CreateChannel(_)
+            | Op::UpdateChannel { .. }
+            | Op::OpenDm { .. }
+            | Op::AddChannelMember { .. }
+            | Op::RemoveChannelMember { .. } => None,
+        }
+    }
+
+    /// The channel a chat change happens in.
+    pub fn channel(&self) -> Option<Uuid> {
+        match self {
+            Op::PostMessage { channel_id, .. }
+            | Op::EditMessage { channel_id, .. }
+            | Op::DeleteMessage { channel_id, .. }
+            | Op::MarkRead { channel_id, .. }
+            | Op::AddChannelMember { channel_id, .. }
+            | Op::RemoveChannelMember { channel_id, .. } => Some(*channel_id),
+            Op::CreateChannel(c) => Some(c.id),
+            Op::UpdateChannel { id, .. } | Op::OpenDm { id, .. } => Some(*id),
+            _ => None,
         }
     }
 
@@ -306,6 +391,29 @@ impl Op {
             }
             Op::Rename { name } => Request::new(M::PATCH, "/me".into(), Some(json!({ "name": name.trim() }))),
             Op::RevokeInvite { .. } => Request::new(M::DELETE, String::new(), None),
+            Op::PostMessage { id, channel_id, body } => Request::new(
+                M::POST,
+                format!("/channels/{channel_id}/messages"),
+                Some(json!({ "id": id, "body": body })),
+            ),
+            Op::EditMessage { id, body, .. } => {
+                Request::new(M::PATCH, format!("/messages/{id}"), Some(json!({ "body": body })))
+            }
+            Op::DeleteMessage { id, .. } => Request::new(M::DELETE, format!("/messages/{id}"), None),
+            Op::MarkRead { channel_id, seq } => {
+                Request::new(M::POST, format!("/channels/{channel_id}/read"), Some(json!({ "seq": seq })))
+            }
+            Op::CreateChannel(c) => Request::new(M::POST, String::new(), Some(to_json(c))),
+            Op::UpdateChannel { id, name, topic } => {
+                Request::new(M::PATCH, format!("/channels/{id}"), Some(json!({ "name": name, "topic": topic })))
+            }
+            Op::OpenDm { id, user } => Request::new(M::POST, String::new(), Some(json!({ "user_id": user, "id": id }))),
+            Op::AddChannelMember { channel_id, user } => {
+                Request::new(M::PUT, format!("/channels/{channel_id}/members/{user}"), Some(json!({})))
+            }
+            Op::RemoveChannelMember { channel_id, user } => {
+                Request::new(M::DELETE, format!("/channels/{channel_id}/members/{user}"), None)
+            }
         }
     }
 
@@ -319,6 +427,8 @@ impl Op {
             Op::Deactivate { user } => req.path = format!("/workspaces/{ws}/members/{user}/deactivate"),
             Op::Reactivate { user } => req.path = format!("/workspaces/{ws}/members/{user}/reactivate"),
             Op::RevokeInvite { id } => req.path = format!("/workspaces/{ws}/invites/{id}"),
+            Op::CreateChannel(_) => req.path = format!("/workspaces/{ws}/channels"),
+            Op::OpenDm { .. } => req.path = format!("/workspaces/{ws}/dms"),
             _ => {}
         }
         req
@@ -566,8 +676,93 @@ impl Op {
                     i.revoked_at.get_or_insert(now);
                 }
             }
+            // Posting reads the channel; the message itself shows in the channel's messages.
+            Op::PostMessage { channel_id, .. } => {
+                if let Some(read) = snap.reads.get_mut(channel_id) {
+                    read.last_read_seq = read.newest_seq;
+                    read.unread = 0;
+                    read.mentions.clear();
+                    read.deleted.clear();
+                }
+            }
+            Op::EditMessage { .. } | Op::DeleteMessage { .. } => {}
+            Op::MarkRead { channel_id, seq } => {
+                if let Some(read) = snap.reads.get_mut(channel_id) {
+                    read.last_read_seq = read.last_read_seq.max((*seq).min(read.newest_seq));
+                    if read.last_read_seq >= read.newest_seq {
+                        read.unread = 0;
+                    }
+                    let mark = read.last_read_seq;
+                    read.mentions.retain(|s| *s > mark);
+                    read.deleted.retain(|s| *s > mark);
+                }
+            }
+            Op::CreateChannel(c) => {
+                let channel = ChannelRecord {
+                    id: c.id,
+                    kind: c.kind,
+                    name: ob_shared::chat::channel_name(&c.name).unwrap_or_else(|_| c.name.trim().to_lowercase()),
+                    topic: c.topic.trim().to_string(),
+                    project_id: None,
+                    created_by: Some(snap.me),
+                    created_at: now,
+                };
+                if c.kind == ChannelKind::Private {
+                    let mut people = vec![snap.me];
+                    people.extend(c.members.iter().copied().filter(|m| *m != snap.me));
+                    add_channel(snap, channel, &people);
+                } else {
+                    add_channel(snap, channel, &[]);
+                }
+            }
+            Op::UpdateChannel { id, name, topic } => {
+                if let Some(c) = snap.channels.get_mut(id) {
+                    c.name = ob_shared::chat::channel_name(name).unwrap_or_else(|_| c.name.clone());
+                    c.topic = topic.trim().to_string();
+                }
+            }
+            Op::OpenDm { id, user } => {
+                if crate::chat::dm_with(snap, *user).is_none() {
+                    let channel = ChannelRecord {
+                        id: *id,
+                        kind: ChannelKind::Dm,
+                        name: String::new(),
+                        topic: String::new(),
+                        project_id: None,
+                        created_by: Some(snap.me),
+                        created_at: now,
+                    };
+                    let me = snap.me;
+                    add_channel(snap, channel, &[me, *user]);
+                }
+            }
+            Op::AddChannelMember { channel_id, user } => {
+                let m = ChannelMemberRecord { channel_id: *channel_id, user_id: *user };
+                if snap.channels.contains_key(channel_id) && !snap.channel_members.contains(&m) {
+                    snap.channel_members.push(m);
+                    snap.channel_members.sort();
+                }
+            }
+            Op::RemoveChannelMember { channel_id, user } => {
+                if *user == snap.me {
+                    snap.channels.remove(channel_id);
+                    snap.channel_members.retain(|m| m.channel_id != *channel_id);
+                    snap.reads.remove(channel_id);
+                } else {
+                    snap.channel_members.retain(|m| !(m.channel_id == *channel_id && m.user_id == *user));
+                }
+            }
         }
     }
+}
+
+fn add_channel(snap: &mut Snapshot, channel: ChannelRecord, people: &[Uuid]) {
+    let id = channel.id;
+    snap.channel_members.retain(|m| m.channel_id != id);
+    snap.channel_members.extend(people.iter().map(|user_id| ChannelMemberRecord { channel_id: id, user_id: *user_id }));
+    snap.channel_members.sort();
+    snap.reads.entry(id).or_insert_with(|| ReadState::new(id));
+    snap.channels.insert(id, channel);
 }
 
 /// Clears `user` from open work items (not done, not archived), in `project` or everywhere, as

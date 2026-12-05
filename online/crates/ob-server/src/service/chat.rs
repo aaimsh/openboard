@@ -44,7 +44,7 @@ pub async fn visible_channel_ids(conn: &mut PgConnection, ws: Uuid, user: Uuid) 
         .await?)
 }
 
-async fn can_see(conn: &mut PgConnection, ws: Uuid, user: Uuid, channel: Uuid) -> ApiResult<bool> {
+pub async fn can_see(conn: &mut PgConnection, ws: Uuid, user: Uuid, channel: Uuid) -> ApiResult<bool> {
     Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM ob_visible_channels($1, $2) WHERE channel_id = $3)")
         .bind(ws)
         .bind(user)
@@ -277,6 +277,9 @@ pub async fn list(
 #[derive(Deserialize)]
 pub struct DmBody {
     pub user_id: Uuid,
+    /// The id for the conversation if it has to be made (the client shows it at once).
+    #[serde(default)]
+    pub id: Option<Uuid>,
 }
 
 /// The direct message between this person and another, made the first time.
@@ -304,12 +307,21 @@ pub async fn open_dm(
         return Ok((StatusCode::OK, Json(visible(&mut tx, &me, id).await?)));
     }
     check_person(&mut tx, &me, other, "user_id").await?;
+    if let Some(id) = body.id {
+        let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM channel WHERE id = $1)")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+        if taken {
+            return Err(ApiError::conflict("id_taken", "That id is already used."));
+        }
+    }
     let people_before = people_views(&mut tx, ws, &[]).await?;
     let id: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO channel (id, workspace_id, kind, dm_key, created_by) VALUES ($1, $2, 'dm', $3, $4)
          ON CONFLICT (workspace_id, dm_key) WHERE dm_key IS NOT NULL DO NOTHING RETURNING id",
     )
-    .bind(Uuid::new_v4())
+    .bind(body.id.unwrap_or_else(Uuid::new_v4))
     .bind(ws)
     .bind(&key)
     .bind(me.user_id)
@@ -668,10 +680,34 @@ pub async fn edit(
         .await?;
     store_mentions(&mut tx, me.ws, channel, id, &text).await?;
     let record = repo::message(&mut tx, id).await?;
+    rewrite_message_events(&mut tx, me.ws, channel, &record).await?;
     let mut events = Events::new(me.ws, Some(me.user_id));
     events.push(Scope::Channel(channel), EventKind::MessageUpdated, &record);
     events.commit(tx, &state).await?;
     Ok(Json(record))
+}
+
+/// The earlier events about a message carry it as it is now, so its old text doesn't outlive an
+/// edit or a deletion in the event log, which clients catch up from for a week. A client that
+/// replays them sees the message as it is now, then the edit or deletion (no change).
+async fn rewrite_message_events(
+    conn: &mut PgConnection,
+    ws: Uuid,
+    channel: Uuid,
+    record: &MessageRecord,
+) -> ApiResult<()> {
+    sqlx::query(
+        "UPDATE event SET data = $4
+         WHERE workspace_id = $1 AND scope = 'channel' AND scope_id = $2 AND data->>'id' = $3
+           AND kind IN ('message.created', 'message.updated')",
+    )
+    .bind(ws)
+    .bind(channel)
+    .bind(record.id.to_string())
+    .bind(sqlx::types::Json(record))
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// The message keeps its place, author and time, and loses its text and mentions.
@@ -688,6 +724,7 @@ pub async fn delete(State(state): State<AppState>, session: Session, Path(id): P
         .await?;
     sqlx::query("DELETE FROM message_mention WHERE message_id = $1").bind(id).execute(&mut *tx).await?;
     let record = repo::message(&mut tx, id).await?;
+    rewrite_message_events(&mut tx, me.ws, channel, &record).await?;
     let mut events = Events::new(me.ws, Some(me.user_id));
     events.push(Scope::Channel(channel), EventKind::MessageDeleted, &record);
     events.commit(tx, &state).await?;

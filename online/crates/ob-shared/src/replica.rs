@@ -197,10 +197,17 @@ fn apply_kind(snap: &mut Snapshot, ev: &EventEnvelope) -> Result<Applied, Applie
                 read.unread = 0;
                 read.mentions.clear();
                 read.deleted.clear();
-            } else if m.seq > read.last_read_seq && m.deleted_at.is_none() {
-                read.unread += 1;
-                if m.mentions.contains(&me) {
-                    read.mentions.push(m.seq);
+            } else if m.seq > read.last_read_seq {
+                if m.deleted_at.is_none() {
+                    read.unread += 1;
+                    if m.mentions.contains(&me) {
+                        read.mentions.push(m.seq);
+                    }
+                } else {
+                    // Deleted since: the server rewrote this event (see `rewrite_message_events`).
+                    // It is not counted, and its deletion, which follows, is not taken off.
+                    read.deleted.push(m.seq);
+                    read.deleted.sort();
                 }
             }
         }
@@ -438,6 +445,29 @@ mod tests {
             &log.ev(EventKind::MessageDeleted, json!(MessageRecord { deleted_at: Some(at()), ..message(2, ME, &[]) })),
         );
         assert_eq!(snap.reads[&CH].unread, 0);
+    }
+
+    #[test]
+    fn a_created_event_rewritten_after_its_deletion_counts_nothing_and_neither_does_the_deletion() {
+        // The server rewrites a message's earlier events when it is deleted, so a client that
+        // catches up gets "created" already deleted, then "deleted".
+        let mut snap = snapshot();
+        let mut log = Log { seq: 0 };
+        let created = json!(ChannelChange { channel: channel(ChannelKind::Public), members: vec![] });
+        apply(&mut snap, &log.ev(EventKind::ChannelCreated, created));
+        let mut gone = message(1, OTHER, &[]);
+        gone.body.clear();
+        gone.deleted_at = Some(at());
+        for ev in [
+            log.ev(EventKind::MessageCreated, json!(gone)),
+            log.ev(EventKind::MessageCreated, json!(message(2, OTHER, &[ME]))),
+            log.ev(EventKind::MessageDeleted, json!(gone)),
+        ] {
+            apply(&mut snap, &ev);
+        }
+        let expected =
+            ReadState { newest_seq: 2, unread: 1, mentions: vec![2], deleted: vec![1], ..ReadState::new(CH) };
+        assert_eq!(snap.reads[&CH], expected, "what the server counts: one unread, the deleted one apart");
     }
 
     #[test]

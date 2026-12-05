@@ -7,12 +7,14 @@ use std::time::Duration;
 use chrono::Utc;
 use common::{PASSWORD, World, id};
 use ob_client::calls::{AuditRow, Call, CallId, MadeLink, SessionRow};
-use ob_client::ops::{NewTask, Op, TaskPatch};
+use ob_client::chat;
+use ob_client::ops::{NewChannel, NewTask, Op, TaskPatch};
 use ob_client::query;
 use ob_client::session::{self, Link};
 use ob_client::store::{Cmd, Conn, Notice, Store, Update};
 use ob_sdk::{Client, SdkError};
-use ob_shared::model::{Priority, ProjectRole, TaskKind, WorkspaceRole};
+use ob_shared::chat::person_mention;
+use ob_shared::model::{ChannelKind, Priority, ProjectRole, TaskKind, WorkspaceRole};
 use ob_shared::records::InviteProjectRecord;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -96,6 +98,17 @@ impl App {
     fn begin(&mut self, op: Op) {
         let cmd = self.store.begin(op, Utc::now()).expect("allowed");
         self.link.cmds.send(cmd).unwrap();
+    }
+
+    /// Sends what the store asked for, if anything (a page of messages, a typing frame).
+    fn send(&mut self, cmd: Option<Cmd>) {
+        if let Some(cmd) = cmd {
+            self.link.cmds.send(cmd).unwrap();
+        }
+    }
+
+    fn bodies(&self, channel: Uuid) -> Vec<String> {
+        self.store.messages(channel).unwrap_or_default().into_iter().map(|m| m.record.body).collect()
     }
 
     fn title(&self, task: Uuid) -> Option<String> {
@@ -368,4 +381,84 @@ async fn a_guests_app_follows_their_access() {
         .unwrap();
     g.until("a member sees Lina again", |s| s.shown().is_some_and(|x| x.people.contains_key(&lina))).await;
     assert_eq!(query::my_role(g.store.shown().unwrap()), Some(WorkspaceRole::Member));
+}
+
+/// Two people chat from their apps: a channel, a message with a mention, typing, reading, an
+/// edit and a deletion, a direct message, and who is online.
+#[tokio::test]
+async fn two_apps_chat() {
+    let w = World::new().await;
+    let owner_id = w.owner_id;
+    let (member, member_id) = w.join("Mia Member", "member", &[]).await;
+    let mut a = App::start(w.owner.clone(), w.ws);
+    let mut b = App::start(member, w.ws);
+    a.live().await;
+    b.live().await;
+    a.until("Mia shows online", |s| s.is_online(member_id)).await;
+    b.until("the owner shows online", |s| s.is_online(owner_id)).await;
+
+    let general = Uuid::new_v4();
+    let new = NewChannel {
+        id: general,
+        kind: ChannelKind::Public,
+        name: "General".into(),
+        topic: "News".into(),
+        members: vec![],
+    };
+    a.begin(Op::CreateChannel(new));
+    let nothing = a.store.load_messages(general);
+    assert_eq!(nothing, None);
+    assert_eq!(a.store.messages(general), Some(vec![]), "a channel being made has nothing to fetch");
+    a.until("made", settled).await;
+    b.until("Mia has #general", |s| s.shown().is_some_and(|x| x.channels.contains_key(&general))).await;
+    let cmd = b.store.load_messages(general);
+    assert!(cmd.is_some());
+    b.send(cmd);
+    b.until("Mia's page came", |s| s.messages(general).is_some()).await;
+
+    // The owner types, then posts a mention of Mia: her open channel shows it, with the badge.
+    let typing = a.store.typing(general, Utc::now());
+    assert!(typing.is_some());
+    a.send(typing);
+    b.until("the owner shows typing", |s| s.typing_in(general, Utc::now()) == [owner_id]).await;
+    let hello = Uuid::new_v4();
+    a.begin(Op::PostMessage {
+        id: hello,
+        channel_id: general,
+        body: format!("{} hello", person_mention(member_id, "Mia")),
+    });
+    b.until("the message came", |s| s.messages(general).is_some_and(|ms| ms.len() == 1)).await;
+    assert!(b.store.typing_in(general, Utc::now()).is_empty(), "their message ends their typing");
+    assert_eq!(chat::unread(b.store.shown().unwrap(), general), (1, 1));
+    a.until("the owner's message settled", settled).await;
+    assert_eq!(chat::unread(a.store.shown().unwrap(), general), (0, 0), "posting reads the channel");
+
+    // Mia reads it, then the owner edits and deletes their message.
+    b.begin(Op::MarkRead { channel_id: general, seq: 1 });
+    b.until("read", |s| settled(s) && chat::unread(s.replica().unwrap(), general) == (0, 0)).await;
+    let cmd = a.store.load_messages(general);
+    a.send(cmd);
+    a.until("the owner's page came", |s| s.messages(general).is_some_and(|ms| ms.len() == 1)).await;
+    a.begin(Op::EditMessage { id: hello, channel_id: general, body: "hello, all".into() });
+    b.until("the edit came", |s| s.messages(general).is_some_and(|ms| ms[0].record.edited_at.is_some())).await;
+    assert_eq!(b.bodies(general), ["hello, all"]);
+    a.until("the edit settled", settled).await;
+    a.begin(Op::DeleteMessage { id: hello, channel_id: general });
+    b.until("the deletion came", |s| s.messages(general).is_some_and(|ms| ms[0].record.deleted_at.is_some())).await;
+    assert_eq!(b.bodies(general), [""]);
+
+    // Mia opens a direct message with the owner; it reaches the owner with its two people, and
+    // her message counts as unread there without the conversation open.
+    let dm = Uuid::new_v4();
+    b.begin(Op::OpenDm { id: dm, user: owner_id });
+    b.until("opened", settled).await;
+    a.until("the owner has it", |s| s.shown().and_then(|x| chat::dm_with(x, member_id)).is_some_and(|c| c.id == dm))
+        .await;
+    assert_eq!(chat::title(a.store.shown().unwrap(), &a.store.shown().unwrap().channels[&dm]), "Mia Member");
+    b.begin(Op::PostMessage { id: Uuid::new_v4(), channel_id: dm, body: "got a minute?".into() });
+    a.until("unread in the DM", |s| s.shown().is_some_and(|x| chat::unread(x, dm) == (1, 0))).await;
+
+    // Mia's app closes: she goes away.
+    b.disconnect();
+    a.until("Mia shows away", |s| !s.is_online(member_id)).await;
 }

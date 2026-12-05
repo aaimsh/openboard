@@ -6,16 +6,22 @@
 //! reads the new events through the same access filter. Frames go through a bounded queue to a
 //! writer task: a queue that stays full, or a write that waits, longer than the send timeout closes the
 //! connection as too slow, and the client resumes from its cursor.
+//!
+//! Live frames (who is online, who is typing) carry no seq. After each accepted `resume` the
+//! server sends who is online; then each change, and typing in channels, as they happen. Every
+//! one is checked against what the person may see at that moment, like events.
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::response::Response;
 use futures_util::{SinkExt, StreamExt};
-use ob_shared::wire::{ClientFrame, ServerFrame};
+use ob_shared::wire::{ClientFrame, Live, ServerFrame};
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc};
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::deliver::{self, PAGE};
+use super::hub::LiveNote;
 use crate::auth::{Member, Session};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -92,12 +98,16 @@ async fn serve(
 ) -> ApiResult<Outcome> {
     let mut heads = state.hub.head(me.ws);
     let mut person = state.hub.person(me.user_id);
+    let mut live = state.hub.live();
     let (head, _) = deliver::log_bounds(&state.pool, me.ws).await?;
     if !queue(state, tx, frame(&ServerFrame::Hello { conn_id: Uuid::new_v4(), head_seq: head })).await {
         return Ok(Outcome::Slow);
     }
-    // No events until the client says where it is.
+    // Online while this connection is open.
+    let _online = state.hub.connected(me.ws, me.user_id);
+    // No events, and nothing live, until the client says where it is.
     let mut cursor: Option<i64> = None;
+    let mut last_typing: Option<Instant> = None;
     let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + state.config.ws_ping, state.config.ws_ping);
     loop {
         tokio::select! {
@@ -113,6 +123,9 @@ async fn serve(
                         let (head, pruned) = deliver::log_bounds(&state.pool, me.ws).await?;
                         if deliver::cursor_is_usable(after_seq, head, pruned) {
                             cursor = Some(after_seq);
+                            if !send_online(state, me, tx).await? {
+                                return Ok(Outcome::Slow);
+                            }
                         } else {
                             // The client reloads the snapshot and resumes from its seq.
                             cursor = None;
@@ -128,9 +141,28 @@ async fn serve(
                         }
                         continue;
                     }
-                    // Presence, typing and doc frames arrive with chat and docs (M4, M5).
-                    Ok(ClientFrame::Live { .. }) | Err(_) => continue,
+                    Ok(ClientFrame::Live { kind, data }) => {
+                        if let Live::Typing { channel_id, .. } = Live::parse(&kind, &data) {
+                            typing(state, me, channel_id, &mut last_typing).await?;
+                        }
+                        continue;
+                    }
+                    Err(_) => continue,
                 }
+            }
+            note = live.recv() => {
+                let sent = match note {
+                    Ok(note) if cursor.is_some() => pass_on(state, me, tx, note).await?,
+                    Ok(_) => true,
+                    // Missed some: say again who is online.
+                    Err(broadcast::error::RecvError::Lagged(_)) if cursor.is_some() => send_online(state, me, tx).await?,
+                    Err(broadcast::error::RecvError::Lagged(_)) => true,
+                    Err(broadcast::error::RecvError::Closed) => return Ok(Outcome::Closed),
+                };
+                if !sent {
+                    return Ok(Outcome::Slow);
+                }
+                continue;
             }
             changed = heads.changed() => {
                 if changed.is_err() {
@@ -155,6 +187,62 @@ async fn serve(
         {
             return Ok(Outcome::Slow);
         }
+    }
+}
+
+/// Who is online now, of the people this person can see.
+async fn send_online(state: &AppState, me: &Member, tx: &mpsc::Sender<Message>) -> ApiResult<bool> {
+    let users: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT u FROM unnest($3::uuid[]) AS u WHERE u IN (SELECT ob_visible_people($1, $2)) ORDER BY u",
+    )
+    .bind(me.ws)
+    .bind(me.user_id)
+    .bind(state.hub.online(me.ws))
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(queue(state, tx, frame(&Live::Online { users }.to_server_frame())).await)
+}
+
+/// The least time between two typing notes from one connection; clients send one every few
+/// seconds while typing.
+const TYPING_EVERY: std::time::Duration = std::time::Duration::from_millis(1000);
+
+/// This person is typing in a channel: tell the others who can see it, if they can see it too.
+async fn typing(state: &AppState, me: &Member, channel: Uuid, last: &mut Option<Instant>) -> ApiResult<()> {
+    if last.is_some_and(|at| at.elapsed() < TYPING_EVERY) {
+        return Ok(());
+    }
+    if crate::service::chat::can_see(&mut *state.pool.acquire().await?, me.ws, me.user_id, channel).await? {
+        *last = Some(Instant::now());
+        state.hub.typing(me.ws, channel, me.user_id);
+    }
+    Ok(())
+}
+
+/// Passes a live note on, if it is for this workspace, about someone else, and something this
+/// person may see now. `false` when the reader is too slow.
+async fn pass_on(state: &AppState, me: &Member, tx: &mpsc::Sender<Message>, note: LiveNote) -> ApiResult<bool> {
+    let live = match note {
+        LiveNote::Presence { ws, user, online } if ws == me.ws && user != me.user_id => {
+            let visible: bool = sqlx::query_scalar("SELECT $3 IN (SELECT ob_visible_people($1, $2))")
+                .bind(me.ws)
+                .bind(me.user_id)
+                .bind(user)
+                .fetch_one(&state.pool)
+                .await?;
+            visible.then_some(Live::Presence { user_id: user, online })
+        }
+        LiveNote::Typing { ws, channel, user } if ws == me.ws && user != me.user_id => {
+            let mut conn = state.pool.acquire().await?;
+            crate::service::chat::can_see(&mut conn, me.ws, me.user_id, channel)
+                .await?
+                .then_some(Live::Typing { channel_id: channel, user_id: user })
+        }
+        _ => None,
+    };
+    match live {
+        Some(live) => Ok(queue(state, tx, frame(&live.to_server_frame())).await),
+        None => Ok(true),
     }
 }
 

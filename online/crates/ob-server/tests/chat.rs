@@ -230,8 +230,19 @@ async fn a_guest_sees_and_finds_only_their_projects_channels_and_their_own_conve
         .await
         .unwrap_err();
     assert_eq!(err.status(), Some(404));
-    let with_owner = dm(&w, &guest, w.owner_id).await;
+    let made_here = Uuid::new_v4();
+    let with_owner: ChannelRecord = guest
+        .post(&format!("/workspaces/{}/dms", w.ws), &json!({ "user_id": w.owner_id, "id": made_here }))
+        .await
+        .unwrap();
+    assert_eq!(with_owner.id, made_here, "made with the client's id");
     assert_eq!(dm(&w, &w.owner, guest_id).await.id, with_owner.id, "one conversation per pair");
+    let again: ChannelRecord = w
+        .owner
+        .post(&format!("/workspaces/{}/dms", w.ws), &json!({ "user_id": guest_id, "id": Uuid::new_v4() }))
+        .await
+        .unwrap();
+    assert_eq!(again.id, with_owner.id, "an existing one is kept, whatever id is offered");
     assert!(snapshot(&w, &w.owner).await.channels.contains_key(&with_owner.id));
     // A member can message the guest; the guest then sees that member.
     assert!(!snapshot(&w, &guest).await.people.contains_key(&member_id));
@@ -490,6 +501,41 @@ async fn snapshot_plus_chat_events_equals_later_snapshot() {
         assert_eq!(snap.reads, after.reads, "{who}: reads");
         assert_eq!(snap, after, "{who}");
     }
+}
+
+#[tokio::test]
+async fn an_edit_or_a_deletion_leaves_no_old_text_in_the_log_clients_catch_up_from() {
+    let w = World::new().await;
+    let (member, _) = w.join("Mia Member", "member", &[]).await;
+    let general = channel(&w, &w.owner, "public", "general", &[]).await;
+    let mut caught_up = snapshot(&w, &member).await;
+    let start = caught_up.head_seq;
+    let slip = post(&w.owner, general.id, "the door code is 4321").await;
+    let draft = post(&w.owner, general.id, "first draft").await;
+    w.owner.patch::<_, Value>(&format!("/messages/{}", draft.id), &json!({ "body": "final words" })).await.unwrap();
+    w.owner.delete(&format!("/messages/{}", slip.id)).await.unwrap();
+
+    let log = events_after(&w, &member, start).await;
+    let text = serde_json::to_string(&log).unwrap();
+    assert!(!text.contains("4321") && !text.contains("first draft"), "{text}");
+    let stored: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM event WHERE data::text LIKE '%4321%' OR data::text LIKE '%first draft%'",
+    )
+    .fetch_one(&w.server.state.pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, 0, "not in the database either");
+    // Each event about a message carries it as it is now.
+    let now = messages(&member, general.id).await;
+    for ev in log.iter().filter(|e| e.kind.starts_with("message.")) {
+        let m: MessageRecord = serde_json::from_value(ev.data.clone()).unwrap();
+        assert_eq!(Some(&m), now.iter().find(|x| x.id == m.id), "{}", ev.kind);
+    }
+    // A client catching up counts what the server counts: one unread, the deleted one apart.
+    catch_up(&w, &member, &mut caught_up).await;
+    assert_eq!(caught_up, snapshot(&w, &member).await);
+    let read = &caught_up.reads[&general.id];
+    assert_eq!((read.unread, read.deleted.clone()), (1, vec![slip.seq]));
 }
 
 #[tokio::test]

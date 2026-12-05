@@ -9,15 +9,19 @@
 //! accepts, its answer names the seq of the event it wrote, and the change stays shown until the
 //! replica has reached that seq (the event may arrive before or after the answer), so the window
 //! never flickers back to the old state.
+//!
+//! Chat messages are not in the replica: the store keeps the open channels' messages beside it
+//! ([`crate::chat::Chat`]), with who is online and typing.
 use chrono::{DateTime, Duration, Utc};
 use ob_sdk::SdkError;
 use ob_shared::access::Level;
-use ob_shared::records::{ChannelBundle, ProjectBundle, Snapshot};
+use ob_shared::records::{ChannelBundle, MessageRecord, ProjectBundle, Snapshot};
 use ob_shared::replica::{Applied, add_bundle, add_channel_bundle, apply};
-use ob_shared::wire::EventEnvelope;
+use ob_shared::wire::{EventEnvelope, Live};
 use uuid::Uuid;
 
 use crate::calls::{Call, CallId};
+use crate::chat::{self, Chat, ShownMessage, TYPING_EVERY};
 use crate::ops::Op;
 use crate::query;
 
@@ -60,6 +64,14 @@ pub enum Update {
         id: CallId,
         result: Result<serde_json::Value, SdkError>,
     },
+    /// A page of a channel's messages: the newest, or the ones before a seq.
+    Messages {
+        channel: Uuid,
+        before: Option<i64>,
+        result: Result<Vec<MessageRecord>, SdkError>,
+    },
+    /// Who is online, or typing.
+    Live(Live),
 }
 
 /// From the store to the live session.
@@ -68,8 +80,21 @@ pub enum Cmd {
     Reload,
     FetchBundle(Uuid),
     FetchChannel(Uuid),
-    Perform { op: OpId, change: Op },
-    Call { id: CallId, call: Call },
+    Perform {
+        op: OpId,
+        change: Op,
+    },
+    Call {
+        id: CallId,
+        call: Call,
+    },
+    /// A page of a channel's messages: the newest, or the ones before a seq.
+    FetchMessages {
+        channel: Uuid,
+        before: Option<i64>,
+    },
+    /// A live frame to send: this person is typing.
+    Live(Live),
 }
 
 /// Something to tell the person.
@@ -103,6 +128,8 @@ impl Refusal {
 struct Pending {
     id: OpId,
     op: Op,
+    /// When it was made.
+    at: DateTime<Utc>,
     /// The server accepted it, at this time.
     acked_at: Option<DateTime<Utc>>,
     /// The seq of the event the server wrote for it.
@@ -117,6 +144,7 @@ pub struct Store {
     conn: Conn,
     notices: Vec<Notice>,
     next_op: OpId,
+    chat: Chat,
     /// Bumped on every change to what is shown, so views can tell they are current.
     pub revision: u64,
 }
@@ -159,12 +187,16 @@ impl Store {
         if self.conn != Conn::Live {
             return Err(Refusal::Offline);
         }
-        if !allowed(shown, &op) {
+        if !allowed(shown, &op) || !self.chat_allows(shown, &op) {
             return Err(Refusal::NotAllowed);
+        }
+        if let Op::PostMessage { channel_id, .. } = &op {
+            // Their message ends what others see of this person typing; the next words show again.
+            self.chat.typing_sent.remove(channel_id);
         }
         self.next_op += 1;
         let id = self.next_op;
-        self.pending.push(Pending { id, op: op.clone(), acked_at: None, seq: None });
+        self.pending.push(Pending { id, op: op.clone(), at: now, acked_at: None, seq: None });
         self.recompute(now);
         Ok(Cmd::Perform { op: id, change: op })
     }
@@ -174,11 +206,15 @@ impl Store {
         let mut cmds = Vec::new();
         match update {
             Update::Status(conn) => {
+                if conn != Conn::Live {
+                    self.chat.offline();
+                }
                 self.conn = conn;
                 self.revision += 1;
             }
             Update::Snapshot(snap) => {
                 self.replica = Some(*snap);
+                self.chat.reloaded();
                 self.settle();
                 self.recompute(now);
             }
@@ -196,9 +232,15 @@ impl Store {
             }
             Update::Event(ev) => {
                 let Some(replica) = &mut self.replica else { return cmds };
+                let messages_changed = self.chat.on_event(&ev);
                 match apply(replica, &ev) {
                     Applied::Done => {}
-                    Applied::Ignored => return cmds,
+                    Applied::Ignored => {
+                        if messages_changed {
+                            self.revision += 1;
+                        }
+                        return cmds;
+                    }
                     Applied::NeedsProject(project) => cmds.push(Cmd::FetchBundle(project)),
                     Applied::NeedsChannel(channel) => cmds.push(Cmd::FetchChannel(channel)),
                     Applied::NeedsResync | Applied::Malformed(_) => cmds.push(Cmd::Reload),
@@ -222,8 +264,172 @@ impl Store {
                 self.recompute(now);
             }
             Update::Answer { .. } => {}
+            Update::Messages { channel, before, result } => {
+                let Some(thread) = self.chat.threads.get_mut(&channel) else { return cmds };
+                match (before, result) {
+                    (None, Ok(page)) => thread.take_newest(page),
+                    (Some(_), Ok(page)) => thread.take_older(page),
+                    (_, Err(e)) => {
+                        thread.loading = false;
+                        thread.loading_older = false;
+                        // A network failure drops the connection, and the page is asked for
+                        // again once back; a refusal means the channel went (its event is on the
+                        // way), and an answer not understood won't be understood next time.
+                        thread.refused = !matches!(e, SdkError::Network(_) | SdkError::Tls(_));
+                    }
+                }
+                self.revision += 1;
+            }
+            Update::Live(live) => {
+                let me = self.replica.as_ref().map_or(Uuid::nil(), |r| r.me);
+                if self.chat.on_live(&live, me, now) {
+                    self.revision += 1;
+                }
+            }
         }
         cmds
+    }
+
+    // --- Chat ---
+
+    /// A channel's messages as shown: the ones here, with this person's on their way. None until
+    /// the first page has come.
+    pub fn messages(&self, channel: Uuid) -> Option<Vec<ShownMessage>> {
+        let thread = self.chat.threads.get(&channel)?;
+        if !thread.loaded && thread.messages.is_empty() {
+            return None;
+        }
+        let me = self.replica.as_ref()?.me;
+        let mut out: Vec<ShownMessage> =
+            thread.messages.iter().map(|record| ShownMessage { record: record.clone(), sending: false }).collect();
+        for p in &self.pending {
+            let sending = p.acked_at.is_none();
+            match &p.op {
+                Op::PostMessage { id, channel_id, body } if *channel_id == channel => {
+                    if !out.iter().any(|m| m.record.id == *id) {
+                        let record = MessageRecord {
+                            id: *id,
+                            channel_id: channel,
+                            seq: 0,
+                            author_id: me,
+                            body: body.trim().to_string(),
+                            mentions: ob_shared::chat::mentioned_people(body),
+                            created_at: p.at,
+                            edited_at: None,
+                            deleted_at: None,
+                        };
+                        out.push(ShownMessage { record, sending });
+                    }
+                }
+                Op::EditMessage { id, channel_id, body } if *channel_id == channel => {
+                    if let Some(m) = out.iter_mut().find(|m| m.record.id == *id && m.record.deleted_at.is_none()) {
+                        m.record.body = body.trim().to_string();
+                        m.record.mentions = ob_shared::chat::mentioned_people(body);
+                        m.record.edited_at = Some(p.at);
+                        m.sending |= sending;
+                    }
+                }
+                Op::DeleteMessage { id, channel_id } if *channel_id == channel => {
+                    if let Some(m) = out.iter_mut().find(|m| m.record.id == *id) {
+                        m.record.body.clear();
+                        m.record.mentions.clear();
+                        m.record.deleted_at.get_or_insert(p.at);
+                        m.sending |= sending;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Some(out)
+    }
+
+    /// The thread of a channel, if any page of it was asked for.
+    pub fn thread(&self, channel: Uuid) -> Option<&chat::Thread> {
+        self.chat.threads.get(&channel)
+    }
+
+    /// Asks for a channel's newest messages, unless they are here or on their way.
+    pub fn load_messages(&mut self, channel: Uuid) -> Option<Cmd> {
+        if !self.shown.as_ref()?.channels.contains_key(&channel) {
+            return None;
+        }
+        let known = self.replica.as_ref().is_some_and(|r| r.channels.contains_key(&channel));
+        let live = self.conn == Conn::Live;
+        let thread = self.chat.threads.entry(channel).or_default();
+        if thread.loaded || thread.loading || thread.refused {
+            return None;
+        }
+        if !known {
+            // Being made by this person: nothing said yet, and the server doesn't have it yet.
+            thread.loaded = true;
+            self.revision += 1;
+            return None;
+        }
+        if !live {
+            return None;
+        }
+        thread.loading = true;
+        self.revision += 1;
+        Some(Cmd::FetchMessages { channel, before: None })
+    }
+
+    /// Asks for the page before the first message here.
+    pub fn load_older(&mut self, channel: Uuid) -> Option<Cmd> {
+        if self.conn != Conn::Live {
+            return None;
+        }
+        let thread = self.chat.threads.get_mut(&channel)?;
+        if !thread.loaded || thread.loading_older || !thread.has_older() {
+            return None;
+        }
+        let before = thread.messages.first()?.seq;
+        thread.loading_older = true;
+        self.revision += 1;
+        Some(Cmd::FetchMessages { channel, before: Some(before) })
+    }
+
+    /// Who is online now, of the people this person can see (not known while offline).
+    pub fn is_online(&self, user: Uuid) -> bool {
+        self.chat.online.contains(&user)
+    }
+
+    /// The people typing in a channel now, not this person.
+    pub fn typing_in(&self, channel: Uuid, now: DateTime<Utc>) -> Vec<Uuid> {
+        self.chat.typing_in(channel, now)
+    }
+
+    /// This person is typing in a channel: the frame that says so, at most every few seconds.
+    pub fn typing(&mut self, channel: Uuid, now: DateTime<Utc>) -> Option<Cmd> {
+        if self.conn != Conn::Live || !self.replica.as_ref()?.channels.contains_key(&channel) {
+            return None;
+        }
+        let shown = self.shown.as_ref()?;
+        if !chat::can_post(shown, channel) {
+            return None;
+        }
+        if self.chat.typing_sent.get(&channel).is_some_and(|at| now - *at < TYPING_EVERY) {
+            return None;
+        }
+        self.chat.typing_sent.insert(channel, now);
+        Some(Cmd::Live(Live::Typing { channel_id: channel, user_id: shown.me }))
+    }
+
+    /// The checks for chat changes that need the messages, which the snapshot doesn't have.
+    fn chat_allows(&self, shown: &Snapshot, op: &Op) -> bool {
+        match op {
+            Op::EditMessage { id, channel_id, .. } | Op::DeleteMessage { id, channel_id } => {
+                chat::can_post(shown, *channel_id)
+                    && self.messages(*channel_id).is_some_and(|ms| {
+                        ms.iter().any(|m| {
+                            m.record.id == *id
+                                && m.record.author_id == shown.me
+                                && m.record.deleted_at.is_none()
+                                && m.record.seq > 0
+                        })
+                    })
+            }
+            _ => true,
+        }
     }
 
     /// Drops accepted changes whose event never came (it may have been filtered away).
@@ -232,6 +438,10 @@ impl Store {
         self.pending.retain(|p| p.acked_at.is_none_or(|at| now - at < ACK_WAIT));
         if self.pending.len() != before {
             self.recompute(now);
+        }
+        // Typing that stopped.
+        if self.chat.expire(now) {
+            self.revision += 1;
         }
     }
 
@@ -250,6 +460,9 @@ impl Store {
             }
             s
         });
+        if let Some(shown) = &self.shown {
+            self.chat.keep_only(shown);
+        }
         self.revision += 1;
     }
 }
@@ -285,8 +498,33 @@ fn allowed(snap: &Snapshot, op: &Op) -> bool {
         }
         Op::Rename { name } => !name.trim().is_empty(),
         Op::RevokeInvite { id } => staff && snap.invites.get(id).is_some_and(|i| i.revoked_at.is_none()),
+        Op::PostMessage { channel_id, .. } => chat::can_post(snap, *channel_id),
+        // Checked with the messages (see `Store::chat_allows`).
+        Op::EditMessage { .. } | Op::DeleteMessage { .. } => true,
+        Op::MarkRead { channel_id, .. } => snap.channels.contains_key(channel_id),
+        Op::CreateChannel(c) => {
+            chat::can_create_channel(snap)
+                && matches!(c.kind, ob_shared::model::ChannelKind::Public | ob_shared::model::ChannelKind::Private)
+                && (c.kind == ob_shared::model::ChannelKind::Private || c.members.is_empty())
+                && c.members.iter().all(|u| active_person(snap, u))
+        }
+        Op::UpdateChannel { id, .. } => chat::can_edit_channel(snap, *id),
+        Op::OpenDm { user, .. } => *user != snap.me && active_person(snap, user),
+        Op::AddChannelMember { channel_id, user } => {
+            chat::can_add_members(snap, *channel_id)
+                && active_person(snap, user)
+                && !chat::members(snap, *channel_id).contains(user)
+        }
+        Op::RemoveChannelMember { channel_id, user } => {
+            chat::can_remove_member(snap, *channel_id, *user) && chat::members(snap, *channel_id).contains(user)
+        }
         _ => op.project(snap).is_some_and(|p| query::level(snap, p) >= Level::Edit),
     }
+}
+
+/// Someone this person can see who isn't deactivated.
+fn active_person(snap: &Snapshot, user: &Uuid) -> bool {
+    snap.people.get(user).is_some_and(|p| !p.deactivated)
 }
 
 fn refusal_notice(op: &Op, e: &SdkError) -> Notice {

@@ -119,6 +119,86 @@ pub enum ClientFrame {
     Ping,
 }
 
+/// Live frames: who is online and who is typing. They carry no seq and are never replayed, so a
+/// client that was away has none of them; the server sends who is online after each `resume`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Live {
+    /// Who is online now, of the people this person can see (after each `resume`).
+    Online { users: Vec<Uuid> },
+    /// Someone came online or went away.
+    Presence { user_id: Uuid, online: bool },
+    /// Someone is typing in a channel. To the server, `user_id` is ignored: it is the sender.
+    Typing { channel_id: Uuid, user_id: Uuid },
+    /// A kind this version doesn't know.
+    Unknown,
+}
+
+#[derive(Serialize, Deserialize)]
+struct OnlineData {
+    users: Vec<Uuid>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PresenceData {
+    user_id: Uuid,
+    online: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct TypingData {
+    channel_id: Uuid,
+    #[serde(default)]
+    user_id: Uuid,
+}
+
+impl Live {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Live::Online { .. } => "online",
+            Live::Presence { .. } => "presence",
+            Live::Typing { .. } => "typing",
+            Live::Unknown => "unknown",
+        }
+    }
+
+    pub fn data(&self) -> serde_json::Value {
+        let value = match self {
+            Live::Online { users } => serde_json::to_value(OnlineData { users: users.clone() }),
+            Live::Presence { user_id, online } => {
+                serde_json::to_value(PresenceData { user_id: *user_id, online: *online })
+            }
+            Live::Typing { channel_id, user_id } => {
+                serde_json::to_value(TypingData { channel_id: *channel_id, user_id: *user_id })
+            }
+            Live::Unknown => Ok(serde_json::Value::Null),
+        };
+        value.expect("live frames serialize")
+    }
+
+    /// Reads a live frame; anything unknown or malformed is `Unknown`.
+    pub fn parse(kind: &str, data: &serde_json::Value) -> Live {
+        let parsed = match kind {
+            "online" => OnlineData::deserialize(data).map(|d| Live::Online { users: d.users }),
+            "presence" => {
+                PresenceData::deserialize(data).map(|d| Live::Presence { user_id: d.user_id, online: d.online })
+            }
+            "typing" => {
+                TypingData::deserialize(data).map(|d| Live::Typing { channel_id: d.channel_id, user_id: d.user_id })
+            }
+            _ => return Live::Unknown,
+        };
+        parsed.unwrap_or(Live::Unknown)
+    }
+
+    pub fn to_server_frame(&self) -> ServerFrame {
+        ServerFrame::Live { kind: self.kind().into(), data: self.data() }
+    }
+
+    pub fn to_client_frame(&self) -> ClientFrame {
+        ClientFrame::Live { kind: self.kind().into(), data: self.data() }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,6 +219,30 @@ mod tests {
         assert_eq!(serde_json::from_str::<ServerFrame>(&json).unwrap(), ev);
         let future: ServerFrame = serde_json::from_str(r#"{"t":"something_new","x":1}"#).unwrap();
         assert_eq!(future, ServerFrame::Unknown);
+    }
+
+    #[test]
+    fn live_frames_round_trip_and_unknown_or_malformed_ones_are_unknown() {
+        let frames = [
+            Live::Online { users: vec![Uuid::from_u128(1), Uuid::from_u128(2)] },
+            Live::Presence { user_id: Uuid::from_u128(3), online: false },
+            Live::Typing { channel_id: Uuid::from_u128(4), user_id: Uuid::from_u128(5) },
+        ];
+        for live in frames {
+            let json = serde_json::to_string(&live.to_server_frame()).unwrap();
+            let ServerFrame::Live { kind, data } = serde_json::from_str::<ServerFrame>(&json).unwrap() else {
+                panic!("a live frame: {json}")
+            };
+            assert_eq!(Live::parse(&kind, &data), live);
+        }
+        // A client says only which channel; the server knows who it is.
+        let from_client = serde_json::json!({ "channel_id": Uuid::from_u128(4) });
+        assert_eq!(
+            Live::parse("typing", &from_client),
+            Live::Typing { channel_id: Uuid::from_u128(4), user_id: Uuid::nil() }
+        );
+        assert_eq!(Live::parse("typing", &serde_json::json!({ "channel": 1 })), Live::Unknown);
+        assert_eq!(Live::parse("doc.edit.begin", &serde_json::json!({})), Live::Unknown);
     }
 
     #[test]

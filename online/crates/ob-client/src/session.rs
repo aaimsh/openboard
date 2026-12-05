@@ -5,12 +5,13 @@
 use std::time::Duration;
 
 use ob_sdk::{Client, SdkError};
-use ob_shared::records::{ChannelBundle, ProjectBundle, Snapshot};
-use ob_shared::wire::ServerFrame;
+use ob_shared::records::{ChannelBundle, MessageRecord, ProjectBundle, Snapshot};
+use ob_shared::wire::{Live, ServerFrame};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use uuid::Uuid;
 
 use crate::calls::{Call, CallId};
+use crate::chat::MESSAGE_PAGE;
 use crate::ops::Op;
 use crate::store::{Cmd, Conn, Update};
 use ob_sdk::ws::{Connection, Ended};
@@ -71,6 +72,8 @@ async fn run(client: Client, ws: Uuid, mut cmds: UnboundedReceiver<Cmd>, updates
                     // A reload happens anyway once connected again.
                     Some(Cmd::Reload) => cursor = None,
                     Some(Cmd::FetchBundle(_) | Cmd::FetchChannel(_)) => cursor = None,
+                    // Asked again once live; typing doesn't matter offline.
+                    Some(Cmd::FetchMessages { .. } | Cmd::Live(_)) => {}
                 },
             }
         }
@@ -125,6 +128,9 @@ async fn connected(
                     *cursor = Some(cursor.unwrap_or(0).max(ev.seq));
                     let _ = updates.send(Update::Event(Box::new(ev)));
                 }
+                Ok(ServerFrame::Live { kind, data }) => {
+                    let _ = updates.send(Update::Live(Live::parse(&kind, &data)));
+                }
                 Ok(ServerFrame::Resync { .. }) => {
                     match load(client, ws, updates).await {
                         Ok(h) => *cursor = Some(h),
@@ -170,6 +176,29 @@ async fn connected(
                         Ok(bundle) => { let _ = updates.send(Update::ChannelBundle(Box::new(bundle))); }
                         Err(e) if e.status() == Some(404) => {}
                         Err(e) => return dropped(e),
+                    }
+                }
+                // Read here, between frames, so every event the store takes before the page
+                // was written before the page was read (see `chat::Thread`).
+                Some(Cmd::FetchMessages { channel, before }) => {
+                    let mut path = format!("/channels/{channel}/messages?limit={MESSAGE_PAGE}");
+                    if let Some(b) = before {
+                        path.push_str(&format!("&before={b}"));
+                    }
+                    let result = client.get::<Vec<MessageRecord>>(&path).await;
+                    // Only a failure to reach the server ends the connection.
+                    let failed = match &result {
+                        Err(e @ (SdkError::Network(_) | SdkError::Tls(_))) => Some(e.clone()),
+                        _ => None,
+                    };
+                    let _ = updates.send(Update::Messages { channel, before, result });
+                    if let Some(e) = failed {
+                        return dropped(e);
+                    }
+                }
+                Some(Cmd::Live(live)) => {
+                    if let Err(e) = conn.send(&live.to_client_frame()).await {
+                        return dropped(e);
                     }
                 }
             },

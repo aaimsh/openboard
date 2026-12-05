@@ -87,7 +87,9 @@ columns hold the folded search text, written by the server.
   `message` (seq per channel, body, body_norm, edited_at, deleted_at); `message_mention`;
   `ob_channel_visible` (twin of `ob_shared::access::channel_visible`), `ob_visible_channels`;
   `ob_visible_people` also counts the people in a guest's private channels and DMs.
-- **0010 docs (M5):** `doc` (workspace_id, project_id nullable, parent_id, title, content,
+- **0010** `event_message` index: an edit or deletion rewrites its message's earlier events, so
+  the old text doesn't stay in the log clients catch up from.
+- **0011 docs (M5):** `doc` (workspace_id, project_id nullable, parent_id, title, content,
   content_version, position, archived_at, editing_user_id, editing_until); `doc_revision`.
 
 Enforced in SQL: tenant consistency through composite foreign keys; one owner; key format and
