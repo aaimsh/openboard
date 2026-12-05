@@ -465,7 +465,8 @@ impl PagePane {
                     let online = other.is_some_and(|p| ui.store.is_online(p.id) && !p.deactivated);
                     (style::any(presence(online)), chat::title(snap, c))
                 }
-                kind => (style::any(channel_mark(kind, style::mute())), format!("#{}", c.name)),
+                // The mark says it is a channel; the name follows it, as in the sidebar.
+                kind => (style::any(channel_mark(kind, style::mute())), c.name.clone()),
             };
             let who = snap.people.get(&m.author_id).map_or("Someone".to_string(), |p| p.name.clone());
             let channel = c.id;
@@ -571,6 +572,8 @@ impl Render for PagePane {
             Some(SaveState::Saved(v)) => format!("Saved · v{v}"),
             Some(SaveState::Waiting) => "Not saved yet: saves when back online".to_string(),
         };
+        // While editing, the title is a field, drawn as one: its text starts at the edge it reads
+        // from, inside the box, so an Arabic title sits on the box's right.
         let title: AnyElement = if in_editor {
             div()
                 .id("page-title")
@@ -578,9 +581,7 @@ impl Render for PagePane {
                 .flex_1()
                 .min_w(px(160.))
                 .max_w(px(520.))
-                .text_size(px(20.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(field(&self.title).appearance(false))
+                .child(field(&self.title).text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).h(px(38.)))
                 .into_any_element()
         } else {
             div()
@@ -672,10 +673,18 @@ impl Render for PagePane {
                     .bg(style::selected())
                     .text_color(style::accent())
                     .when_some(who, |b, p| b.child(style::avatar(p, 18.)))
-                    .child(div().flex_1().min_w(px(0.)).child(label(format!(
-                        "{name} is editing. You see their changes live; you can edit when they stop ({} s).",
-                        seconds_left(l.until, now)
-                    ))))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .flex()
+                            .gap(px(4.))
+                            .child(div().flex_none().max_w(px(260.)).font_weight(FontWeight::BOLD).child(label(name)))
+                            .child(div().flex_1().min_w(px(0.)).child(label(format!(
+                                "is editing. You see their changes live; you can edit when they stop ({} s).",
+                                seconds_left(l.until, now)
+                            )))),
+                    )
                     .into_any_element(),
             )
         } else if mine && in_editor {

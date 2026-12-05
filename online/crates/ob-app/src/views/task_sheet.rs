@@ -323,7 +323,8 @@ impl TaskSheet {
                     let online = other.is_some_and(|p| ui.store.is_online(p.id) && !p.deactivated);
                     (style::any(presence(online)), chat::title(snap, c))
                 }
-                kind => (style::any(channel_mark(kind, style::mute())), format!("#{}", c.name)),
+                // The mark says it is a channel; the name follows it, as in the sidebar.
+                kind => (style::any(channel_mark(kind, style::mute())), c.name.clone()),
             };
             let who = snap.people.get(&m.author_id).map_or("Someone".to_string(), |p| p.name.clone());
             let channel = c.id;

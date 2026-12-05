@@ -77,7 +77,60 @@ fn workspace() -> Snapshot {
         person_mention(uid(MEMBER), "Omar Member")
     );
     s.tasks.get_mut(&uid(12)).unwrap().notes = "Waits on @WEB-1.".into();
+    add_pages(&mut s);
     s
+}
+
+const HOW: u128 = 404;
+const ARABIC: u128 = 405;
+const ABOUT_AR: u128 = 406;
+const OLD_NOTES: u128 = 407;
+
+pub const HANDBOOK_TEXT: &str = "# Team handbook\n\nHow Acme Studio works. Start with **Onboarding**.\n\n- Boards live per project.\n- Chat in the project channel, not in DMs, so guests can follow along.\n- Docs autosave. One person edits at a time.";
+
+pub const ARABIC_TEXT: &str = "# دليل الكتابة بالعربية\n\nهذه الصفحة تختبر **اتجاه النص** في كل فقرة على حدة.\n\n- اكتب الأرقام هكذا: ١٢٣ أو 123، كلاهما صحيح.\n- المعرّفات مثل WEB-12 والروابط مثل https://example.com/ar تبقى بترتيبها اللاتيني.\n- التشكيل: مَرْحَبًا بِكُمْ — ولام ألف: لا، لأن.\n- [x] كتابة النصوص\n\nThis paragraph is English, so it reads left to right, even though the page title is Arabic.\n\n> اقتباس: الشريط يظهر على اليمين في الفقرة العربية.\n\n```\ncode blocks stay left to right\n```";
+
+pub const PLAN_TEXT: &str = "# Content plan\n\n| Page | Owner |\n|---|---|\n| About | Rami |\n| Contact | Lina |\n\nShip the English site first, then Arabic.";
+
+/// The prototype's pages on the fixtures' projects: the handbook with two pages under it, an
+/// Arabic page, the website's content plan with an Arabic page under it and an archived one.
+fn add_pages(s: &mut Snapshot) {
+    let how = format!(
+        "## Lanes\n\nBacklog stays first. Done stays last.\n\n## Keys\n\nEvery task has an id like `WEB-1`. Paste one in chat and people can find it with ⌘K.\n\n## Mentions\n\nType @ to mention a person, a work item like @WEB-1, or a page like {}. People who can’t see the item get “Hidden work item” with no title.",
+        ob_shared::chat::doc_mention(uid(PLAN), "Content plan")
+    );
+    let about = "# من نحن\n\nنحن استوديو صغير يصمّم مواقع وتطبيقات منذ عام ٢٠٢٠.\n\nعملنا مع أكثر من 40 عميلاً، منهم مشروع WEB-12 الذي فاز بجائزة.\n\nللتواصل: https://example.com/ar/contact";
+    let mut old = doc(
+        OLD_NOTES,
+        Some(WEB),
+        None,
+        "Old launch notes",
+        "# Old launch notes\n\nSuperseded by the content plan.",
+        "c",
+    );
+    old.archived_at = Some(chrono::Utc::now() - chrono::Duration::days(3));
+    let pages = [
+        doc(HANDBOOK, None, None, "Team handbook", HANDBOOK_TEXT, "a"),
+        doc(
+            ONBOARDING,
+            None,
+            Some(HANDBOOK),
+            "Onboarding",
+            "# Onboarding\n\n1. Accept your invite link.\n2. Set a password (at least 10 characters).\n3. Pin the projects you work on.\n\n> Guests see only the projects they were added to.",
+            "a",
+        ),
+        doc(HOW, None, Some(HANDBOOK), "How we use OpenBoard", &how, "b"),
+        doc(ARABIC, None, None, "دليل الكتابة بالعربية", ARABIC_TEXT, "b"),
+        doc(PLAN, Some(WEB), None, "Content plan", PLAN_TEXT, "a"),
+        doc(ABOUT_AR, Some(WEB), Some(PLAN), "صفحة من نحن — مسودة", about, "a"),
+        old,
+        doc(SPEC, Some(SECRET), None, "Spec", "Secret spec", "a"),
+    ];
+    for mut d in pages {
+        d.version = 3;
+        d.updated_at = chrono::Utc::now() - chrono::Duration::hours(5);
+        s.docs.insert(d.id, d);
+    }
 }
 
 /// A message written `minutes` ago.
@@ -418,5 +471,154 @@ fn work_item_mentioned_in() {
         Some(Overlay::Task(uid(11))),
         |ui| ui.receive(Update::Live(Live::Online { users: vec![uid(MEMBER)] }), t0()),
         move |call| matches!(call, Call::TaskMentions { .. }).then(|| serde_json::json!(found)),
+    );
+}
+
+// --- M5: pages ---
+
+fn revision(n: u128, version: i64, note: &str, who: u128, hours: i64, content: &str) -> serde_json::Value {
+    serde_json::json!({ "id": uid(n), "doc_id": uid(HANDBOOK), "version": version, "content": content,
+        "actor_id": uid(who), "note": note, "at": chrono::Utc::now() - chrono::Duration::hours(hours) })
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn page_being_edited() {
+    // The owner typed a line: they hold the page (the green line) and it is being saved. The
+    // server lists a message that mentions the page.
+    let found = [said(
+        GENERAL,
+        6,
+        MEMBER,
+        20,
+        &format!("New here? Read the {} first.", ob_shared::chat::doc_mention(uid(HANDBOOK), "Team handbook")),
+    )];
+    shoot_answering(
+        "m5-page",
+        View::Doc(uid(HANDBOOK)),
+        None,
+        |ui| {
+            let typed = format!("{HANDBOOK_TEXT}\n- Pages show who is editing them.");
+            ui.type_doc(uid(HANDBOOK), typed, chrono::Utc::now());
+        },
+        move |call| matches!(call, Call::DocMentions { .. }).then(|| serde_json::json!(found)),
+    );
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn arabic_page() {
+    shoot_answering(
+        "m5-page-arabic",
+        View::Doc(uid(ARABIC)),
+        None,
+        |_| {},
+        |call| matches!(call, Call::DocMentions { .. }).then(|| serde_json::json!([])),
+    );
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn page_someone_else_is_editing() {
+    shoot_answering(
+        "m5-page-someone-editing",
+        View::Doc(uid(PLAN)),
+        None,
+        |ui| {
+            let frame = Live::DocFrame {
+                doc_id: uid(PLAN),
+                user_id: uid(MEMBER),
+                content: format!("{PLAN_TEXT}\n\nThe Arabic site follows two weeks later"),
+                until: Some(chrono::Utc::now() + chrono::Duration::seconds(22)),
+            };
+            ui.receive(Update::Live(frame), t0());
+        },
+        |call| matches!(call, Call::DocMentions { .. }).then(|| serde_json::json!([])),
+    );
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn project_docs_tab() {
+    shoot_with("m5-project-docs", View::Project { id: uid(WEB), tab: Tab::Docs }, None, |ui| {
+        let lease = Live::DocLease {
+            doc_id: uid(PLAN),
+            user_id: Some(uid(MEMBER)),
+            until: Some(chrono::Utc::now() + chrono::Duration::seconds(22)),
+        };
+        ui.receive(Update::Live(lease), t0());
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn page_history() {
+    shoot_answering(
+        "m5-history",
+        View::Doc(uid(HANDBOOK)),
+        None,
+        |ui| ui.open_history(uid(HANDBOOK)),
+        |call| match call {
+            Call::DocRevisions { .. } => Some(serde_json::json!([
+                revision(83, 3, "edited", MEMBER, 5, HANDBOOK_TEXT),
+                revision(82, 2, "restored", OWNER, 26, "# Team handbook\n\nHow Acme Studio works."),
+                revision(
+                    81,
+                    1,
+                    "created",
+                    OWNER,
+                    48,
+                    "# Team handbook\n\nHow Acme Studio works. Start with **Onboarding**."
+                ),
+            ])),
+            Call::DocMentions { .. } => Some(serde_json::json!([])),
+            _ => None,
+        },
+    );
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn save_conflict() {
+    shoot_answering(
+        "m5-conflict",
+        View::Doc(uid(HANDBOOK)),
+        Some(Overlay::DocConflict {
+            doc: uid(HANDBOOK),
+            mine: format!("{HANDBOOK_TEXT}\n- Pages show who is editing them."),
+            theirs: format!("{HANDBOOK_TEXT}\n- Guests read the pages of their projects."),
+            theirs_version: 4,
+            by: Some(uid(MEMBER)),
+        }),
+        |_| {},
+        |call| matches!(call, Call::DocMentions { .. }).then(|| serde_json::json!([])),
+    );
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn unsaved_text() {
+    shoot_answering(
+        "m5-unsaved",
+        View::Doc(uid(PLAN)),
+        Some(Overlay::DocUnsaved {
+            doc: uid(PLAN),
+            mine: format!("{PLAN_TEXT}\n\nArabic second."),
+            why: "This page was archived. Your change wasn't saved.".into(),
+        }),
+        |_| {},
+        |call| matches!(call, Call::DocMentions { .. }).then(|| serde_json::json!([])),
+    );
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn move_page() {
+    shoot_answering(
+        "m5-move",
+        View::Doc(uid(ONBOARDING)),
+        Some(Overlay::MoveDoc(uid(ONBOARDING))),
+        |_| {},
+        |call| matches!(call, Call::DocMentions { .. }).then(|| serde_json::json!([])),
     );
 }

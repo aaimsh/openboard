@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 
 use super::bidi::Dir;
-use super::markdown::{AsWritten, Block, BlockKind, Inline, Marker, MentionLook, Resolve, parse_with};
+use super::markdown::{AsWritten, Block, BlockKind, Cell, Inline, Marker, MentionLook, Resolve, parse_with};
 
 /// Colors the view uses. The app passes its theme's; tests use the defaults.
 #[derive(Clone, Copy)]
@@ -23,6 +23,8 @@ pub struct MarkdownColors {
     pub mention_hidden: (Hsla, Hsla),
     /// A work item chip's id and "done".
     pub mention_detail: Hsla,
+    /// A table's row lines.
+    pub line: Hsla,
 }
 
 impl Default for MarkdownColors {
@@ -38,6 +40,7 @@ impl Default for MarkdownColors {
             mention_me: (hex(0xffe8cc), hex(0xa33f00)),
             mention_hidden: (hex(0xf3f3f5), hex(0x6b6b76)),
             mention_detail: hex(0x6b6b76),
+            line: hex(0xe4e4e8),
         }
     }
 }
@@ -158,8 +161,53 @@ fn marker_text(marker: &Marker) -> &'static str {
     }
 }
 
+/// A table as the prototype draws one: a line under each row, the header small and muted, the
+/// columns from the side the table reads from, and each cell in its own direction.
+fn table(
+    head: Vec<Cell>,
+    rows: Vec<Vec<Cell>>,
+    rtl: bool,
+    colors: MarkdownColors,
+    probes: &mut Vec<BlockProbe>,
+) -> AnyElement {
+    let columns = rows.iter().map(Vec::len).chain([head.len()]).max().unwrap_or(0);
+    let mut row = |cells: Vec<Cell>, header: bool| {
+        let mut cells = cells.into_iter();
+        let children: Vec<AnyElement> = (0..columns)
+            .map(|_| {
+                let el = div().flex_1().min_w_0().px(px(8.)).py(px(if header { 6. } else { 7. }));
+                let Some(cell) = cells.next() else { return el.into_any_element() };
+                let t = text(cell.inline.clone(), cell.dir, colors);
+                probes.push(BlockProbe {
+                    rtl: cell.dir.is_rtl(),
+                    marker: None,
+                    marker_text: None,
+                    body: t.layout().clone(),
+                    quote_bar: None,
+                    links: cell.inline.links,
+                });
+                el.child(t).into_any_element()
+            })
+            .collect();
+        div()
+            .w_full()
+            .flex()
+            .when(rtl, |d| d.flex_row_reverse())
+            .border_b_1()
+            .border_color(colors.line)
+            .when(header, |d| d.text_size(rems(0.85)).text_color(colors.muted).font_weight(FontWeight::SEMIBOLD))
+            .children(children)
+            .into_any_element()
+    };
+    let mut out = vec![row(head, true)];
+    out.extend(rows.into_iter().map(|r| row(r, false)));
+    div().w_full().flex().flex_col().children(out).into_any_element()
+}
+
 fn block(b: Block, colors: MarkdownColors, probes: &mut Vec<BlockProbe>) -> AnyElement {
     let rtl = b.dir.is_rtl();
+    // A table's cells have probes of their own; its block has no text.
+    let own_probe = !matches!(b.kind, BlockKind::Table { .. });
     let body_text = text(b.inline.clone(), b.dir, colors);
     let mut probe = BlockProbe {
         rtl,
@@ -216,15 +264,20 @@ fn block(b: Block, colors: MarkdownColors, probes: &mut Vec<BlockProbe>) -> AnyE
             .child(super::wrapped::wrapped(b.inline.text))
             .into_any_element(),
         BlockKind::Rule => div().w_full().h(px(1.)).bg(colors.quote_bar).into_any_element(),
+        BlockKind::Table { head, rows } => table(head, rows, rtl, colors, probes),
     };
     if b.quote == 0 {
-        probes.push(probe);
+        if own_probe {
+            probes.push(probe);
+        }
         return body;
     }
     // The quote bar on the side the quote reads from.
     let bar_bounds = std::rc::Rc::new(std::cell::Cell::new(None));
     probe.quote_bar = Some(bar_bounds.clone());
-    probes.push(probe);
+    if own_probe {
+        probes.push(probe);
+    }
     let bar = div()
         .flex_none()
         .w(px(3.))

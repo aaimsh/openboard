@@ -96,9 +96,34 @@ pub enum Marker {
 pub enum BlockKind {
     Heading(u8),
     Paragraph,
-    Item { marker: Marker, depth: usize },
-    Code { lang: String },
+    Item {
+        marker: Marker,
+        depth: usize,
+    },
+    Code {
+        lang: String,
+    },
     Rule,
+    /// A table: its header cells and its rows. The block's own text is empty.
+    Table {
+        head: Vec<Cell>,
+        rows: Vec<Vec<Cell>>,
+    },
+}
+
+/// A table cell: its text, read the way its first letter reads (the table's way when it has none).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cell {
+    pub inline: Inline,
+    pub dir: Dir,
+}
+
+/// A table being read: the header's cells, then the rows'.
+#[derive(Default)]
+struct TableBuild {
+    head: Vec<Cell>,
+    rows: Vec<Vec<Cell>>,
+    in_head: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -122,6 +147,7 @@ pub fn parse_with(source: &str, resolve: &dyn Resolve) -> Vec<Block> {
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_STRIKETHROUGH);
     opts.insert(Options::ENABLE_TASKLISTS);
+    opts.insert(Options::ENABLE_TABLES);
     let mut blocks: Vec<Block> = Vec::new();
     let mut quote = 0usize;
     let mut lists: Vec<Option<u64>> = Vec::new();
@@ -129,16 +155,26 @@ pub fn parse_with(source: &str, resolve: &dyn Resolve) -> Vec<Block> {
     let mut current: Option<(BlockKind, Inline)> = None;
     let mut link: Option<(usize, String)> = None;
     let mut pending_item: Option<Marker> = None;
+    let mut table: Option<TableBuild> = None;
+
+    /// The text of the block being read, its trailing spaces cut.
+    fn trimmed(mut inline: Inline) -> Inline {
+        let trimmed = inline.text.trim_end().len();
+        inline.text.truncate(trimmed);
+        for (r, _) in inline.spans.iter_mut() {
+            r.end = r.end.min(trimmed);
+        }
+        inline.spans.retain(|(r, _)| r.start < r.end);
+        for (r, _) in inline.links.iter_mut() {
+            r.end = r.end.min(trimmed);
+        }
+        inline.links.retain(|(r, _)| r.start < r.end);
+        inline
+    }
 
     fn flush(blocks: &mut Vec<Block>, current: &mut Option<(BlockKind, Inline)>, quote: usize) {
-        if let Some((kind, mut inline)) = current.take() {
-            let trimmed = inline.text.trim_end().len();
-            inline.text.truncate(trimmed);
-            for (r, _) in inline.spans.iter_mut() {
-                r.end = r.end.min(trimmed);
-            }
-            inline.spans.retain(|(r, _)| r.start < r.end);
-            blocks.push(Block { kind, inline, quote, dir: Dir::Ltr });
+        if let Some((kind, inline)) = current.take() {
+            blocks.push(Block { kind, inline: trimmed(inline), quote, dir: Dir::Ltr });
         }
     }
 
@@ -215,6 +251,45 @@ pub fn parse_with(source: &str, resolve: &dyn Resolve) -> Vec<Block> {
                 current = Some((BlockKind::Rule, Inline::default()));
                 flush(&mut blocks, &mut current, quote);
             }
+            Event::Start(Tag::Table(_)) => {
+                flush(&mut blocks, &mut current, quote);
+                table = Some(TableBuild::default());
+            }
+            Event::Start(Tag::TableHead) => {
+                if let Some(t) = table.as_mut() {
+                    t.in_head = true;
+                }
+            }
+            Event::End(TagEnd::TableHead) => {
+                if let Some(t) = table.as_mut() {
+                    t.in_head = false;
+                }
+            }
+            Event::Start(Tag::TableRow) => {
+                if let Some(t) = table.as_mut() {
+                    t.rows.push(Vec::new());
+                }
+            }
+            Event::Start(Tag::TableCell) => current = Some((BlockKind::Paragraph, Inline::default())),
+            Event::End(TagEnd::TableCell) => {
+                let inline = trimmed(current.take().map(|(_, i)| i).unwrap_or_default());
+                let cell = Cell { inline, dir: Dir::Ltr };
+                match table.as_mut() {
+                    Some(t) if t.in_head => t.head.push(cell),
+                    Some(t) => {
+                        if let Some(row) = t.rows.last_mut() {
+                            row.push(cell);
+                        }
+                    }
+                    None => {}
+                }
+            }
+            Event::End(TagEnd::Table) => {
+                if let Some(t) = table.take() {
+                    let kind = BlockKind::Table { head: t.head, rows: t.rows };
+                    blocks.push(Block { kind, inline: Inline::default(), quote, dir: Dir::Ltr });
+                }
+            }
             Event::Start(Tag::Strong) => style.bold = true,
             Event::End(TagEnd::Strong) => style.bold = false,
             Event::Start(Tag::Emphasis) => style.italic = true,
@@ -264,16 +339,34 @@ pub fn parse_with(source: &str, resolve: &dyn Resolve) -> Vec<Block> {
     flush(&mut blocks, &mut current, quote);
 
     for b in &mut blocks {
-        if !matches!(b.kind, BlockKind::Code { .. }) {
-            b.inline = mentions(std::mem::take(&mut b.inline), resolve);
+        match &mut b.kind {
+            BlockKind::Code { .. } => {}
+            BlockKind::Table { head, rows } => {
+                for cell in head.iter_mut().chain(rows.iter_mut().flatten()) {
+                    cell.inline = mentions(std::mem::take(&mut cell.inline), resolve);
+                }
+            }
+            _ => b.inline = mentions(std::mem::take(&mut b.inline), resolve),
         }
     }
 
-    // Directions: first strong letter, else the block before; code is left to right.
+    // Directions: first strong letter, else the block before; code is left to right. A table
+    // reads the way its first letter does, and each cell the way its own does.
     let mut previous = Dir::Ltr;
     for b in &mut blocks {
-        b.dir = match b.kind {
+        b.dir = match &mut b.kind {
             BlockKind::Code { .. } => Dir::Ltr,
+            BlockKind::Table { head, rows } => {
+                let dir = head
+                    .iter()
+                    .chain(rows.iter().flatten())
+                    .find_map(|c| first_strong(&c.inline.text))
+                    .unwrap_or(previous);
+                for cell in head.iter_mut().chain(rows.iter_mut().flatten()) {
+                    cell.dir = first_strong(&cell.inline.text).unwrap_or(dir);
+                }
+                dir
+            }
             _ => first_strong(&b.inline.text).unwrap_or(previous),
         };
         if !matches!(b.kind, BlockKind::Code { .. }) {
@@ -588,6 +681,30 @@ mod tests {
         };
         assert!(linked("site"));
         assert!(!linked("run") && !linked("file") && !linked("me,"), "the rest show as their text");
+    }
+
+    #[test]
+    fn tables_keep_their_header_rows_and_cells_each_with_its_own_direction() {
+        let (me, _) = (Uuid::from_u128(1), ());
+        let source = format!(
+            "Before\n\n| Page | Owner |\n|---|---|\n| About | **Rami** |\n| من نحن | @[Maya](user:{me}) |\n\nAfter"
+        );
+        let blocks = parse_with(&source, &Reader);
+        assert_eq!(blocks.len(), 3, "{blocks:?}");
+        let BlockKind::Table { head, rows } = &blocks[1].kind else { panic!("{:?}", blocks[1].kind) };
+        let texts = |cells: &[Cell]| cells.iter().map(|c| unmarked(&c.inline.text)).collect::<Vec<_>>();
+        assert_eq!(texts(head), ["Page", "Owner"]);
+        assert_eq!(rows.iter().map(|r| texts(r)).collect::<Vec<_>>(), [["About", "Rami"], ["من نحن", "@Maya Chen"]]);
+        assert!(rows[0][1].inline.spans.iter().any(|(_, s)| s.bold), "inline styles inside a cell");
+        assert_eq!(rows[1][1].inline.spans[0].1.mention, Some(MentionLook::Me), "mentions inside a cell");
+        assert_eq!(blocks[1].dir, Dir::Ltr, "a table reads the way its first letter does");
+        assert_eq!((rows[1][0].dir, rows[1][1].dir), (Dir::Rtl, Dir::Ltr), "each cell its own");
+        assert_eq!(blocks[2].inline.text, "After");
+
+        let arabic = parse("| الصفحة | المسؤول |\n|---|---|\n| 123 | Rami |");
+        let BlockKind::Table { rows, .. } = &arabic[0].kind else { panic!() };
+        assert_eq!(arabic[0].dir, Dir::Rtl);
+        assert_eq!(rows[0][0].dir, Dir::Rtl, "a cell with no letters takes the table's direction");
     }
 
     #[test]

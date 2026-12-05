@@ -248,6 +248,26 @@ fn d7_list_markers_and_quote_bars_sit_on_the_reading_side() {
 }
 
 #[test]
+fn table_columns_run_from_the_side_the_table_reads_from() {
+    let s = show(
+        "x",
+        200.,
+        "",
+        "| Page | Owner |\n|---|---|\n| About | رامي |\n\n| الصفحة | المسؤول |\n|---|---|\n| من نحن | Rami |",
+    );
+    let p = s.probes.borrow();
+    // One probe per cell, header first: Page, Owner, About, رامي; الصفحة, المسؤول, من نحن, Rami.
+    let cells: Vec<(f32, bool)> = p.markdown.iter().map(|b| (x_of(&b.body, 0), b.rtl)).collect();
+    assert_eq!(cells.len(), 8, "{} probes", cells.len());
+    let x = |n: usize| cells[n].0;
+    assert!(x(0) < x(1), "an English table's first column is on the left");
+    assert!(x(4) > x(5), "an Arabic table's first column is on the right");
+    assert!(x(6) > x(7));
+    let rtl: Vec<bool> = cells.iter().map(|c| c.1).collect();
+    assert_eq!(rtl, [false, false, false, true, true, true, true, false], "each cell reads its own way");
+}
+
+#[test]
 fn d8_the_bundled_font_is_used() {
     let mut cx = real_text_cx();
     let window = cx.add_empty_window();
