@@ -77,3 +77,36 @@ pub async fn test_database() -> PgPool {
     sqlx::query("SELECT pg_advisory_unlock(424242)").execute(&mut admin).await.unwrap();
     crate::db::connect(&url_for(&name), 20).await.unwrap()
 }
+
+/// A server on a free local port with its own database.
+pub struct TestServer {
+    pub base: String,
+    pub state: crate::state::AppState,
+    pub setup_token: String,
+}
+
+pub const SETUP_TOKEN: &str = "test-setup-token";
+
+impl TestServer {
+    pub async fn start() -> Self {
+        Self::start_with(crate::state::Config::default()).await
+    }
+
+    pub async fn start_with(mut config: crate::state::Config) -> Self {
+        let pool = test_database().await;
+        config.setup_token.get_or_insert_with(|| SETUP_TOKEN.to_string());
+        let setup_token = config.setup_token.clone().unwrap();
+        let state = crate::state::AppState::new(pool, config);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = crate::http::router(state.clone());
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        Self { base: format!("http://{addr}"), state, setup_token }
+    }
+
+    pub fn pool(&self) -> &PgPool {
+        &self.state.pool
+    }
+}

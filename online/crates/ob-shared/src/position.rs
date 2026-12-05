@@ -1,6 +1,8 @@
 //! Order keys. A move or create gets a key between its neighbours, so it touches one row. Keys are
 //! base-62 digits (`0-9A-Za-z`), which sort bytewise (`COLLATE "C"`), and never end in `0`, so there
 //! is always room between two of them.
+use uuid::Uuid;
+
 use crate::error::Invalid;
 
 const DIGITS: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -56,6 +58,28 @@ fn midpoint(a: &[u8], b: Option<&[u8]>) -> Vec<u8> {
         out.extend(midpoint(a.get(1..).unwrap_or(&[]), None));
         out
     }
+}
+
+/// Where an item goes in an ordered list (`list` excludes the item itself): right after `after`,
+/// or right before `before`, or at the top or bottom. The anchors come from what the client saw;
+/// "after X" wins over "before Y" and is taken against the list as it is now, so a stale view
+/// still gets a key no other item has.
+pub fn place(list: &[(Uuid, &str)], after: Option<Uuid>, before: Option<Uuid>, top: bool) -> Result<String, Invalid> {
+    let find = |id: Uuid| {
+        list.iter().position(|(x, _)| *x == id).ok_or_else(|| Invalid::new("That neighbour is no longer in the list."))
+    };
+    let (lower, upper) = if let Some(a) = after {
+        let i = find(a)?;
+        (Some(list[i].1), list.get(i + 1).map(|x| x.1))
+    } else if let Some(b) = before {
+        let j = find(b)?;
+        (j.checked_sub(1).map(|k| list[k].1), Some(list[j].1))
+    } else if top {
+        (None, list.first().map(|x| x.1))
+    } else {
+        (list.last().map(|x| x.1), None)
+    };
+    key_between(lower, upper)
 }
 
 /// `n` keys in order, evenly spread and short, for a list written at once (import, a new project).
@@ -141,6 +165,27 @@ mod tests {
         assert!(key_between(Some("a0"), None).is_err());
         assert!(key_between(Some("a-"), None).is_err());
         assert!(key_between(Some("a"), Some("b")).unwrap().as_bytes() > b"a".as_slice());
+    }
+
+    #[test]
+    fn place_follows_anchors_against_the_current_list() {
+        let ids: Vec<Uuid> = (1..=3).map(Uuid::from_u128).collect();
+        let keys = spread(3);
+        let list: Vec<(Uuid, &str)> = ids.iter().copied().zip(keys.iter().map(String::as_str)).collect();
+        let between = |k: &str, lo: Option<&str>, hi: Option<&str>| {
+            lo.is_none_or(|lo| lo < k) && hi.is_none_or(|hi| k < hi)
+        };
+        let k = place(&list, Some(ids[0]), None, true).unwrap();
+        assert!(between(&k, Some(&keys[0]), Some(&keys[1])));
+        // A stale "after 1, before 3" still lands right after 1.
+        let k = place(&list, Some(ids[0]), Some(ids[2]), true).unwrap();
+        assert!(between(&k, Some(&keys[0]), Some(&keys[1])));
+        let k = place(&list, None, Some(ids[0]), true).unwrap();
+        assert!(between(&k, None, Some(&keys[0])));
+        assert!(between(&place(&list, None, None, true).unwrap(), None, Some(&keys[0])));
+        assert!(between(&place(&list, None, None, false).unwrap(), Some(&keys[2]), None));
+        assert!(place(&list, Some(Uuid::from_u128(9)), None, true).is_err());
+        assert!(place(&[], None, None, true).is_ok());
     }
 
     #[test]

@@ -1,0 +1,46 @@
+pub mod auth;
+pub mod common;
+pub mod invites;
+pub mod members;
+pub mod projects;
+pub mod structure;
+pub mod tasks;
+
+use axum::Router;
+use axum::routing::{delete, get, post};
+
+use crate::state::AppState;
+
+/// Project, lane, label, module, task and pin routes.
+pub fn routes(api: Router<AppState>) -> Router<AppState> {
+    api.route("/workspaces/{ws}/projects", get(projects::list).post(projects::create))
+        .route("/workspaces/{ws}/projects/suggest-key", get(projects::suggest_key))
+        .route("/workspaces/{ws}/tasks/by-ref/{reference}", get(tasks::by_ref))
+        .route("/workspaces/{ws}/pins", post(tasks::pin))
+        .route("/projects/{id}", get(projects::get).patch(projects::update).delete(projects::delete))
+        .route("/projects/{id}/move", post(projects::move_project))
+        .route("/projects/{id}/archive", post(projects::archive))
+        .route("/projects/{id}/unarchive", post(projects::unarchive))
+        .route("/projects/{id}/snapshot", get(projects::bundle))
+        .route("/projects/{id}/members", get(projects::members))
+        .route("/projects/{id}/members/{user}", axum::routing::put(projects::set_member).delete(projects::remove_member))
+        .route("/projects/{id}/lanes", post(structure::create_lane))
+        .route("/projects/{id}/labels", post(structure::create_label))
+        .route("/projects/{id}/modules", post(structure::create_module))
+        .route("/projects/{id}/tasks", get(tasks::list).post(tasks::create))
+        .route("/projects/{id}/pins", get(tasks::pins))
+        .route("/lanes/{id}", axum::routing::patch(structure::update_lane).delete(structure::delete_lane))
+        .route("/lanes/{id}/move", post(structure::move_lane))
+        .route("/labels/{id}", axum::routing::patch(structure::update_label).delete(structure::delete_label))
+        .route("/labels/{id}/move", post(structure::move_label))
+        .route("/modules/{id}", axum::routing::patch(structure::update_module).delete(structure::delete_module))
+        .route("/modules/{id}/move", post(structure::move_module))
+        .route("/tasks/{id}", get(tasks::get).patch(tasks::update).delete(tasks::delete))
+        .route("/tasks/{id}/move", post(tasks::move_task))
+        .route("/tasks/{id}/status", post(tasks::set_status))
+        .route("/tasks/{id}/archive", post(tasks::archive))
+        .route("/tasks/{id}/restore", post(tasks::restore))
+        .route("/tasks/{id}/history", get(tasks::history))
+        .route("/pins/{id}", delete(tasks::unpin))
+        .route("/pins/{id}/move", post(tasks::move_pin))
+}

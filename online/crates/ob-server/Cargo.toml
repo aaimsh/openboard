@@ -33,4 +33,6 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+ob-sdk.workspace = true
+reqwest.workspace = true
 ob-server = { path = ".", features = ["testing"] }

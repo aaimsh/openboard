@@ -1,0 +1,127 @@
+//! The REST side: JSON in and out, errors as `{"error":{"code","message","field?"}}`.
+use reqwest::{Method, StatusCode};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+/// The client version sent in `X-OB-Client`.
+pub const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum SdkError {
+    #[error("{message}")]
+    Api { status: u16, code: String, message: String, field: Option<String>, details: Option<Value> },
+    #[error("the server could not be reached: {0}")]
+    Network(String),
+    #[error("unexpected answer from the server: {0}")]
+    Decode(String),
+}
+
+impl SdkError {
+    pub fn status(&self) -> Option<u16> {
+        match self {
+            SdkError::Api { status, .. } => Some(*status),
+            _ => None,
+        }
+    }
+
+    pub fn code(&self) -> Option<&str> {
+        match self {
+            SdkError::Api { code, .. } => Some(code),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Client {
+    http: reqwest::Client,
+    base: String,
+    token: Option<String>,
+    version: String,
+}
+
+impl Client {
+    /// `base` is the server's address, such as `http://127.0.0.1:8787`.
+    pub fn new(base: impl Into<String>) -> Self {
+        Self {
+            http: reqwest::Client::new(),
+            base: base.into().trim_end_matches('/').to_string(),
+            token: None,
+            version: CLIENT_VERSION.to_string(),
+        }
+    }
+
+    pub fn with_token(&self, token: impl Into<String>) -> Self {
+        Self { token: Some(token.into()), ..self.clone() }
+    }
+
+    /// Pretend to be another client version (tests of the upgrade check).
+    pub fn with_version(&self, version: impl Into<String>) -> Self {
+        Self { version: version.into(), ..self.clone() }
+    }
+
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
+    pub fn token(&self) -> Option<&str> {
+        self.token.as_deref()
+    }
+
+    pub async fn send_raw(&self, method: Method, path: &str, body: Option<Vec<u8>>) -> Result<(StatusCode, Value), SdkError> {
+        let url = format!("{}/api/v1{}", self.base, path);
+        let mut req = self.http.request(method, url).header("x-ob-client", &self.version);
+        if let Some(token) = &self.token {
+            req = req.bearer_auth(token);
+        }
+        if let Some(body) = body {
+            req = req.header("content-type", "application/json").body(body);
+        }
+        let res = req.send().await.map_err(|e| SdkError::Network(e.to_string()))?;
+        let status = res.status();
+        let bytes = res.bytes().await.map_err(|e| SdkError::Network(e.to_string()))?;
+        let value = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
+        };
+        if status.is_success() {
+            return Ok((status, value));
+        }
+        let error = &value["error"];
+        Err(SdkError::Api {
+            status: status.as_u16(),
+            code: error["code"].as_str().unwrap_or("unknown").to_string(),
+            message: error["message"].as_str().map(str::to_string).unwrap_or_else(|| value.to_string()),
+            field: error["field"].as_str().map(str::to_string),
+            details: error.get("details").cloned(),
+        })
+    }
+
+    pub async fn send<B: Serialize, T: DeserializeOwned>(&self, method: Method, path: &str, body: Option<&B>) -> Result<T, SdkError> {
+        let body = body.map(|b| serde_json::to_vec(b).expect("request body serializes"));
+        let (_, value) = self.send_raw(method, path, body).await?;
+        serde_json::from_value(value).map_err(|e| SdkError::Decode(e.to_string()))
+    }
+
+    pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, SdkError> {
+        self.send::<(), T>(Method::GET, path, None).await
+    }
+
+    pub async fn post<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T, SdkError> {
+        self.send(Method::POST, path, Some(body)).await
+    }
+
+    pub async fn put<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T, SdkError> {
+        self.send(Method::PUT, path, Some(body)).await
+    }
+
+    pub async fn patch<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T, SdkError> {
+        self.send(Method::PATCH, path, Some(body)).await
+    }
+
+    pub async fn delete(&self, path: &str) -> Result<(), SdkError> {
+        self.send_raw(Method::DELETE, path, None).await.map(|_| ())
+    }
+}

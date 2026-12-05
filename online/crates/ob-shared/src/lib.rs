@@ -5,6 +5,8 @@ pub mod fold;
 pub mod legacy;
 pub mod model;
 pub mod position;
+pub mod records;
+pub mod replica;
 pub mod rules;
 pub mod search;
 pub mod wire;

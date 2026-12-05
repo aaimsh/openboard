@@ -1,1 +1,6 @@
-//! REST and WebSocket client for an OpenBoard Online server.
+//! REST and WebSocket client for an OpenBoard Online server. Used by the app, the `ob` command
+//! and the server's scenario tests.
+pub mod rest;
+pub mod ws;
+
+pub use rest::{Client, SdkError};
