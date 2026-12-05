@@ -42,6 +42,12 @@ private; OB, JP and the archived BLOG are open to members. Due dates move with t
 made, so they are as near or overdue as the prototype showed them. Maya has OB-1 and the module
 Board pinned; Rami has WEB-14. One invite (Omar's, for a guest) is still unused.
 
+The prototype's chat comes too: #general and #random (public), #leadership (private: Maya and
+Omar), one channel per project (#ob, #web, #home, #jp, #blog), five direct messages, and its 31
+messages in order, with Markdown, mentions of people and work items, Arabic, and one edited
+message. Each person has the prototype's unread messages, except those before a message of their
+own (posting reads what came before). Messages carry the time the demo was made.
+
 The server makes all of it through its own API, as the person who would do it
 (`crates/ob-sdk/src/demo.rs`); `crates/ob-server/tests/demo.rs` checks it against the prototype.
 
@@ -74,8 +80,32 @@ As Maya (or Omar, the admin):
 - Account (Cmd-, or your name at the bottom of the sidebar): rename yourself, change your
   password, sign out your other sessions.
 
-Not in the app yet: chat (M4), docs (M5), the Mac app extras such as the list view and themes
-(M6), and the `ob` command (M7).
+## What to try (M4)
+
+As Maya:
+
+- The sidebar lists channels, then direct messages: bold with a count when something is unread, a
+  red @ count when someone mentioned you, a green dot for people who are online.
+- Open #general: what is new shows under a red "New" line, the message that mentions you is
+  highlighted, and the work item WEB-14 shows with its Arabic title. Click it to open it.
+- Write: Return sends, Shift+Return starts a new line. `@` suggests people who can read the channel
+  and work items; the arrows move, Return or Tab picks, Escape closes the list.
+- Point at one of your messages to edit or delete it.
+- New Channel (Cmd-Shift-C), New Direct Message (Cmd-Shift-M); in a private channel, Channel
+  Members (Cmd-Shift-U) and Edit Channel (Cmd-Shift-R).
+- Cmd-K finds channels, people and messages (try `office`).
+- A work item's sheet lists where it is mentioned: messages, and other items' notes. `@` works in
+  its notes too.
+
+With a second window for Rami, the guest (`online/scripts/try.sh open rami`):
+
+- Rami's window shows only #web and Rami's own direct messages, and Cmd-K finds nothing from
+  #general (try `general` or `office`).
+- Mention Rami from Maya's window: the message arrives in Rami's window at once, highlighted. While
+  one of them types, the other sees "… is typing…".
+
+Not in the app yet: docs (M5), the Mac app extras such as the list view and themes (M6), and the
+`ob` command (M7).
 
 ## Settings
 
