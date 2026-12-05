@@ -457,13 +457,6 @@ pub fn note_people(snap: &Snapshot, project: Uuid) -> Vec<&PersonRecord> {
         .collect()
 }
 
-/// What picking a suggestion writes into Markdown source such as notes, where the text is shown as
-/// written: a person's mention as stored, a work item's id.
-pub fn source_insertion(snap: &Snapshot, s: Suggestion) -> Option<String> {
-    let (shown, named) = insertion(snap, s)?;
-    Some(named.map_or(shown, |n| n.stored))
-}
-
 /// The work item `KEY-N` names, if this person can see it.
 pub fn task_by_ref<'a>(snap: &'a Snapshot, key: &str, number: i64) -> Option<&'a TaskRecord> {
     let project = snap.projects.values().find(|p| p.key == key)?;

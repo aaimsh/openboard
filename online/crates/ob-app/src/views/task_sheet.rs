@@ -1,7 +1,8 @@
-//! A work item's sheet: title and notes (saved when you leave the field or press Return), its
-//! properties, pin and archive, where it is mentioned, and its history. Viewers see it read-only.
-//! While someone else changes the item, fields you are not typing in follow their change. In the
-//! notes, `@` suggests people and work items, and the notes below show mentions as chips.
+//! A work item's sheet: title and notes (saved when you leave the field, press Return, or close
+//! the sheet), its properties, pin and archive, where it is mentioned, and its history. Viewers see
+//! it read-only. While someone else changes the item, fields you are not typing in follow their
+//! change. In the notes, `@` suggests people and work items; people show by name while you edit,
+//! and the notes below show mentions as chips.
 use chrono::{DateTime, NaiveDate, Utc};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
@@ -16,6 +17,7 @@ use ob_client::chat;
 use ob_client::ops::{Op, TaskPatch};
 use ob_client::query;
 use ob_shared::access::Level;
+use ob_shared::chat::{Named, readable, storable};
 use ob_shared::model::{ChannelKind, Priority, TaskKind};
 use ob_shared::records::{MessageRecord, Snapshot, TaskRecord};
 use serde::Deserialize;
@@ -61,6 +63,8 @@ pub struct TaskSheet {
     pub due: Entity<InputState>,
     /// The notes version the text in the editor started from.
     notes_base: i64,
+    /// The people and pages the notes editor shows by name, and the mentions they stand for.
+    notes_named: Vec<Named>,
     pub open: Option<Prop>,
     due_error: Option<String>,
     history: Option<Vec<Change>>,
@@ -92,6 +96,8 @@ impl TaskSheet {
             .map(|t| (t.title, t.notes, t.notes_version, t.due_date.map(|d| d.to_string()).unwrap_or_default()))
             .unwrap_or_default();
         let title = cx.new(|cx| InputState::new(window, cx).default_value(title_text));
+        // People and pages by name while editing, as in a message being edited.
+        let (notes_text, notes_named) = readable(&notes_text);
         let notes =
             cx.new(|cx| TextareaState::new(window, cx).placeholder("Add notes (Markdown)").default_value(notes_text));
         let due = cx.new(|cx| InputState::new(window, cx).placeholder("YYYY-MM-DD").default_value(due_text));
@@ -127,6 +133,7 @@ impl TaskSheet {
             notes,
             due,
             notes_base: version,
+            notes_named,
             open: None,
             due_error: None,
             history: None,
@@ -144,8 +151,10 @@ impl TaskSheet {
         if !self.title.read(cx).focus_handle(cx).is_focused(window) && self.title.read(cx).value() != t.title {
             self.title.update(cx, |s, cx| s.set_value(t.title.clone(), window, cx));
         }
-        if !self.notes.read(cx).focus_handle(cx).is_focused(window) && self.notes.read(cx).value() != t.notes {
-            self.notes.update(cx, |s, cx| s.set_value(t.notes.clone(), window, cx));
+        if !self.notes.read(cx).focus_handle(cx).is_focused(window) && self.notes_source(cx) != t.notes {
+            let (text, named) = readable(&t.notes);
+            self.notes.update(cx, |s, cx| s.set_value(text, window, cx));
+            self.notes_named = named;
             self.notes_base = t.notes_version;
         }
         let due = t.due_date.map(|d| d.to_string()).unwrap_or_default();
@@ -195,11 +204,12 @@ impl TaskSheet {
         cx.notify();
     }
 
-    /// Writes the chosen suggestion over the `@` and what was typed after it, as Markdown source.
+    /// Writes the chosen suggestion over the `@` and what was typed after it: a person by name,
+    /// a work item by its id.
     pub fn pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(picker) = self.picker.take() else { return };
         let Some(item) = picker.items.get(index).copied() else { return };
-        let Some(insert) = self.ui.read(cx).store.shown().and_then(|s| chat::source_insertion(s, item)) else {
+        let Some((insert, named)) = self.ui.read(cx).store.shown().and_then(|s| chat::insertion(s, item)) else {
             return;
         };
         let caret = self.notes.read(cx).cursor();
@@ -208,8 +218,18 @@ impl TaskSheet {
             n.replace(format!("{insert} "), window, cx);
             n.focus(window, cx);
         });
+        if let Some(n) = named {
+            // Last, so it wins over another of the same name.
+            self.notes_named.retain(|x| *x != n);
+            self.notes_named.push(n);
+        }
         self.picker = None;
         cx.notify();
+    }
+
+    /// The notes as stored: each name the editor shows written as its mention.
+    fn notes_source(&self, cx: &gpui_kit::App) -> String {
+        storable(&self.notes.read(cx).value(), &self.notes_named)
     }
 
     /// The notes editor, with what `@` offers under it. While the list is open, the arrows move
@@ -350,48 +370,87 @@ impl TaskSheet {
         self.change(Op::UpdateTask { id: self.task, patch }, cx);
     }
 
+    /// The title as typed, when it is a change: not empty, and not the item's title.
+    fn typed_title(&self, t: &TaskRecord, cx: &gpui_kit::App) -> Option<String> {
+        let value = self.title.read(cx).value().to_string();
+        (!value.trim().is_empty() && value.trim() != t.title).then_some(value)
+    }
+
+    /// The notes as typed, as stored, when they differ from the item's.
+    fn typed_notes(&self, t: &TaskRecord, cx: &gpui_kit::App) -> Option<String> {
+        Some(self.notes_source(cx)).filter(|notes| *notes != t.notes)
+    }
+
+    /// The due date as typed, when it is a change (`Some(None)` clears it), or why it isn't a date.
+    fn typed_due(&self, t: &TaskRecord, cx: &gpui_kit::App) -> Result<Option<Option<NaiveDate>>, String> {
+        let value = self.due.read(cx).value().trim().to_string();
+        let date = if value.is_empty() {
+            None
+        } else {
+            ob_shared::rules::text::validate_date(&value).map_err(|e| e.message)?;
+            Some(NaiveDate::parse_from_str(&value, "%Y-%m-%d").map_err(|e| e.to_string())?)
+        };
+        Ok((date != t.due_date).then_some(date))
+    }
+
     fn save_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((_, t, editable)) = task(&self.ui, self.task, cx) else { return };
-        let value = self.title.read(cx).value().to_string();
-        if !editable || value.trim() == t.title {
+        if !editable {
             return;
         }
-        if value.trim().is_empty() {
-            self.title.update(cx, |s, cx| s.set_value(t.title.clone(), window, cx));
-            return;
+        match self.typed_title(&t, cx) {
+            Some(title) => self.patch(TaskPatch { title: Some(title), ..Default::default() }, cx),
+            // Emptied: the title comes back.
+            None if self.title.read(cx).value().trim().is_empty() => {
+                self.title.update(cx, |s, cx| s.set_value(t.title.clone(), window, cx))
+            }
+            None => {}
         }
-        self.patch(TaskPatch { title: Some(value), ..Default::default() }, cx);
     }
 
     fn save_notes(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let Some((_, t, editable)) = task(&self.ui, self.task, cx) else { return };
-        let value = self.notes.read(cx).value().to_string();
-        if !editable || value == t.notes {
-            return;
+        if let Some(notes) = self.typed_notes(&t, cx).filter(|_| editable) {
+            self.patch(
+                TaskPatch { notes: Some(notes), notes_version: Some(self.notes_base), ..Default::default() },
+                cx,
+            );
         }
-        self.patch(TaskPatch { notes: Some(value), notes_version: Some(self.notes_base), ..Default::default() }, cx);
     }
 
     fn save_due(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let Some((_, t, editable)) = task(&self.ui, self.task, cx) else { return };
-        let value = self.due.read(cx).value().trim().to_string();
-        let parsed = if value.is_empty() {
-            Ok(None)
-        } else {
-            ob_shared::rules::text::validate_date(&value)
-                .map_err(|e| e.message)
-                .and_then(|_| NaiveDate::parse_from_str(&value, "%Y-%m-%d").map(Some).map_err(|e| e.to_string()))
-        };
-        match parsed {
+        match self.typed_due(&t, cx) {
             Err(message) => self.due_error = Some(message),
-            Ok(date) => {
+            Ok(change) => {
                 self.due_error = None;
-                if editable && date != t.due_date {
+                if let Some(date) = change.filter(|_| editable) {
                     self.patch(TaskPatch { due_date: Some(date), ..Default::default() }, cx);
                 }
             }
         }
         cx.notify();
+    }
+
+    /// For a sheet that is closing, what its fields hold that isn't saved, as one change: the
+    /// fields go with the sheet before they can say they were left. A due date that isn't one
+    /// comes back as why instead.
+    pub fn unsaved(&self, cx: &gpui_kit::App) -> (Option<Op>, Option<String>) {
+        let Some((_, t, true)) = task(&self.ui, self.task, cx) else { return (None, None) };
+        let notes = self.typed_notes(&t, cx);
+        let (due_date, why) = match self.typed_due(&t, cx) {
+            Ok(due) => (due, None),
+            Err(why) => (None, Some(why)),
+        };
+        let patch = TaskPatch {
+            title: self.typed_title(&t, cx),
+            notes_version: notes.as_ref().map(|_| self.notes_base),
+            notes,
+            due_date,
+            ..Default::default()
+        };
+        let op = (patch != TaskPatch::default()).then_some(Op::UpdateTask { id: self.task, patch });
+        (op, why)
     }
 
     fn toggle(&mut self, prop: Prop, cx: &mut Context<Self>) {

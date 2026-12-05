@@ -509,7 +509,7 @@ fn every_message_event_is_counted_even_in_channels_not_open_so_mention_lists_can
 }
 
 #[test]
-fn notes_suggest_everyone_who_can_see_the_project_and_write_mentions_as_stored() {
+fn notes_suggest_everyone_who_can_see_the_project_and_write_people_by_name() {
     use crate::chat::Suggestion;
     use crate::fixtures::{SECRET, VIEWER, WEB};
     let s = live(OWNER);
@@ -525,10 +525,12 @@ fn notes_suggest_everyone_who_can_see_the_project_and_write_mentions_as_stored()
     // The private one: only who can see it.
     assert_eq!(ids(SECRET), vec![uid(OWNER)]);
 
-    // Notes are Markdown source: a person goes in as stored, a work item as its id.
+    // As in a message: a person goes in by name, standing for their mention; a work item by id.
+    let named = ob_shared::chat::Named::person(uid(MEMBER), "Omar Member");
     assert_eq!(
-        chat::source_insertion(snap, Suggestion::Person(uid(MEMBER))),
-        Some(ob_shared::chat::person_mention(uid(MEMBER), "Omar Member"))
+        chat::insertion(snap, Suggestion::Person(uid(MEMBER))),
+        Some(("@Omar Member".into(), Some(named.clone())))
     );
-    assert_eq!(chat::source_insertion(snap, Suggestion::Task(uid(11))), Some("@WEB-1".into()));
+    assert_eq!(named.stored, ob_shared::chat::person_mention(uid(MEMBER), "Omar Member"));
+    assert_eq!(chat::insertion(snap, Suggestion::Task(uid(11))), Some(("@WEB-1".into(), None)));
 }

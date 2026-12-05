@@ -4,19 +4,24 @@
 //! `OB_RTL_SHOTS` (default `target/rtl-shots`), next to the Arabic corpus.
 mod common;
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::{AppContext, HeadlessAppContext, base::Root, px, size};
+use gpui_kit::{AppContext, Entity, HeadlessAppContext, base::Root, px, size};
 use ob_app::state::nav::{Tab, View};
 use ob_app::state::overlay::Overlay;
 use ob_app::state::ui::Ui;
 use ob_app::views::auth::{AuthView, Step};
 use ob_app::views::shell::Shell;
+use ob_client::calls::Call;
 use ob_client::fixtures::*;
-use ob_client::store::{Conn, Update};
+use ob_client::store::{Cmd, Conn, Update};
 use ob_sdk::auth::{InviteInfo, InviteProjectInfo, ResetInfo};
+use ob_shared::chat::person_mention;
 use ob_shared::model::{Priority, ProjectRole, TaskKind, WorkspaceRole};
-use ob_shared::records::{InviteProjectRecord, InviteRecord, ProjectMemberRecord, Snapshot};
+use ob_shared::records::{InviteProjectRecord, InviteRecord, MessageRecord, ProjectMemberRecord, Snapshot};
+use ob_shared::wire::Live;
 
 fn shots_dir() -> std::path::PathBuf {
     std::env::var_os("OB_RTL_SHOTS")
@@ -27,7 +32,7 @@ fn shots_dir() -> std::path::PathBuf {
 pub const NOTES: &str = "## خطة العمل\n\nنبدأ بـ **التصميم** ثم ننتقل إلى البرمجة مع فريق OpenBoard.\n\n- مراجعة الألوان\n- [ ] اختبار الصفحة على الجوال\n- [x] كتابة النصوص 2026\n\n> مُلاحظة: التسليم يوم الخميس.";
 
 fn workspace() -> Snapshot {
-    let mut s = world(OWNER);
+    let mut s = chat_world(OWNER);
     let t = s.tasks.get_mut(&uid(13)).unwrap();
     t.notes = NOTES.into();
     t.priority = Priority::High;
@@ -57,7 +62,61 @@ fn workspace() -> Snapshot {
         revoked_at: None,
     };
     s.invites.insert(invite.id, invite);
+    // Unread messages: in #leads one mentions the owner.
+    let leads = s.reads.get_mut(&uid(LEADS)).unwrap();
+    (leads.newest_seq, leads.unread, leads.mentions) = (2, 2, vec![2]);
+    let web = s.reads.get_mut(&uid(WEB_CHANNEL)).unwrap();
+    (web.newest_seq, web.unread) = (4, 4);
+    let general = s.reads.get_mut(&uid(GENERAL)).unwrap();
+    (general.last_read_seq, general.newest_seq, general.unread) = (3, 5, 1);
+    s.channels.get_mut(&uid(GENERAL)).unwrap().topic = "Company-wide news and questions".into();
+    // Mentions in notes: a person, work items (one with an Arabic title), and where WEB-1 is
+    // mentioned.
+    s.tasks.get_mut(&uid(11)).unwrap().notes = format!(
+        "Ask {} about the logo, and see @WEB-3 first.\n\nThe old one is in @SEC-1.",
+        person_mention(uid(MEMBER), "Omar Member")
+    );
+    s.tasks.get_mut(&uid(12)).unwrap().notes = "Waits on @WEB-1.".into();
     s
+}
+
+/// A message written `minutes` ago.
+fn said(channel: u128, seq: i64, author: u128, minutes: i64, body: &str) -> MessageRecord {
+    let mut m = message(channel, seq, author, body);
+    m.created_at = chrono::Utc::now() - chrono::Duration::minutes(minutes);
+    m
+}
+
+/// #general as the prototype has it: Markdown, a mention of the owner, a work item with an
+/// Arabic title, Arabic with Latin ids and links, an edited message, and new ones under a line.
+fn general_messages() -> Vec<MessageRecord> {
+    let mut edited = said(
+        GENERAL,
+        4,
+        OWNER,
+        12,
+        "Looks great. One fix: keep **WEB-1** and the URL https://example.com/ar in Latin order inside the Arabic sentence.",
+    );
+    edited.edited_at = Some(chrono::Utc::now());
+    vec![
+        said(
+            GENERAL,
+            1,
+            OWNER,
+            900,
+            "Welcome to **OpenBoard Online**, everyone. Boards, chat and docs now live in one place.",
+        ),
+        said(
+            GENERAL,
+            2,
+            MEMBER,
+            40,
+            &format!("{} can you look at @WEB-3 before lunch?", person_mention(uid(OWNER), "Maya Owner")),
+        ),
+        said(GENERAL, 3, MEMBER, 30, "تمام، سأبدأ بالترجمة اليوم. The Arabic version will be WEB-2."),
+        edited,
+        said(GENERAL, 5, MEMBER, 2, "Found a crash in `import` with an empty lane, filed as @WEB-4."),
+    ]
 }
 
 fn shoot(name: &str, view: View, overlay: Option<Overlay>) {
@@ -66,6 +125,18 @@ fn shoot(name: &str, view: View, overlay: Option<Overlay>) {
 
 /// Like `shoot`, after `prep` has fed the window what the server would answer.
 fn shoot_with(name: &str, view: View, overlay: Option<Overlay>, prep: impl FnOnce(&mut Ui) + 'static) {
+    shoot_answering(name, view, overlay, prep, |_| None);
+}
+
+/// Like `shoot_with`, and once the window is drawn, gives it the server's answer to each call it
+/// made (`answer` returns None for one left unanswered).
+fn shoot_answering(
+    name: &str,
+    view: View,
+    overlay: Option<Overlay>,
+    prep: impl FnOnce(&mut Ui) + 'static,
+    answer: impl Fn(&Call) -> Option<serde_json::Value>,
+) {
     if cfg!(target_os = "windows") {
         eprintln!("skipped: no headless renderer on Windows");
         return;
@@ -78,10 +149,14 @@ fn shoot_with(name: &str, view: View, overlay: Option<Overlay>, prep: impl FnOnc
         gpui_kit::init(cx);
         ob_app::text::init(cx);
     });
+    let (tx, mut cmds) = tokio::sync::mpsc::unbounded_channel();
+    let made: Rc<RefCell<Option<Entity<Ui>>>> = Rc::default();
+    let keep = made.clone();
     let window = cx
         .open_window(size(px(1360.), px(820.)), move |window, cx| {
             let ui = cx.new(|_| {
                 let mut ui = Ui::new();
+                ui.attach(tx);
                 ui.today = Some(today());
                 ui.receive(Update::Snapshot(Box::new(workspace())), t0());
                 ui.receive(Update::Status(Conn::Live), t0());
@@ -93,6 +168,7 @@ fn shoot_with(name: &str, view: View, overlay: Option<Overlay>, prep: impl FnOnc
                 }
                 ui
             });
+            *keep.borrow_mut() = Some(ui.clone());
             let shell = cx.new(|cx| Shell::new(ui, None, cx));
             cx.new(|cx| Root::new(shell, window, cx))
         })
@@ -101,6 +177,26 @@ fn shoot_with(name: &str, view: View, overlay: Option<Overlay>, prep: impl FnOnc
     // The sheet is built during the first frame; draw again so it shows.
     let _ = cx.capture_screenshot(window.into());
     cx.run_until_parked();
+    let ui = made.borrow().clone().expect("the window's state");
+    let mut answered = false;
+    while let Ok(cmd) = cmds.try_recv() {
+        if let Cmd::Call { id, call } = cmd
+            && let Some(value) = answer(&call)
+        {
+            cx.update(|cx| {
+                ui.update(cx, |ui, cx| {
+                    ui.receive(Update::Answer { id, result: Ok(value) }, t0());
+                    cx.notify();
+                })
+            });
+            answered = true;
+        }
+    }
+    if answered {
+        cx.run_until_parked();
+        let _ = cx.capture_screenshot(window.into());
+        cx.run_until_parked();
+    }
     let image = cx.capture_screenshot(window.into()).expect("screenshot (is a renderer available?)");
     let dir = shots_dir();
     std::fs::create_dir_all(&dir).unwrap();
@@ -264,4 +360,63 @@ fn reset_password() {
         auth.step = Step::Reset;
         auth.reset = Some(("Qm9vZDNkYXk".into(), ResetInfo { name: "نورة الحربي".into() }));
     });
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn channel() {
+    shoot_with("m4-channel", View::Channel(uid(GENERAL)), None, |ui| {
+        ui.receive(Update::Live(Live::Online { users: vec![uid(MEMBER)] }), t0());
+        ui.receive(Update::Messages { channel: uid(GENERAL), before: None, result: Ok(general_messages()) }, t0());
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn direct_message() {
+    shoot_with("m4-dm", View::Channel(uid(DM_OWNER_MEMBER)), None, |ui| {
+        ui.receive(Update::Live(Live::Online { users: vec![uid(MEMBER)] }), t0());
+        let page = vec![
+            said(DM_OWNER_MEMBER, 1, MEMBER, 60, "مرحباً، متى يصل الدش الجديد؟"),
+            said(DM_OWNER_MEMBER, 2, OWNER, 55, "Thursday. سأرسل لك التفاصيل."),
+        ];
+        ui.receive(Update::Messages { channel: uid(DM_OWNER_MEMBER), before: None, result: Ok(page) }, t0());
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn new_channel() {
+    shoot("m4-new-channel", View::Home, Some(Overlay::NewChannel));
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn private_channel_members() {
+    shoot_with("m4-channel-members", View::Channel(uid(LEADS)), Some(Overlay::ChannelMembers(uid(LEADS))), |ui| {
+        ui.receive(Update::Messages { channel: uid(LEADS), before: None, result: Ok(vec![]) }, t0());
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn new_direct_message() {
+    shoot("m4-new-dm", View::Home, Some(Overlay::NewDm));
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn work_item_mentioned_in() {
+    // WEB-1: the server lists the messages that mention it; the notes of WEB-2 mention it too.
+    let found = [
+        said(GENERAL, 6, MEMBER, 3, "Moved @WEB-1 to review."),
+        said(DM_OWNER_MEMBER, 3, MEMBER, 50, "Is @WEB-1 waiting on the logo?"),
+    ];
+    shoot_answering(
+        "m4-task-mentions",
+        View::Project { id: uid(WEB), tab: Tab::Board },
+        Some(Overlay::Task(uid(11))),
+        |ui| ui.receive(Update::Live(Live::Online { users: vec![uid(MEMBER)] }), t0()),
+        move |call| matches!(call, Call::TaskMentions { .. }).then(|| serde_json::json!(found)),
+    );
 }

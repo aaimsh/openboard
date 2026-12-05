@@ -17,7 +17,7 @@ use ob_client::fixtures::*;
 use ob_client::ops::{NewChannel, Op};
 use ob_client::store::Update;
 use ob_shared::chat::person_mention;
-use ob_shared::model::ChannelKind;
+use ob_shared::model::{ChannelKind, WorkspaceRole};
 use ob_shared::records::{MessageRecord, Snapshot};
 use ob_shared::wire::Live;
 use serde_json::json;
@@ -228,6 +228,34 @@ fn a_person_picked_with_return_is_sent_as_a_mention_and_return_then_sends() {
     let sent = s.sent();
     let [Op::PostMessage { body, .. }] = &sent[..] else { panic!("sent {sent:?}") };
     assert_eq!(*body, format!("thanks {}", person_mention(uid(MEMBER), "Omar Member")));
+}
+
+#[test]
+fn of_two_people_with_one_name_the_one_picked_last_is_mentioned() {
+    let mut snap = chat_world(OWNER);
+    let (twin, p) = person(6, "Omar Member", WorkspaceRole::Member);
+    snap.people.insert(twin, p);
+    let mut s = open(OWNER, snap, View::Channel(uid(GENERAL)));
+    s.page(GENERAL, None, vec![]);
+    let pick = |s: &mut Screen, who: uuid::Uuid| {
+        s.type_text("@Om");
+        let items = picker(s).unwrap().items;
+        let at = items.iter().position(|i| *i == Suggestion::Person(who)).expect("suggested");
+        for _ in 0..at {
+            s.press("down");
+        }
+        s.press("enter");
+    };
+    pick(&mut s, uid(MEMBER));
+    pick(&mut s, twin);
+    pick(&mut s, uid(MEMBER));
+    assert_eq!(composer(&mut s), "@Omar Member @Omar Member @Omar Member ");
+    let _ = s.sent();
+    s.press("enter");
+    let sent = s.sent();
+    let [Op::PostMessage { body, .. }] = &sent[..] else { panic!("sent {sent:?}") };
+    let m = person_mention(uid(MEMBER), "Omar Member");
+    assert_eq!(*body, format!("{m} {m} {m}"), "one name stands for one person: the last picked");
 }
 
 #[test]
@@ -453,9 +481,45 @@ fn at_in_the_notes_suggests_who_can_see_the_project_and_writes_the_mention_into_
     assert_eq!(s.overlay(), Some(Overlay::Task(uid(11))), "the sheet stays");
     s.type_text("s");
     s.press("enter");
-    let notes =
-        s.shell.read_with(&s.cx, |sh, cx| sh.task_sheet.as_ref().unwrap().read(cx).notes.read(cx).value().to_string());
-    assert_eq!(notes, format!("ask {} ", person_mention(uid(GUEST), "Gus Guest")));
+    assert_eq!(sheet_notes(&mut s), "ask @Gus Guest ", "by name, as in a message");
+}
+
+fn sheet_notes(s: &mut Screen) -> String {
+    s.shell.read_with(&s.cx, |sh, cx| sh.task_sheet.as_ref().unwrap().read(cx).notes.read(cx).value().to_string())
+}
+
+#[test]
+fn notes_show_people_by_name_while_editing_and_keep_them_as_mentions() {
+    let omar = person_mention(uid(MEMBER), "Omar Member");
+    let gus = person_mention(uid(GUEST), "Gus Guest");
+    let mut snap = chat_world(OWNER);
+    snap.tasks.get_mut(&uid(11)).unwrap().notes = format!("ask {omar} first");
+    let mut s = open(OWNER, snap.clone(), View::Home);
+    s.act(|_, cx, shell| shell.update(cx, |sh, cx| sh.open(Overlay::Task(uid(11)), cx)));
+    assert_eq!(sheet_notes(&mut s), "ask @Omar Member first");
+
+    // Changed elsewhere while not being edited: the editor follows, by name.
+    snap.tasks.get_mut(&uid(11)).unwrap().notes = format!("ask {omar} and {gus} first");
+    s.receive(Update::Snapshot(Box::new(snap)));
+    assert_eq!(sheet_notes(&mut s), "ask @Omar Member and @Gus Guest first");
+
+    // In and out without a change saves nothing.
+    s.click("notes-box");
+    s.click("task-close");
+    assert_eq!(s.sent(), vec![]);
+
+    // Typed and picked: both names saved as the mentions they stand for.
+    s.act(|_, cx, shell| shell.update(cx, |sh, cx| sh.open(Overlay::Task(uid(11)), cx)));
+    s.click("notes-box");
+    s.press("end");
+    s.type_text(", then @Gu");
+    s.press("enter");
+    assert_eq!(sheet_notes(&mut s), "ask @Omar Member and @Gus Guest first, then @Gus Guest ");
+    s.click("task-close");
+    let sent = s.sent();
+    let [Op::UpdateTask { id, patch }] = &sent[..] else { panic!("sent {sent:?}") };
+    assert_eq!(*id, uid(11));
+    assert_eq!(patch.notes.as_deref(), Some(format!("ask {omar} and {gus} first, then {gus} ").as_str()));
 }
 
 #[test]
@@ -471,4 +535,60 @@ fn a_projects_channel_opens_from_its_board() {
     let mut s = open(OWNER, chat_world(OWNER), View::Project { id: uid(WEB), tab: Tab::Board });
     s.click("project-channel");
     assert_eq!(s.view(), View::Channel(uid(WEB_CHANNEL)));
+}
+
+#[test]
+fn a_work_item_sheet_saves_its_fields_when_they_are_left_and_when_it_closes() {
+    let mut s = open(OWNER, chat_world(OWNER), View::Home);
+    let open_item = |s: &mut Screen, n: u128| {
+        s.act(move |_, cx, shell| shell.update(cx, |sh, cx| sh.open(Overlay::Task(uid(n)), cx)))
+    };
+    let notes_patch = |sent: Vec<Op>| match &sent[..] {
+        [Op::UpdateTask { id, patch }] => (*id, patch.notes.clone()),
+        _ => panic!("sent {sent:?}"),
+    };
+    open_item(&mut s, 11);
+    let _ = s.sent();
+
+    // Leaving the notes for another field saves them.
+    s.click("notes-box");
+    s.type_text("one");
+    s.act(|w, cx, shell| {
+        let sheet = shell.read(cx).task_sheet.clone().unwrap();
+        let field = sheet.read(cx).title.clone();
+        field.update(cx, |t, cx| t.focus(w, cx));
+    });
+    assert_eq!(notes_patch(s.sent()), (uid(11), Some("one".into())));
+
+    // Closing it while typing saves too: the field goes before it can say it was left.
+    s.click("notes-box");
+    s.type_text(" two");
+    s.click("task-close");
+    assert_eq!(s.overlay(), None);
+    assert_eq!(notes_patch(s.sent()), (uid(11), Some("one two".into())));
+
+    // So does opening another item from it, and a title typed without Return.
+    open_item(&mut s, 11);
+    s.act(|w, cx, shell| {
+        let sheet = shell.read(cx).task_sheet.clone().unwrap();
+        let field = sheet.read(cx).title.clone();
+        field.update(cx, |t, cx| t.focus(w, cx));
+    });
+    s.press(&format!("{SECONDARY}-a"));
+    s.type_text("Header and nav");
+    open_item(&mut s, 12);
+    let sent = s.sent();
+    let [Op::UpdateTask { id, patch }] = &sent[..] else { panic!("sent {sent:?}") };
+    assert_eq!((*id, patch.title.as_deref()), (uid(11), Some("Header and nav")));
+
+    // Nothing typed: nothing sent. A due date that isn't one says so as the sheet closes.
+    s.act(|w, cx, shell| {
+        let sheet = shell.read(cx).task_sheet.clone().unwrap();
+        let field = sheet.read(cx).due.clone();
+        field.update(cx, |t, cx| t.focus(w, cx));
+    });
+    s.type_text("soon");
+    s.click("task-close");
+    assert_eq!(s.sent(), vec![]);
+    assert!(s.toasts().iter().any(|t| t.starts_with("The due date wasn't saved.")), "toasts {:?}", s.toasts());
 }

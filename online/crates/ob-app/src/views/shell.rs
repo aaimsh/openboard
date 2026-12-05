@@ -337,6 +337,22 @@ impl Shell {
         }
     }
 
+    /// Lets the work item sheet go, saving what its fields hold: they go with it, before they can
+    /// say they were left.
+    fn leave_task_sheet(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = self.task_sheet.take() else { return };
+        let (op, why) = sheet.read(cx).unsaved(cx);
+        if let Some(op) = op {
+            self.change(op, cx);
+        }
+        if let Some(why) = why {
+            self.ui.update(cx, |ui, cx| {
+                ui.toast(format!("The due date wasn't saved. {why}"), Utc::now());
+                cx.notify();
+            });
+        }
+    }
+
     /// Builds the open overlay's view when it changes.
     fn sync_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.ui.read(cx).overlays.current().cloned();
@@ -355,6 +371,7 @@ impl Shell {
         match &current {
             Some(Overlay::Task(id)) => {
                 if self.task_sheet.as_ref().is_none_or(|s| s.read(cx).task != *id) {
+                    self.leave_task_sheet(cx);
                     let shell = cx.entity();
                     let ui = self.ui.clone();
                     let id = *id;
@@ -362,7 +379,7 @@ impl Shell {
                     self.task_sheet = Some(cx.new(|cx| TaskSheet::new(shell, ui, api, id, window, cx)));
                 }
             }
-            _ => self.task_sheet = None,
+            _ => self.leave_task_sheet(cx),
         }
         match &current {
             Some(Overlay::NewTask { project, lane }) => {

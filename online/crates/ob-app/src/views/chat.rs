@@ -279,9 +279,9 @@ impl ChannelPane {
             c.replace(format!("{insert} "), window, cx);
             c.focus(window, cx);
         });
-        if let Some(n) = named
-            && !self.named.contains(&n)
-        {
+        if let Some(n) = named {
+            // Last, so it wins over another of the same name.
+            self.named.retain(|x| *x != n);
             self.named.push(n);
         }
         self.picker = None;

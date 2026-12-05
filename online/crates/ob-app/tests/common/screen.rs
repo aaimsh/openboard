@@ -67,9 +67,10 @@ pub fn open_in(me: u128, snap: Snapshot, view: View, window_size: gpui_kit::Size
     let u = ui.clone();
     let (window, shell) = open_window(&mut cx, window_size, move |_, cx| cx.new(|cx| Shell::new(u, None, cx)));
     let window: AnyWindowHandle = window.into();
-    // Nothing is given focus here, as in the app after signing in: the shell takes it itself.
+    // Nothing is given focus here, as in the app after signing in: the shell takes it itself. The
+    // window is the active one, as for a person using it (fields hear that they were left).
     let mut s = Screen { cx, window, shell, ui, cmds, ops: vec![], calls: vec![], fetches: vec![], lives: vec![] };
-    s.act(|_, _, _| {});
+    s.act(|w, _, _| w.activate_window());
     s
 }
 
