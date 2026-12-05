@@ -65,7 +65,7 @@ jobs:
         run: cargo clippy --locked -p ob-app --all-targets -- -D warnings
       - name: Logic and text-system tests
         shell: bash
-        run: cargo test --locked -p ob-app
+        run: cargo test --locked --no-fail-fast -p ob-app
       - name: Render tests (screenshots)
         shell: bash
         env:

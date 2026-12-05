@@ -5006,6 +5006,7 @@ dependencies = [
  "futures-util",
  "gpui-bidi",
  "gpui-kit",
+ "gpui-pre-apple",
  "image",
  "ob-shared",
  "pulldown-cmark",

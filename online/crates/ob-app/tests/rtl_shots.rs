@@ -2,6 +2,8 @@
 //! platform's headless renderer (wgpu on Linux, Metal on macOS; Windows has none in this GPUI).
 //! Run with `cargo test -p ob-app --test rtl_shots -- --ignored`. Images go to `OB_RTL_SHOTS`
 //! (default `target/rtl-shots`). D5 is checked on the pixels.
+mod common;
+
 use std::sync::Arc;
 
 use gpui_kit::{AppContext, HeadlessAppContext, base::Root, px, size};
@@ -16,7 +18,12 @@ fn shots_dir() -> std::path::PathBuf {
 #[test]
 #[ignore = "needs a GPU or software renderer; run with --ignored"]
 fn corpus_screenshot_and_d5_styles_in_rtl_rows() {
-    let text_system = gpui_kit::platform::current_platform(true).text_system();
+    if cfg!(target_os = "windows") {
+        // This GPUI has no headless renderer on Windows; D5 there is the manual check.
+        eprintln!("skipped: no headless renderer on Windows");
+        return;
+    }
+    let text_system = common::platform_text_system();
     let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(gpui_kit::assets::Assets), || {
         gpui_kit::platform::current_headless_renderer()
     });
