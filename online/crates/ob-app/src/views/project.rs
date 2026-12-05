@@ -29,7 +29,8 @@ pub struct DraggedCard {
     pub title: String,
 }
 
-struct DragPreview(String);
+/// What follows the pointer while a card or a row is dragged: its title.
+pub struct DragPreview(pub String);
 
 impl Render for DragPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -786,6 +787,7 @@ fn structure(
     let inputs = shell.structure.as_ref().expect("made above");
     let (label_in, module_in) = (inputs.label.clone(), inputs.module.clone());
     let rename = inputs.rename.clone();
+    let writable = shell.ui.read(cx).store.writable();
 
     let name_or_field = |id: Uuid, name: String| -> AnyElement {
         match &rename {
@@ -830,6 +832,8 @@ fn structure(
             let (id, name, description) = (m.id, m.name.clone(), m.description.clone());
             let renaming = rename.as_ref().is_some_and(|(r, _)| *r == id);
             let open = snap.tasks.values().filter(|t| t.module_id == Some(id) && query::is_open(snap, t)).count();
+            // Pins are each person's own: whoever sees the project pins its modules.
+            let pin = if query::pin_of(snap, id).is_some() { "Unpin" } else { "Pin" };
             div()
                 .flex()
                 .items_center()
@@ -837,6 +841,10 @@ fn structure(
                 .min_h(px(32.))
                 .child(name_or_field(id, name))
                 .child(style::note(format!("{open} open")))
+                .child(
+                    button(ElementId::Name(format!("module-pin-{id}").into()), pin, Look::Ghost, writable)
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_module_pin(id, cx))),
+                )
                 .when(editable, |d| d.child(rename_buttons(id, renaming, Kind::Module(description), cx)))
                 .into_any_element()
         })

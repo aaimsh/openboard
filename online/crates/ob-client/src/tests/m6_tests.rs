@@ -1,7 +1,7 @@
 //! M6 (the Mac app's extras): the Overview's numbers, the done window, where new work items go,
 //! moving projects and pins, deleting a project, a project's look, and the import request.
 use chrono::{DateTime, Duration, Utc};
-use ob_shared::model::{PinKind, TaskStatus, ThemeMode, WorkspaceRole};
+use ob_shared::model::{PinKind, TaskStatus, ThemeMode, Visibility, WorkspaceRole};
 use ob_shared::records::{LabelRecord, ModuleRecord, PinRecord, Snapshot, Theme};
 use serde_json::json;
 
@@ -297,6 +297,52 @@ fn moving_a_pin_shows_at_once_among_its_projects_pins() {
     // Someone else's pin isn't in this person's copy: nothing to move.
     let op = Op::MovePin { pin_id: uid(999), after: None, before: None };
     assert_eq!(s.begin(op, t0()).unwrap_err(), Refusal::NotAllowed);
+}
+
+#[test]
+fn pinned_groups_the_pins_by_project_in_the_workspaces_order() {
+    let mut snap = world(MEMBER);
+    // Secret first in the workspace's order; Member can't see it (private, not in it).
+    snap.projects.get_mut(&uid(SECRET)).unwrap().position = "0".into();
+    let (id, ops) = project(300, "OPS", "Operations", Visibility::Open, "c");
+    snap.projects.insert(id, ops);
+    let (id, rota_lane) = lane(301, 300, "To Do", TaskStatus::Todo, "a");
+    snap.lanes.insert(id, rota_lane);
+    let mut rota = task(31, 301, 1, "Rota", "a");
+    rota.project_id = uid(300);
+    snap.tasks.insert(rota.id, rota);
+    let module = ModuleRecord {
+        id: uid(601),
+        project_id: uid(WEB),
+        name: "Launch".into(),
+        description: String::new(),
+        position: "a".into(),
+    };
+    snap.modules.insert(module.id, module);
+    snap.tasks.get_mut(&uid(14)).unwrap().archived_at = Some(t0());
+    let pin = |n: u128, project: u128, item: u128, kind: PinKind, position: &str| PinRecord {
+        id: uid(n),
+        project_id: uid(project),
+        kind,
+        item_id: uid(item),
+        position: position.into(),
+    };
+    for p in [
+        pin(901, WEB, 12, PinKind::Task, "b"),
+        pin(902, WEB, 601, PinKind::Module, "a"),
+        pin(903, 300, 31, PinKind::Task, "a"),
+        // An archived work item's pin, and one in a project Member can't see: not shown.
+        pin(904, WEB, 14, PinKind::Task, "c"),
+        pin(905, SECRET, 21, PinKind::Task, "a"),
+    ] {
+        snap.pins.insert(p.id, p);
+    }
+    let s = live_with(snap);
+    let groups = query::pinned_by_project(s.shown().unwrap());
+    let shape: Vec<(uuid::Uuid, Vec<uuid::Uuid>)> =
+        groups.iter().map(|(p, pins)| (p.id, pins.iter().map(|(pin, _)| pin.id).collect())).collect();
+    assert_eq!(shape, vec![(uid(WEB), vec![uid(902), uid(901)]), (uid(300), vec![uid(903)])]);
+    assert!(matches!(groups[0].1[0].1, query::Pinned::Module(m) if m.name == "Launch"));
 }
 
 #[test]

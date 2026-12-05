@@ -111,13 +111,17 @@ fn bar(fraction: f32, color: Hsla) -> impl IntoElement {
 }
 
 /// A label's or module's row: name, done of all, its bar; it opens the board filtered by it.
+/// A module's Pin or Unpin on its Overview row: the module, whether it is pinned, and whether the
+/// connection lets it change.
+type PinButton = (Uuid, bool, bool);
+
 fn progress_row(
     id: String,
     dot: Option<Hsla>,
     name: String,
     (done, total): (usize, usize),
-    filter: Filter,
-    project: Uuid,
+    (project, filter): (Uuid, Filter),
+    pin: Option<PinButton>,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let fraction = if total == 0 { 0. } else { done as f32 / total as f32 };
@@ -138,6 +142,17 @@ fn progress_row(
                 .gap_2()
                 .when_some(dot, |d, c| d.child(div().flex_none().size(px(8.)).rounded_full().bg(c)))
                 .child(div().flex_1().min_w(px(0.)).font_weight(gpui_kit::FontWeight::MEDIUM).child(label(name)))
+                .when_some(pin, |d, (module, pinned, writable)| {
+                    let text = if pinned { "Unpin" } else { "Pin" };
+                    d.child(
+                        button(ElementId::Name(format!("overview-pin-{module}").into()), text, Look::Ghost, writable)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                // Pinning stays on the Overview: the row under it opens the board.
+                                cx.stop_propagation();
+                                this.toggle_module_pin(module, cx);
+                            })),
+                    )
+                })
                 .child(style::note(format!("{done}/{total}"))),
         )
         .child(bar(fraction, style::ok()))
@@ -183,6 +198,7 @@ pub fn view(
 ) -> AnyElement {
     let today = shell.today(cx);
     let theme = shell.ui.read(cx).theme_of(p);
+    let writable = shell.ui.read(cx).store.writable();
     let first_color = look::colors(&p.color, &theme)[0];
     let project = p.id;
     let o = query::overview(snap, project, today);
@@ -292,7 +308,8 @@ pub fn view(
         .map(|(l, done, all)| {
             let filter = Filter { label: Some(l.id), ..Filter::default() };
             let dot = Some(style::named(&l.color));
-            progress_row(format!("overview-label-{}", l.id), dot, l.name.clone(), (*done, *all), filter, project, cx)
+            let id = format!("overview-label-{}", l.id);
+            progress_row(id, dot, l.name.clone(), (*done, *all), (project, filter), None, cx)
         })
         .collect();
     let modules: Vec<AnyElement> = o
@@ -300,7 +317,9 @@ pub fn view(
         .iter()
         .map(|(m, done, all)| {
             let filter = Filter { module: Some(m.id), ..Filter::default() };
-            progress_row(format!("overview-module-{}", m.id), None, m.name.clone(), (*done, *all), filter, project, cx)
+            let pin = Some((m.id, query::pin_of(snap, m.id).is_some(), writable));
+            let id = format!("overview-module-{}", m.id);
+            progress_row(id, None, m.name.clone(), (*done, *all), (project, filter), pin, cx)
         })
         .collect();
     let labels_card = card("overview-labels", "Labels", ui::LABELS).map(|d| {

@@ -21,8 +21,10 @@ use ob_client::query::DoneWindow;
 use ob_client::store::{Cmd, Conn, Update};
 use ob_sdk::auth::{InviteInfo, InviteProjectInfo, ResetInfo};
 use ob_shared::chat::person_mention;
-use ob_shared::model::{Priority, ProjectRole, TaskKind, ThemeMode, WorkspaceRole};
-use ob_shared::records::{InviteProjectRecord, InviteRecord, MessageRecord, ProjectMemberRecord, Snapshot, Theme};
+use ob_shared::model::{PinKind, Priority, ProjectRole, TaskKind, ThemeMode, Visibility, WorkspaceRole};
+use ob_shared::records::{
+    InviteProjectRecord, InviteRecord, MessageRecord, ModuleRecord, PinRecord, ProjectMemberRecord, Snapshot, Theme,
+};
 use ob_shared::wire::Live;
 
 fn shots_dir() -> std::path::PathBuf {
@@ -728,5 +730,79 @@ fn dark_themed_sidebar_in_a_light_window() {
         let theme =
             Theme { colors: vec!["#12A594".into(), "#0090FF".into()], mode: ThemeMode::Dark, intensity: 80, grain: 70 };
         themed(ui, "leaf.fill", theme);
+    });
+}
+
+// --- M6: Pinned, Manage Projects, Import ---
+
+/// The owner's pins: two work items and a module in WEB, one in Secret; a mobile app project
+/// with an Arabic name, and an archived one.
+fn pinned_and_projects(ui: &mut Ui) {
+    let mut snap = ui.store.shown().cloned().expect("loaded");
+    let web = snap.projects.get_mut(&uid(WEB)).unwrap();
+    web.icon = "hammer.fill".into();
+    web.theme = three_colors();
+    let module = ModuleRecord {
+        id: uid(601),
+        project_id: uid(WEB),
+        name: "Launch".into(),
+        description: String::new(),
+        position: "a".into(),
+    };
+    snap.modules.insert(module.id, module);
+    let pins = [
+        (901, WEB, 15, PinKind::Task, "a"),
+        (902, WEB, 601, PinKind::Module, "b"),
+        (903, WEB, 11, PinKind::Task, "c"),
+        (904, SECRET, 21, PinKind::Task, "a"),
+    ];
+    for (n, project, item, kind, position) in pins {
+        let pin =
+            PinRecord { id: uid(n), project_id: uid(project), kind, item_id: uid(item), position: position.into() };
+        snap.pins.insert(pin.id, pin);
+    }
+    let (id, mut app) = project(300, "APP", "تطبيق الجوال", Visibility::Open, "c");
+    app.icon = "📱".into();
+    app.theme = Theme { colors: vec!["#12A594".into()], mode: ThemeMode::Auto, intensity: 50, grain: 0 };
+    snap.projects.insert(id, app);
+    let (id, mut old) = project(301, "OLD", "Old website", Visibility::Open, "d");
+    old.archived_at = Some(t0());
+    old.icon = "archivebox.fill".into();
+    snap.projects.insert(id, old);
+    ui.receive(Update::Snapshot(Box::new(snap)), t0());
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn pinned_by_project() {
+    shoot_with("m6-pinned", View::Pinned, None, pinned_and_projects);
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn manage_projects() {
+    shoot_with("m6-manage-projects", View::Home, Some(Overlay::ManageProjects), pinned_and_projects);
+}
+
+fn export_file() -> serde_json::Value {
+    serde_json::json!({ "version": 3, "projects": [], "tasks": [] })
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn import_merge_or_replace() {
+    shoot_with("m6-import", View::Home, None, |ui| {
+        ui.begin_import("OpenBoard Export 2026-12-05.json".into(), export_file());
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn import_replace_all_asks_again() {
+    shoot_with("m6-import-replace", View::Home, None, |ui| {
+        ui.begin_import("OpenBoard Export 2026-12-05.json".into(), export_file());
+        if let Some(i) = ui.import.as_mut() {
+            i.step = ob_app::state::ui::ImportStep::ConfirmReplace;
+        }
     });
 }

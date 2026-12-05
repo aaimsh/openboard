@@ -77,9 +77,15 @@ fn available(c: &Command, snap: &Snapshot, view: View) -> bool {
     ) {
         return project.is_some();
     }
+    if name == "Manage Projects…" {
+        return query::my_role(snap) != Some(WorkspaceRole::Guest);
+    }
     if c.menu == MenuName::Project {
-        // The project in view, for those who can change its settings.
+        // The project in view, for those who manage it.
         return project.is_some_and(|p| query::level(snap, p) >= Level::Manage);
+    }
+    if name == "Import…" {
+        return query::my_role(snap).is_some_and(WorkspaceRole::is_staff);
     }
     if name == "New Page" {
         let place = super::docs::new_page_place(snap, view);

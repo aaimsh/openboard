@@ -8,6 +8,7 @@ use gpui_kit::{
     ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder as _,
     px,
 };
+use ob_client::calls::ImportMode;
 use ob_client::ops::{Op, ProjectPatch};
 use ob_client::query;
 use ob_client::store::Conn;
@@ -29,16 +30,20 @@ use super::new_task::NewTaskSheet;
 use super::palette::Palette;
 use super::people::AccountInputs;
 use super::project_settings::ProjectSettingsSheet;
+use super::reorder::{DraggedRow, Hint, List};
 use super::style::{self, Look, button};
 use super::task_sheet::TaskSheet;
 use super::theme_editor::ThemeEditor;
-use super::{chat_sheets, content, docs, look, people, project, settings, sidebar};
+use super::{chat_sheets, content, docs, import, look, manage_projects, people, project, settings, sidebar};
 use crate::state::nav::{Tab, View};
 use crate::state::overlay::Overlay;
 use crate::state::settings::ProjectThemes;
-use crate::state::ui::Ui;
+use crate::state::ui::{ImportStep, Ui};
 use crate::text::markdown_view::{markdown_view, markdown_view_in};
 use crate::text::wrapped;
+
+/// Why someone who doesn't manage a project can't archive or delete it.
+const ARCHIVE_OR_DELETE: &str = "Only the project's managers can archive or delete it.";
 
 /// Asks the app to sign out (the shell itself can't end its session).
 pub struct SignOutRequested;
@@ -76,6 +81,8 @@ pub struct Shell {
     pub dropdown: Option<Dropdown>,
     /// Where a dragged card would land: lane, after, before.
     pub(crate) drag_hint: Option<(Uuid, Option<Uuid>, Option<Uuid>)>,
+    /// Where a dragged pin or project would land.
+    pub(crate) reorder: Option<Hint>,
     palette: Option<Entity<Palette>>,
     pub task_sheet: Option<Entity<TaskSheet>>,
     new_task: Option<Entity<NewTaskSheet>>,
@@ -112,6 +119,7 @@ impl Shell {
             api,
             dropdown: None,
             drag_hint: None,
+            reorder: None,
             palette: None,
             task_sheet: None,
             new_task: None,
@@ -169,12 +177,26 @@ impl Shell {
 
     pub fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dropdown = None;
-        if matches!(self.ui.read(cx).overlays.current(), Some(Overlay::DocConflict { .. })) {
-            // Closing a conflict without a pick keeps both texts: nothing typed is dropped.
-            self.settle_conflict(ob_client::docs::Settle::Both, window, cx);
-            return;
+        match self.ui.read(cx).overlays.current() {
+            Some(Overlay::DocConflict { .. }) => {
+                // Closing a conflict without a pick keeps both texts: nothing typed is dropped.
+                self.settle_conflict(ob_client::docs::Settle::Both, window, cx);
+                return;
+            }
+            // Asked from Manage Projects: back to it.
+            Some(Overlay::DeleteProject { from_manage: true, .. }) => {
+                self.open(Overlay::ManageProjects, cx);
+                return;
+            }
+            _ => {}
         }
         self.ui.update(cx, |ui, cx| {
+            // An import on its way still says what came in, as a toast.
+            if ui.overlays.current() == Some(&Overlay::Import)
+                && ui.import.as_ref().is_some_and(|i| i.step != ImportStep::Sending)
+            {
+                ui.import = None;
+            }
             ui.overlays.close();
             // An open channel shows again: what it shows is read.
             ui.mark_read(Utc::now());
@@ -296,17 +318,151 @@ impl Shell {
 
     /// Whether the person can change the project's name, key, icon and theme now; why not if not.
     fn can_manage(&self, project: Uuid, cx: &App) -> Result<(), &'static str> {
+        self.manage_check(project, "Only the project's managers can change its settings.", cx)
+    }
+
+    /// Whether the person manages `project` and can change it now; `refusal` if they don't.
+    fn manage_check(&self, project: Uuid, refusal: &'static str, cx: &App) -> Result<(), &'static str> {
         let ui = self.ui.read(cx);
         let Some(snap) = ui.store.shown() else { return Err("Still loading.") };
         if !ui.store.writable() {
             return Err("Offline: nothing can be changed until the connection is back.");
         }
         // Managers keep manage on an archived project (to unarchive it), so its look too.
-        if query::level(snap, project) >= Level::Manage {
-            Ok(())
+        if query::level(snap, project) >= Level::Manage { Ok(()) } else { Err(refusal) }
+    }
+
+    /// Manage Projects, for everyone but guests.
+    pub fn manage_projects(&mut self, cx: &mut Context<Self>) {
+        let guest = self.ui.read(cx).store.shown().and_then(query::my_role) == Some(WorkspaceRole::Guest);
+        if guest {
+            self.toast("Guests can't manage projects.", cx);
         } else {
-            Err("Only the project's managers can change its settings.")
+            self.open(Overlay::ManageProjects, cx);
         }
+    }
+
+    /// Archives the project, or restores it if it is archived (its managers).
+    pub fn toggle_project_archived(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        if let Err(why) = self.manage_check(id, ARCHIVE_OR_DELETE, cx) {
+            self.toast(why, cx);
+            return;
+        }
+        let archived =
+            self.ui.read(cx).store.shown().and_then(|s| s.projects.get(&id)).map(|p| p.archived_at.is_some());
+        match archived {
+            Some(true) => self.change(Op::UnarchiveProject { id }, cx),
+            Some(false) => self.change(Op::ArchiveProject { id }, cx),
+            None => false,
+        };
+    }
+
+    /// "Delete …?" for the project (its managers); `from_manage` goes back to Manage Projects.
+    pub fn ask_delete_project(&mut self, id: Uuid, from_manage: bool, cx: &mut Context<Self>) {
+        match self.manage_check(id, ARCHIVE_OR_DELETE, cx) {
+            Ok(()) => self.open(Overlay::DeleteProject { id, from_manage }, cx),
+            Err(why) => self.toast(why, cx),
+        }
+    }
+
+    /// Deletes the project once asked; a page of it in view gives way to Home.
+    pub fn delete_project(&mut self, id: Uuid, from_manage: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let here = self.menu_project(cx) == Some(id);
+        if !self.change(Op::DeleteProject { id }, cx) {
+            return;
+        }
+        if here {
+            self.go(View::Home, cx);
+        }
+        if from_manage {
+            self.open(Overlay::ManageProjects, cx);
+        } else {
+            self.close_overlay(window, cx);
+        }
+    }
+
+    /// Drops a dragged pin or project where the pointer showed it would land.
+    pub fn drop_row(&mut self, list: List, dragged: &DraggedRow, cx: &mut Context<Self>) {
+        let hint = self.reorder.take();
+        let Some((after, before)) = hint.filter(|h| h.list == list && dragged.list == list).and_then(|h| h.anchors)
+        else {
+            return;
+        };
+        let op = match list {
+            List::Pins(_) => Op::MovePin { pin_id: dragged.id, after, before },
+            List::Projects => Op::MoveProject { id: dragged.id, after, before },
+        };
+        self.change(op, cx);
+    }
+
+    /// File > Import…: the Open dialog, then the Import sheet for the picked file.
+    pub fn import_file(&mut self, cx: &mut Context<Self>) {
+        let ui = self.ui.read(cx);
+        if !ui.store.shown().and_then(query::my_role).is_some_and(WorkspaceRole::is_staff) {
+            self.toast("Only the workspace's owner and admins can import.", cx);
+            return;
+        }
+        if !ui.store.writable() {
+            self.toast("Offline: nothing can be changed until the connection is back.", cx);
+            return;
+        }
+        let picked = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let path = match picked.await {
+                Ok(Ok(Some(mut paths))) => paths.pop(),
+                Ok(Err(e)) => {
+                    let why = format!("The Open dialog couldn't be shown: {e}");
+                    let _ = this.update(cx, |sh, cx| sh.toast(&why, cx));
+                    None
+                }
+                _ => None,
+            };
+            let Some(path) = path else { return };
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let read = std::fs::read_to_string(&path);
+            let _ = this.update(cx, |sh, cx| match read {
+                Ok(text) => sh.begin_import(name, &text, cx),
+                Err(e) => sh.toast(&format!("“{name}” couldn't be read: {e}."), cx),
+            });
+        })
+        .detach();
+    }
+
+    /// The Import sheet for a file's text, once it reads as an export (JSON).
+    pub fn begin_import(&mut self, name: String, text: &str, cx: &mut Context<Self>) {
+        match serde_json::from_str::<serde_json::Value>(text) {
+            Ok(file) if file.is_object() => {
+                self.dropdown = None;
+                self.ui.update(cx, |ui, cx| {
+                    ui.begin_import(name, file);
+                    cx.notify();
+                });
+            }
+            _ => self.toast(&format!("“{name}” isn't an OpenBoard export file."), cx),
+        }
+    }
+
+    /// Moves the Import sheet between choosing and Replace All's second question.
+    pub fn import_step(&mut self, step: ImportStep, cx: &mut Context<Self>) {
+        self.ui.update(cx, |ui, cx| {
+            if let Some(i) = ui.import.as_mut().filter(|i| i.step != ImportStep::Sending) {
+                i.step = step;
+                i.error = None;
+            }
+            cx.notify();
+        });
+    }
+
+    pub fn send_import(&mut self, mode: ImportMode, cx: &mut Context<Self>) {
+        self.ui.update(cx, |ui, cx| {
+            ui.send_import(mode);
+            cx.notify();
+        });
     }
 
     /// Runs `f` on the project in view, or says why it can't.
@@ -387,6 +543,17 @@ impl Shell {
         let op = match query::pin_of(s, task) {
             Some(pin) => Op::Unpin { pin_id: pin.id },
             None => Op::Pin { project_id: t.project_id, kind: PinKind::Task, item_id: task },
+        };
+        self.change(op, cx);
+    }
+
+    /// Pins a module, or unpins it (anyone who can see its project).
+    pub fn toggle_module_pin(&mut self, module: Uuid, cx: &mut Context<Self>) {
+        let Some(s) = self.ui.read(cx).store.shown() else { return };
+        let Some(m) = s.modules.get(&module) else { return };
+        let op = match query::pin_of(s, module) {
+            Some(pin) => Op::Unpin { pin_id: pin.id },
+            None => Op::Pin { project_id: m.project_id, kind: PinKind::Module, item_id: module },
         };
         self.change(op, cx);
     }
@@ -851,6 +1018,25 @@ impl Shell {
                 let editor = self.theme_editor.clone()?.into_any_element();
                 return Some(popover_catcher(Some(editor), cx));
             }
+            Overlay::ManageProjects => {
+                let ui = self.ui.read(cx);
+                let writable = ui.store.writable();
+                let snap = ui.store.shown()?.clone();
+                manage_projects::sheet(&snap, writable, cx)
+            }
+            Overlay::DeleteProject { id, from_manage } => {
+                let ui = self.ui.read(cx);
+                let writable = ui.store.writable();
+                let snap = ui.store.shown()?.clone();
+                manage_projects::delete_dialog(&snap, id, from_manage, writable, cx)
+            }
+            Overlay::Import => {
+                let ui = self.ui.read(cx);
+                let writable = ui.store.writable();
+                let workspace = ui.store.shown()?.workspace.name.clone();
+                let state = ui.import.clone()?;
+                import::sheet(&state, &workspace, writable, cx)
+            }
         };
         // The scrim takes every click outside the sheet: nothing under it is clicked as well.
         let scrim = div()
@@ -1161,6 +1347,14 @@ impl Render for Shell {
             )
             .on_action(cx.listener(|this, _: &ChangeIcon, _, cx| this.on_menu_project(Self::change_icon_of, cx)))
             .on_action(cx.listener(|this, _: &EditTheme, _, cx| this.on_menu_project(Self::edit_theme_of, cx)))
+            .on_action(cx.listener(|this, _: &ManageProjects, _, cx| this.manage_projects(cx)))
+            .on_action(
+                cx.listener(|this, _: &ArchiveProject, _, cx| this.on_menu_project(Self::toggle_project_archived, cx)),
+            )
+            .on_action(cx.listener(|this, _: &DeleteProject, _, cx| {
+                this.on_menu_project(|sh, id, cx| sh.ask_delete_project(id, false, cx), cx)
+            }))
+            .on_action(cx.listener(|this, _: &ImportFile, _, cx| this.import_file(cx)))
             .on_action(cx.listener(|this, _: &TogglePin, _, cx| match this.current_task(cx) {
                 Some(t) => this.toggle_pin(t, cx),
                 None => this.toast("Open a work item to pin it.", cx),

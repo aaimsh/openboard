@@ -5,7 +5,8 @@ use gpui_kit::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt as _, div, prelude::FluentBuilder as _, px,
 };
-use ob_client::query::DoneWindow;
+use ob_client::query::{self, DoneWindow};
+use ob_shared::model::WorkspaceRole;
 
 use super::shell::Shell;
 use super::style::{self, Look, button};
@@ -140,6 +141,7 @@ fn accent_swatch(a: Accent, current: Accent, cx: &mut Context<Shell>) -> AnyElem
 /// The Settings screen.
 pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
     let s = shell.ui.read(cx).settings.clone();
+    let staff = shell.ui.read(cx).store.shown().and_then(query::my_role).is_some_and(WorkspaceRole::is_staff);
     let launch: Vec<_> = Launch::ALL.iter().map(|l| (*l, l.key(), l.title())).collect();
     let new_items: Vec<_> = NewItems::ALL.iter().map(|n| (*n, n.key(), n.title())).collect();
     let appearance: Vec<_> = Appearance::ALL.iter().map(|a| (*a, a.key(), a.title())).collect();
@@ -221,7 +223,21 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
                 )
                 .child(general)
                 .child(appearance)
-                .child(board),
+                .child(board)
+                // The Mac app's Data tab: what reaches the whole workspace, so its owner and admins.
+                .when(staff, |d| {
+                    d.child(group(
+                        "Data",
+                        vec![setting(
+                            "Import",
+                            button("settings-import", "Import…", Look::Plain, true)
+                                .on_click(cx.listener(|this, _, _, cx| this.import_file(cx))),
+                            Some(
+                                "An export file from OpenBoard for Mac or another workspace: merged into this workspace, or replacing every project in it, for everyone.",
+                            ),
+                        )],
+                    ))
+                }),
         )
         .into_any_element()
 }

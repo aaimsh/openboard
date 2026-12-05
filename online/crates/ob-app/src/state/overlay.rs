@@ -64,6 +64,15 @@ pub enum Overlay {
     ProjectIcon(Uuid),
     /// The theme editor beside the sidebar: each change shows at once and is saved on closing.
     Theme(Uuid),
+    /// Every project the person can see: drag to reorder, archive, restore, delete.
+    ManageProjects,
+    /// "Delete …?" for a project; `from_manage` goes back to Manage Projects after.
+    DeleteProject {
+        id: Uuid,
+        from_manage: bool,
+    },
+    /// An export file being imported: Merge or Replace All, and then what came in.
+    Import,
 }
 
 impl Overlay {

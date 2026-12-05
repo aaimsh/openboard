@@ -384,7 +384,12 @@ pub enum Pinned<'a> {
 pub fn pinned(snap: &Snapshot) -> Vec<(&PinRecord, Pinned<'_>)> {
     let order = |p: Uuid| snap.projects.get(&p).map(|x| x.position.as_str()).unwrap_or("~");
     let mut pins: Vec<&PinRecord> = snap.pins.values().filter(|p| level(snap, p.project_id) > Level::None).collect();
-    pins.sort_by(|a, b| order(a.project_id).cmp(order(b.project_id)).then(a.position.cmp(&b.position)));
+    pins.sort_by(|a, b| {
+        order(a.project_id)
+            .cmp(order(b.project_id))
+            .then(a.project_id.cmp(&b.project_id))
+            .then(a.position.cmp(&b.position))
+    });
     pins.into_iter()
         .filter_map(|p| {
             let item = match p.kind {
@@ -396,6 +401,20 @@ pub fn pinned(snap: &Snapshot) -> Vec<(&PinRecord, Pinned<'_>)> {
             Some((p, item))
         })
         .collect()
+}
+
+/// The person's pins they can still see, by project in the workspace's order (Pinned), each
+/// project's in their own order.
+pub fn pinned_by_project(snap: &Snapshot) -> Vec<(&ProjectRecord, Vec<(&PinRecord, Pinned<'_>)>)> {
+    let mut groups: Vec<(&ProjectRecord, Vec<(&PinRecord, Pinned<'_>)>)> = Vec::new();
+    for (pin, item) in pinned(snap) {
+        let Some(project) = snap.projects.get(&pin.project_id) else { continue };
+        match groups.last_mut() {
+            Some((p, pins)) if p.id == project.id => pins.push((pin, item)),
+            _ => groups.push((project, vec![(pin, item)])),
+        }
+    }
+    groups
 }
 
 pub fn pin_of(snap: &Snapshot, item: Uuid) -> Option<&PinRecord> {

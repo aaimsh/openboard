@@ -1,5 +1,6 @@
 //! M6's project screens, driven like a person would: the Overview tab, Project Settings with the
-//! icon picker, the theme editor, and the project's look on the window.
+//! icon picker, the theme editor, the project's look on the window, Pinned, Manage Projects and
+//! Import.
 mod common;
 
 use chrono::Duration;
@@ -8,12 +9,16 @@ use gpui_kit::{point, px};
 use ob_app::state::nav::{Tab, View};
 use ob_app::state::overlay::Overlay;
 use ob_app::state::settings::{ProjectThemes, Settings};
+use ob_app::views::actions::COMMANDS;
+use ob_app::views::palette::{self, Item};
 use ob_app::views::theme_editor::Hsb;
+use ob_client::calls::{Call, ImportMode};
 use ob_client::fixtures::*;
 use ob_client::ops::{Op, ProjectPatch};
 use ob_client::query::Filter;
-use ob_shared::model::ThemeMode;
-use ob_shared::records::{LabelRecord, ModuleRecord, Snapshot, Theme};
+use ob_shared::model::{PinKind, ThemeMode, Visibility};
+use ob_shared::records::{LabelRecord, ModuleRecord, PinRecord, Snapshot, Theme};
+use serde_json::json;
 
 /// WEB with Header overdue and Footer due in 3 days, Logo finished, a label on Header and a
 /// module on Footer.
@@ -349,4 +354,282 @@ fn a_manager_archives_and_unarchives_the_project_at_the_end_of_members_and_acces
     assert!(!s.shows("project-archive"));
     let mut m = open(MEMBER, world(MEMBER), View::Project { id: uid(WEB), tab: Tab::Access });
     assert!(m.shows("access") && !m.shows("project-archive"));
+}
+
+// --- 6.5: Pinned, module pins, Manage Projects, Import ---
+
+fn command_names(items: &[Item]) -> Vec<&'static str> {
+    items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Command(n) => Some(COMMANDS[*n].name),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `planned_world` with the person's pins: Header, the Launch module and Footer in WEB, and the
+/// Secret plan (only the owner sees Secret).
+fn pins_world(me: u128) -> Snapshot {
+    let mut snap = planned_world(me);
+    let pin = |n: u128, project: u128, item: u128, kind: PinKind, position: &str| PinRecord {
+        id: uid(n),
+        project_id: uid(project),
+        kind,
+        item_id: uid(item),
+        position: position.into(),
+    };
+    for p in [
+        pin(901, WEB, 11, PinKind::Task, "a"),
+        pin(902, WEB, 601, PinKind::Module, "b"),
+        pin(903, WEB, 12, PinKind::Task, "c"),
+        pin(904, SECRET, 21, PinKind::Task, "a"),
+    ] {
+        if snap.projects.contains_key(&p.project_id) {
+            snap.pins.insert(p.id, p);
+        }
+    }
+    snap
+}
+
+/// `world` with a third project, Operations, open to all members.
+fn three_projects(me: u128) -> Snapshot {
+    let mut snap = world(me);
+    let (id, ops) = project(300, "OPS", "Operations", Visibility::Open, "c");
+    snap.projects.insert(id, ops);
+    snap
+}
+
+#[test]
+fn pinned_shows_each_projects_pins_under_it_and_unpin_removes_one() {
+    let mut s = open(OWNER, pins_world(OWNER), View::Pinned);
+    let (web, secret) = (s.bounds(&id("pinned-project", WEB)), s.bounds(&id("pinned-project", SECRET)));
+    assert!(web.origin.y < secret.origin.y, "in the workspace's project order");
+    let ys: Vec<_> = [901, 902, 903].iter().map(|n| s.bounds(&id("pin", *n)).origin.y).collect();
+    assert!(ys.windows(2).all(|w| w[0] < w[1]), "each project's pins in their order");
+    assert!(web.contains(&s.bounds(&id("pin", 903)).center()));
+    assert!(secret.contains(&s.bounds(&id("pin", 904)).center()));
+    s.click(&id("unpin", 902));
+    assert_eq!(s.sent(), vec![Op::Unpin { pin_id: uid(902) }]);
+    assert!(!s.shows(&id("pin", 902)));
+    // A pinned work item opens its sheet; the project's name opens its board.
+    s.click(&id("pinned-task", 11));
+    assert_eq!(s.overlay(), Some(Overlay::Task(uid(11))));
+    s.press("escape");
+    s.click(&id("pinned-open", SECRET));
+    assert_eq!(s.view(), View::Project { id: uid(SECRET), tab: Tab::Board });
+    // Nothing pinned: the page says how to pin.
+    let mut m = open(MEMBER, planned_world(MEMBER), View::Pinned);
+    assert!(m.shows("pinned-empty"));
+}
+
+#[test]
+fn a_pin_dragged_among_its_projects_pins_moves_there_and_nowhere_else() {
+    let mut s = open(OWNER, pins_world(OWNER), View::Pinned);
+    let (header, footer) = (s.bounds(&id("pin", 901)), s.bounds(&id("pin", 903)));
+    // Footer onto Header's upper half: first.
+    s.drag(footer.center(), header.origin + point(px(60.), px(4.)));
+    assert_eq!(s.sent(), vec![Op::MovePin { pin_id: uid(903), after: None, before: Some(uid(901)) }]);
+    assert!(s.bounds(&id("pin", 903)).origin.y < s.bounds(&id("pin", 901)).origin.y, "shown at once");
+    // Header onto the lower half of the last one, the module: last.
+    let (header, module) = (s.bounds(&id("pin", 901)), s.bounds(&id("pin", 902)));
+    s.drag(header.center(), module.bottom_left() + point(px(60.), px(-4.)));
+    assert_eq!(s.sent(), vec![Op::MovePin { pin_id: uid(901), after: Some(uid(902)), before: None }]);
+    // Dropped where it already is, or on another project's pin: nothing moves, nothing opens.
+    let (module, plan) = (s.bounds(&id("pin", 902)), s.bounds(&id("pin", 904)));
+    s.drag(module.center(), module.center() + point(px(40.), px(2.)));
+    s.drag(module.center(), plan.center());
+    assert_eq!(s.sent(), vec![]);
+    assert_eq!(s.overlay(), None);
+    assert_eq!(s.view(), View::Pinned);
+}
+
+#[test]
+fn modules_are_pinned_from_labels_and_modules_and_from_the_overview() {
+    // Pins are each person's own: a viewer pins too.
+    let mut s = open(VIEWER, planned_world(VIEWER), View::Project { id: uid(WEB), tab: Tab::LabelsAndModules });
+    let pin = Op::Pin { project_id: uid(WEB), kind: PinKind::Module, item_id: uid(601) };
+    s.click(&id("module-pin", 601));
+    assert_eq!(s.sent(), vec![pin.clone()]);
+    let pin_id = s.shown().pins.values().find(|p| p.item_id == uid(601)).map(|p| p.id).expect("pinned at once");
+    s.click(&id("module-pin", 601));
+    assert_eq!(s.sent(), vec![Op::Unpin { pin_id }]);
+    s.go_to(View::Project { id: uid(WEB), tab: Tab::Overview });
+    s.click(&id("overview-pin", 601));
+    assert_eq!(s.sent(), vec![pin]);
+    assert_eq!(s.view(), View::Project { id: uid(WEB), tab: Tab::Overview }, "pinning doesn't open the board");
+    // On Pinned, the module opens its project's board filtered by it.
+    s.go_to(View::Pinned);
+    s.click(&id("pinned-module", 601));
+    assert_eq!(s.view(), View::Project { id: uid(WEB), tab: Tab::Board });
+    let filter = s.ui.read_with(&s.cx, |ui, _| ui.filter(uid(WEB)));
+    assert_eq!(filter.module, Some(uid(601)));
+}
+
+#[test]
+fn manage_projects_reorders_them_by_drag_for_everyone_but_guests() {
+    let mut s = open(MEMBER, three_projects(MEMBER), View::Home);
+    s.press(&format!("alt-{SECONDARY}-p"));
+    assert_eq!(s.overlay(), Some(Overlay::ManageProjects));
+    let (web, ops) = (s.bounds(&id("manage-project", WEB)), s.bounds(&id("manage-project", 300)));
+    s.drag(ops.center(), web.origin + point(px(60.), px(4.)));
+    assert_eq!(s.sent(), vec![Op::MoveProject { id: uid(300), after: None, before: Some(uid(WEB)) }]);
+    assert!(s.bounds(&id("manage-project", 300)).origin.y < s.bounds(&id("manage-project", WEB)).origin.y);
+    assert!(s.bounds(&id("nav-project", 300)).origin.y < s.bounds(&id("nav-project", WEB)).origin.y, "sidebar too");
+    // An editor neither archives nor deletes.
+    assert!(!s.shows(&id("manage-archive", WEB)) && !s.shows(&id("manage-delete", WEB)));
+    s.click("manage-done");
+    assert_eq!(s.overlay(), None);
+    let mut g = open(GUEST, three_projects(GUEST), View::Home);
+    g.press(&format!("alt-{SECONDARY}-p"));
+    assert_eq!(g.overlay(), None);
+    assert_eq!(g.toasts(), vec!["Guests can't manage projects.".to_string()]);
+}
+
+#[test]
+fn manage_projects_archives_restores_and_deletes_only_after_asking() {
+    let mut s = open(OWNER, three_projects(OWNER), View::Home);
+    s.press(&format!("alt-{SECONDARY}-p"));
+    assert!(s.shows("manage-archived-empty"));
+    s.click(&id("manage-archive", WEB));
+    assert_eq!(s.sent(), vec![Op::ArchiveProject { id: uid(WEB) }]);
+    // It waits under Archived, where it keeps its place: no dragging.
+    assert!(s.bounds("manage-archived").contains(&s.bounds(&id("manage-project", WEB)).center()));
+    let (web, ops) = (s.bounds(&id("manage-project", WEB)), s.bounds(&id("manage-project", 300)));
+    s.drag(web.center(), ops.origin + point(px(60.), px(4.)));
+    assert_eq!(s.sent(), vec![]);
+    s.click(&id("manage-restore", WEB));
+    assert_eq!(s.sent(), vec![Op::UnarchiveProject { id: uid(WEB) }]);
+    // Delete asks first, and Cancel goes back to the list.
+    s.click(&id("manage-delete", SECRET));
+    assert_eq!(s.overlay(), Some(Overlay::DeleteProject { id: uid(SECRET), from_manage: true }));
+    assert!(s.shows("delete-project-note"));
+    s.click("delete-project-cancel");
+    assert_eq!(s.overlay(), Some(Overlay::ManageProjects));
+    assert_eq!(s.sent(), vec![]);
+    s.click(&id("manage-delete", SECRET));
+    s.click("delete-project-confirm");
+    assert_eq!(s.sent(), vec![Op::DeleteProject { id: uid(SECRET) }]);
+    assert_eq!(s.overlay(), Some(Overlay::ManageProjects));
+    assert!(!s.shows(&id("manage-project", SECRET)) && !s.shown().projects.contains_key(&uid(SECRET)));
+}
+
+#[test]
+fn the_project_menu_archives_restores_and_deletes_the_project_in_view() {
+    let (archive, delete) = (format!("alt-{SECONDARY}-shift-a"), format!("alt-{SECONDARY}-shift-d"));
+    let mut s = board(OWNER);
+    s.press(&archive);
+    assert_eq!(s.sent(), vec![Op::ArchiveProject { id: uid(WEB) }]);
+    s.press(&archive);
+    assert_eq!(s.sent(), vec![Op::UnarchiveProject { id: uid(WEB) }]);
+    s.press(&delete);
+    assert_eq!(s.overlay(), Some(Overlay::DeleteProject { id: uid(WEB), from_manage: false }));
+    s.press("escape");
+    assert_eq!(s.overlay(), None);
+    s.press(&delete);
+    s.click("delete-project-confirm");
+    assert_eq!(s.sent(), vec![Op::DeleteProject { id: uid(WEB) }]);
+    assert_eq!((s.overlay(), s.view()), (None, View::Home), "its page is gone");
+    let mut m = board(MEMBER);
+    m.press(&archive);
+    m.press(&delete);
+    assert_eq!((m.sent(), m.overlay()), (vec![], None));
+    assert_eq!(m.toasts(), vec!["Only the project's managers can archive or delete it.".to_string(); 2]);
+    // The command bar offers them to its managers; Manage Projects to all but guests; Import to
+    // the owner and admins.
+    let on_web = View::Project { id: uid(WEB), tab: Tab::Board };
+    let owner = command_names(&palette::items(&world(OWNER), on_web, ""));
+    for name in ["Archive or Restore Project", "Delete Project…", "Manage Projects…", "Import…"] {
+        assert!(owner.contains(&name), "{name}");
+    }
+    let member = command_names(&palette::items(&world(MEMBER), on_web, ""));
+    assert!(member.contains(&"Manage Projects…"));
+    assert!(!member.contains(&"Delete Project…") && !member.contains(&"Import…"));
+    assert!(command_names(&palette::items(&world(MEMBER), View::Home, "")).contains(&"Manage Projects…"));
+    assert!(!command_names(&palette::items(&world(GUEST), on_web, "")).contains(&"Manage Projects…"));
+}
+
+/// An export file on disk, as the Open dialog would pick it.
+fn export_on_disk(name: &str, text: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("ob-import-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+fn pick(s: &mut Screen, path: Option<std::path::PathBuf>) {
+    assert!(s.cx.did_prompt_for_paths(), "the Open dialog shows");
+    s.cx.simulate_path_prompt_response(move |_| path.map(|p| vec![p]));
+    // The window reads the file and draws what follows.
+    s.act(|_, _, _| {});
+}
+
+fn import_call(s: &mut Screen) -> (ob_client::calls::CallId, Call) {
+    let mut calls = s.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    calls.pop().unwrap()
+}
+
+#[test]
+fn import_takes_a_file_asks_merge_or_replace_all_and_shows_what_came_in() {
+    let file = json!({ "projects": [], "tasks": [] });
+    let path = export_on_disk("OpenBoard Export.json", &file.to_string());
+    let mut s = open(OWNER, world(OWNER), View::Home);
+    s.press(&format!("{SECONDARY}-o"));
+    pick(&mut s, Some(path.clone()));
+    assert_eq!(s.overlay(), Some(Overlay::Import));
+    assert!(s.shows("import-open") && s.shows("import-private"));
+    s.click("import-private");
+    s.click("import-merge");
+    let (call, what) = import_call(&mut s);
+    assert_eq!(what, Call::Import { mode: ImportMode::Merge, visibility: Visibility::Private, file: file.clone() });
+    assert!(s.shows("import-working") && !s.shows("import-merge"));
+    let summary = json!({ "projects": 2, "lanes": 8, "labels": 1, "modules": 1, "tasks": 5, "history": 9,
+                          "pins": 0, "skipped_cycles": 1, "skipped_pins": 0, "renumbered": 0 });
+    s.answer(call, summary);
+    assert!(s.shows("import-summary"));
+    s.click("import-done");
+    assert_eq!(s.overlay(), None);
+
+    // Replace All asks again, and Go Back returns to the choice.
+    s.press(&format!("{SECONDARY}-o"));
+    pick(&mut s, Some(path));
+    s.click("import-replace");
+    assert!(s.shows("import-replace-note") && !s.shows("import-merge"));
+    s.click("import-replace-back");
+    assert!(s.shows("import-merge"));
+    s.click("import-replace");
+    s.click("import-replace-confirm");
+    let (call, what) = import_call(&mut s);
+    assert_eq!(what, Call::Import { mode: ImportMode::Replace, visibility: Visibility::Open, file });
+    // A refusal shows in the sheet, which stays.
+    let refusal = ob_sdk::SdkError::from_status(
+        422,
+        &json!({ "error": { "code": "invalid", "message": "This isn't an OpenBoard export file." } }).to_string(),
+    );
+    s.receive(ob_client::store::Update::Answer { id: call, result: Err(refusal) });
+    assert_eq!(s.overlay(), Some(Overlay::Import));
+    assert!(s.shows("import-error") && s.shows("import-merge"));
+    s.press("escape");
+    assert_eq!(s.overlay(), None);
+}
+
+#[test]
+fn import_is_for_the_owner_and_admins_and_wants_a_json_file() {
+    let mut m = open(MEMBER, world(MEMBER), View::Home);
+    m.press(&format!("{SECONDARY}-o"));
+    assert!(!m.cx.did_prompt_for_paths());
+    assert_eq!(m.toasts(), vec!["Only the workspace's owner and admins can import.".to_string()]);
+    m.go_to(View::Settings);
+    assert!(m.shows("settings") && !m.shows("settings-import"));
+    let mut s = open(OWNER, world(OWNER), View::Settings);
+    s.click("settings-import");
+    pick(&mut s, Some(export_on_disk("notes.txt", "Buy milk")));
+    assert_eq!(s.overlay(), None);
+    assert_eq!(s.toasts(), vec!["“notes.txt” isn't an OpenBoard export file.".to_string()]);
+    // Cancelling the Open dialog does nothing.
+    s.click("settings-import");
+    pick(&mut s, None);
+    assert_eq!((s.overlay(), s.calls()), (None, vec![]));
 }

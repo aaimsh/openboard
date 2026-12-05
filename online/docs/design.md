@@ -279,7 +279,7 @@ header's tint, Pinned). Rules, each with a test before the code that needs it:
 - **A project's icon** is nothing (a dot), one emoji, or a symbol name: lowercase letters and
   digits in dot-separated parts, at most 64 bytes (`hammer.fill`, the Mac app's SF Symbols names).
   The server refuses anything else (422 on `icon`); import keeps a file's icon only when it is
-  one of these, else `folder`. The app draws a symbol name with its Lucide icon (the Mac app's 115
+  one of these, else `folder`. The app draws a symbol name with its Lucide icon (the Mac app's 111
   picker icons, and the outline names it used before, with or without `.fill`) and a name it has
   no drawing for as the key's first letter. Changing the icon, name, key, notes or theme needs
   manage (M1).
@@ -292,9 +292,10 @@ header's tint, Pinned). Rules, each with a test before the code that needs it:
   behind the content (0.22 × intensity × 0.7, or 0.55 in dark). A light or dark mode draws the
   sidebar light or dark. The theme editor shows each change on the window and saves when it
   closes.
-- **Project order** is the workspace's, changed in Manage Projects by anyone but guests, among
-  the active projects (M1). **Deleting a project** (manage) deletes its lanes, labels, modules,
-  work items, pages and channel, for everyone; the app asks first and says so.
+- **Project order** is the workspace's, changed in Manage Projects (Project menu, ⌥⌘P) by anyone
+  but guests, among the active projects (M1). **Deleting a project** (manage; Delete Project…,
+  ⌥⌘⇧D, not a text-editing key) deletes its lanes, labels, modules, work items, pages and channel,
+  for everyone; the app asks first and says so. Archive or Restore Project is ⌥⌘⇧A.
 - **Pins** are each person's own, ordered within each project (M1). Pinned shows them by
   project; a pin dragged among its project's pins moves there; Unpin removes one; modules are
   pinned from Labels and modules and from the Overview.
@@ -313,10 +314,10 @@ header's tint, Pinned). Rules, each with a test before the code that needs it:
   sidebar and window. A Done lane hides items completed before its window and says how many
   ("4 older hidden · last 30 days shown"); items with no completion time always show. The List
   layout has a section per lane (the backlog too), with the board's filters and done window.
-- **Import** (owner and admins): File > Import… takes an OpenBoard export file, then Merge or
-  Replace All (which asks again: it deletes every project in the workspace, for everyone), and
-  whether new projects are open to all members or private. The summary shows when it is done;
-  every app reloads (`import.done`).
+- **Import** (owner and admins): File > Import… (⌘O, also in Settings > Data) takes an OpenBoard
+  export file, then Merge or Replace All (which asks again: it deletes every project in the
+  workspace, for everyone), and whether new projects are open to all members or private. The
+  summary shows when it is done; every app reloads (`import.done`).
 
 | Step | What | Tests |
 |---|---|---|

@@ -1,11 +1,11 @@
-//! Home, Assigned to me, Pinned and Not found, and the task row they share.
+//! Home, Assigned to me and Not found, and the task row they share with Pinned.
 use chrono::Timelike;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     div, prelude::FluentBuilder as _, px,
 };
-use ob_client::query::{self, Pinned};
+use ob_client::query;
 use ob_shared::model::WorkspaceRole;
 use ob_shared::records::{Snapshot, TaskRecord};
 use uuid::Uuid;
@@ -42,7 +42,7 @@ pub fn task_row(
         .into_any_element()
 }
 
-fn page(title: &'static str, subtitle: Option<&'static str>, body: Vec<AnyElement>) -> AnyElement {
+pub fn page(title: &'static str, subtitle: Option<&'static str>, body: Vec<AnyElement>) -> AnyElement {
     div()
         .id("page")
         .test_support()
@@ -87,29 +87,7 @@ pub fn view(shell: &mut Shell, view: View, cx: &mut Context<Shell>) -> AnyElemen
             let body = if rows.is_empty() { vec![empty("Nothing is assigned to you.")] } else { rows };
             page("Assigned to me", Some("Open work in projects you can see."), body)
         }
-        View::Pinned => {
-            let mut rows = Vec::new();
-            for (_, item) in query::pinned(&snap) {
-                match item {
-                    Pinned::Task(t) => rows.push(task_row(&snap, t, today, "row", cx)),
-                    Pinned::Module(m) => {
-                        let project = m.project_id;
-                        rows.push(
-                            row(ElementId::Name(format!("pin-module-{}", m.id).into()), false)
-                                .child(style::note("Module"))
-                                .child(div().flex_1().min_w(px(0.)).child(label(m.name.clone())))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.go(View::Project { id: project, tab: Tab::LabelsAndModules }, cx)
-                                }))
-                                .into_any_element(),
-                        )
-                    }
-                }
-            }
-            let body =
-                if rows.is_empty() { vec![empty("Nothing pinned. Open a work item and choose Pin.")] } else { rows };
-            page("Pinned", Some("Pins are yours alone. Anyone who can view a project can pin from it."), body)
-        }
+        View::Pinned => super::pinned::view(shell, &snap, today, cx),
         // Projects and the people screens are drawn by their own modules.
         View::NotFound
         | View::Project { .. }

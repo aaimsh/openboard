@@ -6,13 +6,14 @@ use std::path::PathBuf;
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use ob_client::calls::{
-    AUDIT_PAGE, AuditRow, Call, CallId, MadeLink, SessionRow, import_text, invite_link, reset_link,
+    AUDIT_PAGE, AuditRow, Call, CallId, ImportMode, MadeLink, SessionRow, import_text, invite_link, reset_link,
 };
 use ob_client::docs::Settle;
 use ob_client::ops::{NewDoc, Op};
 use ob_client::query::Filter;
 use ob_client::store::{Cmd, Notice, OpId, Store, Update, error_text};
 use ob_sdk::SdkError;
+use ob_shared::model::Visibility;
 use ob_shared::records::{MessageRecord, ProjectRecord, RevisionRecord, Theme};
 use ob_shared::wire::ImportSummary;
 use serde::de::DeserializeOwned;
@@ -101,6 +102,33 @@ pub struct Ui {
     pub now: Option<DateTime<Utc>>,
     /// The theme editor's draft, shown on the window while it is open.
     pub theme_preview: Option<(Uuid, Theme)>,
+    /// The export file being imported (the Import sheet), until it is done or put away.
+    pub import: Option<Import>,
+}
+
+/// An export file being imported: what the person picked, and where the import is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Import {
+    /// The file's name, as picked.
+    pub name: String,
+    pub file: serde_json::Value,
+    /// Who sees the projects it makes.
+    pub visibility: Visibility,
+    pub step: ImportStep,
+    /// Why the server refused it.
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImportStep {
+    /// Merge or Replace All.
+    Choose,
+    /// Replace All, asked again: it deletes every project in the workspace.
+    ConfirmReplace,
+    /// On its way to the server.
+    Sending,
+    /// What came in, in words.
+    Done(String),
 }
 
 /// A page save that conflicted: both texts, until the person settles it.
@@ -713,6 +741,21 @@ impl Ui {
         self.calls.values().any(what)
     }
 
+    /// Opens the Import sheet for a picked export file.
+    pub fn begin_import(&mut self, name: String, file: serde_json::Value) {
+        self.import = Some(Import { name, file, visibility: Visibility::Open, step: ImportStep::Choose, error: None });
+        self.overlays.open(Overlay::Import);
+    }
+
+    /// Sends the picked file, merged or replacing every project (once asked again).
+    pub fn send_import(&mut self, mode: ImportMode) {
+        let Some(import) = self.import.as_mut().filter(|i| i.step != ImportStep::Sending) else { return };
+        import.step = ImportStep::Sending;
+        import.error = None;
+        let call = Call::Import { mode, visibility: import.visibility, file: import.file.clone() };
+        self.call(call);
+    }
+
     /// Reads the newest audit rows, or the next older page.
     pub fn load_audit(&mut self, older: bool) {
         if self.audit.loading {
@@ -796,10 +839,25 @@ impl Ui {
                 }
                 self.follow_revisions();
             }
-            Call::Import { .. } => match result.and_then(decode::<ImportSummary>) {
-                Ok(summary) => self.toast(import_text(&summary), now),
-                Err(e) => self.toast(error_text(&e), now),
-            },
+            // In its sheet; once the sheet is closed, as a toast.
+            Call::Import { .. } => {
+                let shown = self.overlays.current() == Some(&Overlay::Import);
+                let (step, text) = match result.and_then(decode::<ImportSummary>) {
+                    Ok(summary) => (ImportStep::Done(import_text(&summary)), None),
+                    Err(e) => (ImportStep::Choose, Some(error_text(&e))),
+                };
+                if shown && let Some(import) = self.import.as_mut() {
+                    import.step = step;
+                    import.error = text;
+                } else {
+                    self.import = None;
+                    let toast = match step {
+                        ImportStep::Done(done) => done,
+                        _ => text.unwrap_or_default(),
+                    };
+                    self.toast(toast, now);
+                }
+            }
             Call::DocMentions { doc } => {
                 let Some(m) = self.doc_mentions.as_mut().filter(|m| m.id == doc) else { return };
                 m.asking = false;
@@ -908,6 +966,31 @@ mod tests {
             Ok(Cmd::Call { id, call }) => (id, call),
             other => panic!("expected a call, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn an_imports_answer_shows_in_its_sheet_or_as_a_toast_once_the_sheet_is_closed() {
+        let (mut ui, mut rx) = ui(OWNER);
+        ui.begin_import("Export.json".into(), json!({ "projects": [] }));
+        assert_eq!(ui.overlays.current(), Some(&Overlay::Import));
+        ui.send_import(ImportMode::Merge);
+        let (id, call) = sent_call(&mut rx);
+        assert!(matches!(call, Call::Import { mode: ImportMode::Merge, visibility: Visibility::Open, .. }));
+        ui.send_import(ImportMode::Merge);
+        assert!(rx.try_recv().is_err(), "not twice while on its way");
+        let summary = json!({ "projects": 1, "lanes": 4, "labels": 0, "modules": 0, "tasks": 2, "history": 2,
+                              "pins": 0, "skipped_cycles": 0, "skipped_pins": 0, "renumbered": 0 });
+        ui.receive(Update::Answer { id, result: Ok(summary.clone()) }, t0());
+        let done = "Imported 1 project and 2 work items.".to_string();
+        assert_eq!(ui.import.as_ref().map(|i| i.step.clone()), Some(ImportStep::Done(done.clone())));
+        // The sheet put away while the file was on its way: a toast says what came in.
+        ui.begin_import("Export.json".into(), json!({}));
+        ui.send_import(ImportMode::Replace);
+        let (id, _) = sent_call(&mut rx);
+        ui.overlays.close();
+        ui.receive(Update::Answer { id, result: Ok(summary) }, t0());
+        assert_eq!(ui.import, None);
+        assert_eq!(ui.toasts().last().map(|t| t.text.clone()), Some(done));
     }
 
     #[test]
