@@ -273,6 +273,9 @@ pub struct Chat {
     pub typing: Vec<Typing>,
     /// When this client last said it was typing, per channel.
     pub typing_sent: HashMap<Uuid, DateTime<Utc>>,
+    /// Counts message events in any channel, open or not, and reloads: lists read from the
+    /// server (a work item's "Mentioned in") are read again when it moves.
+    pub message_events: u64,
 }
 
 impl Chat {
@@ -281,6 +284,7 @@ impl Chat {
     pub fn on_event(&mut self, ev: &EventEnvelope) -> bool {
         match ev.event_kind() {
             EventKind::MessageCreated | EventKind::MessageUpdated | EventKind::MessageDeleted => {
+                self.message_events += 1;
                 let Ok(m) = serde_json::from_value::<MessageRecord>(ev.data.clone()) else { return false };
                 let mut changed = false;
                 if ev.event_kind() == EventKind::MessageCreated {
@@ -312,6 +316,7 @@ impl Chat {
     /// The replica was loaded again, so events may have been missed: threads keep their messages
     /// for the moment and ask for their newest page again.
     pub fn reloaded(&mut self) {
+        self.message_events += 1;
         for thread in self.threads.values_mut() {
             thread.loaded = false;
             thread.loading = false;
@@ -441,6 +446,22 @@ pub fn insertion(snap: &Snapshot, s: Suggestion) -> Option<(String, Option<Named
         }
         Suggestion::Task(id) => Some((format!("@{}", query::task_ref(snap, snap.tasks.get(&id)?)), None)),
     }
+}
+
+/// The people `@` suggests in a work item's notes: everyone who can see its project, oneself too
+/// (as the prototype's notes picker does).
+pub fn note_people(snap: &Snapshot, project: Uuid) -> Vec<&PersonRecord> {
+    query::members(snap)
+        .into_iter()
+        .filter(|p| !p.deactivated && query::level_of(snap, p.id, project) != Level::None)
+        .collect()
+}
+
+/// What picking a suggestion writes into Markdown source such as notes, where the text is shown as
+/// written: a person's mention as stored, a work item's id.
+pub fn source_insertion(snap: &Snapshot, s: Suggestion) -> Option<String> {
+    let (shown, named) = insertion(snap, s)?;
+    Some(named.map_or(shown, |n| n.stored))
 }
 
 /// The work item `KEY-N` names, if this person can see it.

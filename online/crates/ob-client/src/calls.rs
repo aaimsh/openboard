@@ -45,6 +45,11 @@ pub enum Call {
     Search {
         q: String,
     },
+    /// The messages that mention a work item, in channels the reader can see (its sheet's
+    /// "Mentioned in"; the window only has the messages of channels it opened).
+    TaskMentions {
+        task: Uuid,
+    },
 }
 
 /// How many results of each kind the command bar asks the server for.
@@ -66,6 +71,7 @@ impl std::fmt::Debug for Call {
             Call::EndSession { id } => f.debug_struct("EndSession").field("id", id).finish(),
             Call::ChangePassword { .. } => f.write_str("ChangePassword { .. }"),
             Call::Search { q } => f.debug_struct("Search").field("q", q).finish(),
+            Call::TaskMentions { task } => f.debug_struct("TaskMentions").field("task", task).finish(),
         }
     }
 }
@@ -95,6 +101,7 @@ impl Call {
             Call::Search { q } => {
                 (M::GET, format!("/workspaces/{ws}/search?q={}&limit={SEARCH_LIMIT}", query_value(q)), None)
             }
+            Call::TaskMentions { task } => (M::GET, format!("/tasks/{task}/mentions"), None),
         };
         Request { method, path, body }
     }

@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use super::access::AddChoice;
 use super::actions::*;
-use super::chat::ChannelPane;
+use super::chat::{ChannelPane, Reader};
 use super::chat_sheets::{EditChannelSheet, NewChannelSheet};
 use super::invite::InviteSheet;
 use super::new_project::NewProjectSheet;
@@ -31,7 +31,8 @@ use super::{chat_sheets, content, people, project, sidebar};
 use crate::state::nav::{Tab, View};
 use crate::state::overlay::Overlay;
 use crate::state::ui::Ui;
-use crate::text::{label, markdown_view};
+use crate::text::label;
+use crate::text::markdown_view::{markdown_view, markdown_view_in};
 
 /// Asks the app to sign out (the shell itself can't end its session).
 pub struct SignOutRequested;
@@ -68,7 +69,7 @@ pub struct Shell {
     /// Where a dragged card would land: lane, after, before.
     pub(crate) drag_hint: Option<(Uuid, Option<Uuid>, Option<Uuid>)>,
     palette: Option<Entity<Palette>>,
-    task_sheet: Option<Entity<TaskSheet>>,
+    pub task_sheet: Option<Entity<TaskSheet>>,
     new_task: Option<Entity<NewTaskSheet>>,
     new_project: Option<Entity<NewProjectSheet>>,
     invite: Option<Entity<InviteSheet>>,
@@ -477,14 +478,13 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let keep_both = format!("{theirs}\n\n{mine}");
+        let snap = self.ui.read(cx).store.shown().cloned();
         let box_ = |text: &str| {
-            div()
-                .p_3()
-                .rounded(px(8.))
-                .bg(style::panel())
-                .border_1()
-                .border_color(style::line())
-                .child(markdown_view(text))
+            let view = match &snap {
+                Some(snap) => markdown_view_in(text, &Reader(snap)),
+                None => markdown_view(text),
+            };
+            div().p_3().rounded(px(8.)).bg(style::panel()).border_1().border_color(style::line()).child(view)
         };
         sheet_frame(560.)
             .child(style::heading("Your save conflicted"))
@@ -604,13 +604,20 @@ pub fn sheet_frame(width: f32) -> gpui_kit::Div {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Shortcuts reach the shell through focus. When focus is outside it (just signed in: the
-        // field that had it is gone), take it, before an overlay opened now focuses its field.
-        if !self.focus.contains_focused(window, cx) {
+        // Shortcuts reach the shell through focus. It takes the keys when it first shows (the
+        // sign-in field that had them is gone), when nothing has them, and when they are on what
+        // holds the shell; an overlay opened now focuses its field after this. A field focused a
+        // moment ago that isn't drawn yet (a message being edited) keeps them.
+        let first = !self.watching_activation;
+        let held_above = self.focus.within_focused(window, cx) && !self.focus.is_focused(window);
+        if first || window.focused(cx).is_none() || held_above {
             window.focus(&self.focus, cx);
         }
-        if !self.watching_activation {
+        if first {
             self.watching_activation = true;
+            // A focused field that goes away (its view left, its dialog closed) hands the keys
+            // back to the shell.
+            cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)).detach();
             // What the window shows counts as read only while it is the active window.
             cx.observe_window_activation(window, |this, window, cx| {
                 let active = window.is_window_active();

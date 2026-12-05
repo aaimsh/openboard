@@ -71,6 +71,20 @@ pub struct Ui {
     opening_dm: Option<(Uuid, Uuid)>,
     /// The palette's message search: the words asked for, and the messages found for them.
     pub message_search: Option<(String, Vec<MessageRecord>)>,
+    /// The open work item's "Mentioned in" messages.
+    task_mentions: Option<TaskMentions>,
+}
+
+/// The messages that mention a work item, read from the server while its sheet is open (the
+/// window keeps only the messages of channels it opened), and read again when messages change.
+#[derive(Debug)]
+struct TaskMentions {
+    task: Uuid,
+    /// None until the first answer.
+    messages: Option<Vec<MessageRecord>>,
+    /// The store's message event count when last asked.
+    asked_at: u64,
+    asking: bool,
 }
 
 impl Ui {
@@ -106,6 +120,7 @@ impl Ui {
             }
         }
         self.follow_chat(now);
+        self.follow_mentions();
     }
 
     /// After anything changed: a direct message being opened is shown once it is there, the open
@@ -185,8 +200,17 @@ impl Ui {
         }
     }
 
-    /// Sends a message to the open channel. Returns whether it was sent.
+    /// Sends a message to the open channel, as the server stores it (trailing space trimmed).
+    /// One it would refuse (too long) is refused here, so the composer keeps it. Returns whether
+    /// it was sent.
     pub fn post(&mut self, channel: Uuid, body: String, now: DateTime<Utc>) -> bool {
+        let body = match ob_shared::chat::message_body(&body) {
+            Ok(body) => body,
+            Err(e) => {
+                self.toast(e.message, now);
+                return false;
+            }
+        };
         let sent = self.change(Op::PostMessage { id: Uuid::new_v4(), channel_id: channel, body }, now);
         if sent {
             // What others write after this is new.
@@ -207,6 +231,44 @@ impl Ui {
     pub fn load_older(&mut self, channel: Uuid) {
         if let Some(cmd) = self.store.load_older(channel) {
             self.send(cmd);
+        }
+    }
+
+    /// Reads which messages mention `task`, for its sheet; while the sheet stays open they are
+    /// read again whenever messages change.
+    pub fn read_task_mentions(&mut self, task: Uuid) {
+        self.task_mentions = Some(TaskMentions { task, messages: None, asked_at: 0, asking: false });
+        self.ask_task_mentions();
+    }
+
+    /// The messages that mention `task`, once read; newest first.
+    pub fn task_mentions(&self, task: Uuid) -> Option<&[MessageRecord]> {
+        self.task_mentions.as_ref().filter(|m| m.task == task)?.messages.as_deref()
+    }
+
+    fn ask_task_mentions(&mut self) {
+        let events = self.store.message_events();
+        let Some(m) = &mut self.task_mentions else { return };
+        m.asked_at = events;
+        let task = m.task;
+        // A work item made here and not on the server yet: nothing can mention it.
+        let on_server = self.store.shown().and_then(|s| s.tasks.get(&task)).is_some_and(|t| t.number > 0);
+        if !on_server {
+            m.messages.get_or_insert_with(Vec::new);
+            return;
+        }
+        m.asking = true;
+        self.call(Call::TaskMentions { task });
+    }
+
+    /// Keeps the open sheet's mentions current: forgotten once the sheet closes, read again when
+    /// messages changed since they were asked for (after the answer on its way, if one is).
+    fn follow_mentions(&mut self) {
+        let Some(m) = &self.task_mentions else { return };
+        if self.overlays.current() != Some(&Overlay::Task(m.task)) {
+            self.task_mentions = None;
+        } else if !m.asking && m.asked_at != self.store.message_events() {
+            self.ask_task_mentions();
         }
     }
 
@@ -347,6 +409,18 @@ impl Ui {
                         Err(e) => self.toast(error_text(&e), now),
                     }
                 }
+            }
+            Call::TaskMentions { task } => {
+                let Some(m) = self.task_mentions.as_mut().filter(|m| m.task == task) else { return };
+                m.asking = false;
+                match result.and_then(decode::<Vec<MessageRecord>>) {
+                    Ok(list) => m.messages = Some(list),
+                    // Out of reach or offline: the sheet says so itself; the last list stays.
+                    Err(_) => {
+                        m.messages.get_or_insert_with(Vec::new);
+                    }
+                }
+                self.follow_mentions();
             }
             Call::ChangePassword { .. } => match result {
                 Ok(_) => {
@@ -525,5 +599,81 @@ mod tests {
         assert_eq!((ui.password_error.clone(), ui.password_changes), (None, 1));
         assert_eq!(sent_call(&mut rx).1, Call::Sessions, "the list is read again");
         assert_eq!(ui.toasts().last().unwrap().text, "Password changed. Your other sessions are signed out.");
+    }
+
+    #[test]
+    fn a_work_items_mentions_are_read_while_its_sheet_is_open_and_again_when_messages_change() {
+        use ob_client::fixtures::{GENERAL, chat_event, chat_world, message};
+        let (tx, mut rx) = unbounded_channel();
+        let mut ui = Ui::new();
+        ui.attach(tx);
+        ui.receive(Update::Snapshot(Box::new(chat_world(OWNER))), t0());
+        ui.receive(Update::Status(Conn::Live), t0());
+        let task = uid(11);
+        let new = |seq: i64, body: &str| {
+            Update::Event(Box::new(chat_event(
+                seq,
+                MEMBER,
+                "message.created",
+                GENERAL,
+                message(GENERAL, seq, MEMBER, body),
+            )))
+        };
+
+        ui.overlays.open(Overlay::Task(task));
+        ui.read_task_mentions(task);
+        let (id, call) = sent_call(&mut rx);
+        assert_eq!(call, Call::TaskMentions { task });
+        assert_eq!(ui.task_mentions(task), None, "not read yet");
+
+        // A message while the answer is on its way: asked again after it, not twice at once.
+        ui.receive(new(11, "see @WEB-1"), t0());
+        assert!(rx.try_recv().is_err(), "one request at a time");
+        ui.receive(Update::Answer { id, result: Ok(json!([])) }, t0());
+        assert_eq!(ui.task_mentions(task), Some(&[][..]));
+        let (id, call) = sent_call(&mut rx);
+        assert_eq!(call, Call::TaskMentions { task });
+        let found = message(GENERAL, 11, MEMBER, "see @WEB-1");
+        ui.receive(Update::Answer { id, result: Ok(json!([found])) }, t0());
+        assert_eq!(ui.task_mentions(task).map(|m| m.len()), Some(1));
+        assert!(rx.try_recv().is_err(), "nothing changed since");
+
+        // Refused (the item went out of reach): nothing listed, no toast, no retry.
+        ui.receive(new(12, "more"), t0());
+        let (id, _) = sent_call(&mut rx);
+        ui.receive(Update::Answer { id, result: Err(ob_sdk::SdkError::from_status(404, "{}")) }, t0());
+        assert_eq!(ui.task_mentions(task).map(|m| m.len()), Some(1), "the last list stays");
+        assert!(ui.toasts().is_empty());
+        assert!(rx.try_recv().is_err());
+
+        // Another item's answer, or any after the sheet closed, is dropped; nothing is asked.
+        ui.overlays.close();
+        ui.receive(new(13, "again"), t0());
+        assert!(rx.try_recv().is_err());
+        assert_eq!(ui.task_mentions(task), None);
+    }
+
+    #[test]
+    fn a_message_is_sent_as_the_server_stores_it_and_one_too_long_is_refused_here() {
+        use ob_client::fixtures::{GENERAL, chat_world};
+        use ob_shared::chat::MAX_MESSAGE;
+        let (tx, mut rx) = unbounded_channel();
+        let mut ui = Ui::new();
+        ui.attach(tx);
+        ui.receive(Update::Snapshot(Box::new(chat_world(OWNER))), t0());
+        ui.receive(Update::Status(Conn::Live), t0());
+
+        assert!(ui.post(uid(GENERAL), "  indented code   \n\n".into(), t0()));
+        match rx.try_recv() {
+            Ok(Cmd::Perform { change: Op::PostMessage { body, .. }, .. }) => assert_eq!(body, "  indented code"),
+            other => panic!("expected a post, got {other:?}"),
+        }
+        // Refused before it shows, so the composer keeps the text.
+        assert!(!ui.post(uid(GENERAL), "x".repeat(MAX_MESSAGE + 1), t0()));
+        assert!(rx.try_recv().is_err());
+        assert_eq!(
+            ui.toasts().iter().map(|t| t.text.as_str()).collect::<Vec<_>>(),
+            vec![format!("A message has at most {MAX_MESSAGE} characters.")]
+        );
     }
 }

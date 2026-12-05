@@ -480,3 +480,55 @@ fn the_command_bar_asks_the_server_for_messages_with_the_words_encoded() {
     assert_eq!(req.method, reqwest::Method::GET);
     assert_eq!(req.path, format!("/workspaces/{}/search?q=WEB-3%20%D9%85%D8%B1%D8%AD%D8%A8%D8%A7&limit=8", uid(9)));
 }
+
+#[test]
+fn a_work_items_sheet_asks_the_server_which_messages_mention_it() {
+    use crate::calls::Call;
+    let req = Call::TaskMentions { task: uid(7) }.request_in(uid(9));
+    assert_eq!(req.method, reqwest::Method::GET);
+    assert_eq!(req.path, format!("/tasks/{}/mentions", uid(7)));
+    assert!(req.body.is_none());
+}
+
+#[test]
+fn every_message_event_is_counted_even_in_channels_not_open_so_mention_lists_can_be_read_again() {
+    let mut s = live(OWNER);
+    let start = s.message_events();
+    s.receive(ev(11, "message.created", &message(LEADS, 1, MEMBER, "about @WEB-3")), t0());
+    assert_eq!(s.message_events(), start + 1, "a channel that isn't open counts too");
+    let mut edited = message(LEADS, 1, MEMBER, "about nothing");
+    edited.edited_at = Some(t0() + Duration::hours(1));
+    s.receive(ev(12, "message.updated", &edited), t0());
+    let mut deleted = message(LEADS, 1, MEMBER, "");
+    deleted.deleted_at = Some(t0() + Duration::hours(2));
+    s.receive(ev(13, "message.deleted", &deleted), t0());
+    assert_eq!(s.message_events(), start + 3);
+    // A reload may have missed any number of them.
+    s.receive(Update::Snapshot(Box::new(chat_world(OWNER))), t0());
+    assert_eq!(s.message_events(), start + 4);
+}
+
+#[test]
+fn notes_suggest_everyone_who_can_see_the_project_and_write_mentions_as_stored() {
+    use crate::chat::Suggestion;
+    use crate::fixtures::{SECRET, VIEWER, WEB};
+    let s = live(OWNER);
+    let snap = s.shown().unwrap();
+    let ids = |project: u128| -> Vec<uuid::Uuid> {
+        chat::note_people(snap, uid(project)).iter().map(|p| p.id).collect::<Vec<_>>()
+    };
+    // The open project: every member, oneself too, and the guest who is on it.
+    let web = ids(WEB);
+    for who in [OWNER, MEMBER, GUEST, VIEWER] {
+        assert!(web.contains(&uid(who)), "{who} can see WEB");
+    }
+    // The private one: only who can see it.
+    assert_eq!(ids(SECRET), vec![uid(OWNER)]);
+
+    // Notes are Markdown source: a person goes in as stored, a work item as its id.
+    assert_eq!(
+        chat::source_insertion(snap, Suggestion::Person(uid(MEMBER))),
+        Some(ob_shared::chat::person_mention(uid(MEMBER), "Omar Member"))
+    );
+    assert_eq!(chat::source_insertion(snap, Suggestion::Task(uid(11))), Some("@WEB-1".into()));
+}

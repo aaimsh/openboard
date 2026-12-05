@@ -80,10 +80,12 @@ impl NewChannelSheet {
     }
 
     pub fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A field with a problem says why and takes the keys back.
         let name = match ob_shared::chat::channel_name(&self.name.read(cx).value()) {
             Ok(n) => n,
             Err(e) => {
                 self.error = Some(e.message);
+                self.name.update(cx, |s, cx| s.focus(window, cx));
                 cx.notify();
                 return;
             }
@@ -92,6 +94,7 @@ impl NewChannelSheet {
             Ok(t) => t,
             Err(e) => {
                 self.error = Some(e.message);
+                self.topic.update(cx, |s, cx| s.focus(window, cx));
                 cx.notify();
                 return;
             }
@@ -336,12 +339,21 @@ impl EditChannelSheet {
     }
 
     pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let checked = ob_shared::chat::channel_name(&self.name.read(cx).value())
-            .and_then(|n| ob_shared::chat::topic(&self.topic.read(cx).value()).map(|t| (n, t)));
-        let (name, topic) = match checked {
-            Ok(v) => v,
+        // A field with a problem says why and takes the keys back.
+        let name = match ob_shared::chat::channel_name(&self.name.read(cx).value()) {
+            Ok(n) => n,
             Err(e) => {
                 self.error = Some(e.message);
+                self.name.update(cx, |s, cx| s.focus(window, cx));
+                cx.notify();
+                return;
+            }
+        };
+        let topic = match ob_shared::chat::topic(&self.topic.read(cx).value()) {
+            Ok(t) => t,
+            Err(e) => {
+                self.error = Some(e.message);
+                self.topic.update(cx, |s, cx| s.focus(window, cx));
                 cx.notify();
                 return;
             }

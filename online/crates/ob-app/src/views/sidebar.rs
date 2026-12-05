@@ -69,16 +69,18 @@ pub fn presence(online: bool) -> impl IntoElement {
 }
 
 /// A count of unread messages, or of the ones that mention the person (red, with @).
-fn badge(unread: i64, mentions: usize) -> Option<impl IntoElement> {
-    let (text, color) = if mentions > 0 {
-        (format!("@{mentions}"), style::red())
+fn badge(channel: Uuid, unread: i64, mentions: usize) -> Option<impl IntoElement> {
+    let (id, text, color) = if mentions > 0 {
+        (format!("mentions-{channel}"), format!("@{mentions}"), style::red())
     } else if unread > 0 {
-        (unread.to_string(), style::accent())
+        (format!("unread-{channel}"), unread.to_string(), style::accent())
     } else {
         return None;
     };
     Some(
         div()
+            .id(ElementId::Name(id.into()))
+            .test_support()
             .flex_none()
             .px(px(6.))
             .h(px(17.))
@@ -102,7 +104,7 @@ fn channel_row(on: bool, item: ChannelItem, cx: &mut Context<Shell>) -> AnyEleme
     row(ElementId::Name(format!("nav-channel-{id}").into()), on)
         .child(mark)
         .child(grow_label(item.title).when(item.unread > 0, |d| d.font_weight(gpui_kit::FontWeight::BOLD)))
-        .when_some(badge(item.unread, item.mentions), |d, b| d.child(b))
+        .when_some(badge(id, item.unread, item.mentions), |d, b| d.child(b))
         .on_click(cx.listener(move |this, _, _, cx| this.go(View::Channel(id), cx)))
         .into_any_element()
 }

@@ -1,28 +1,35 @@
 //! A work item's sheet: title and notes (saved when you leave the field or press Return), its
-//! properties, pin and archive, and its history. Viewers see it read-only. While someone else
-//! changes the item, fields you are not typing in follow their change.
+//! properties, pin and archive, where it is mentioned, and its history. Viewers see it read-only.
+//! While someone else changes the item, fields you are not typing in follow their change. In the
+//! notes, `@` suggests people and work items, and the notes below show mentions as chips.
 use chrono::{DateTime, NaiveDate, Utc};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
     AnyElement, AppContext, Context, ElementId, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Render, StatefulInteractiveElement, Styled, Window,
-    component::input::{InputEvent, InputState, TextareaState},
-    div,
+    ParentElement, Render, StatefulInteractiveElement, Styled, Window, anchored,
+    component::input::{Enter, Escape, IndentInline, InputEvent, InputState, MoveDown, MoveUp, TextareaState},
+    deferred, div,
     prelude::FluentBuilder as _,
     px,
 };
+use ob_client::chat;
 use ob_client::ops::{Op, TaskPatch};
 use ob_client::query;
 use ob_shared::access::Level;
-use ob_shared::model::{Priority, TaskKind};
-use ob_shared::records::{Snapshot, TaskRecord};
+use ob_shared::model::{ChannelKind, Priority, TaskKind};
+use ob_shared::records::{MessageRecord, Snapshot, TaskRecord};
 use serde::Deserialize;
 use uuid::Uuid;
 
+use super::chat::{Picker, Reader, channel_mark, open_target, picker_view};
 use super::shell::{Shell, sheet_frame};
+use super::sidebar::presence;
 use super::style::{self, Look, button, row};
+use crate::state::nav::View;
+use crate::state::overlay::Overlay;
 use crate::state::ui::Ui;
-use crate::text::{field, label, markdown_editor, markdown_view, wrapped};
+use crate::text::markdown_view::{link_at, markdown_view_in};
+use crate::text::{field, label, markdown_editor, wrapped};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Prop {
@@ -58,6 +65,8 @@ pub struct TaskSheet {
     due_error: Option<String>,
     history: Option<Vec<Change>>,
     history_for: Option<DateTime<Utc>>,
+    /// What `@` offers in the notes.
+    pub picker: Option<Picker>,
     focus: FocusHandle,
 }
 
@@ -95,6 +104,7 @@ impl TaskSheet {
         cx.subscribe_in(&notes, window, |this, _, ev: &InputEvent, window, cx| match ev {
             InputEvent::Focus => this.notes_base = task(&this.ui, this.task, cx).map_or(0, |t| t.1.notes_version),
             InputEvent::Blur => this.save_notes(window, cx),
+            InputEvent::Change => this.notes_changed(window, cx),
             _ => {}
         })
         .detach();
@@ -106,6 +116,8 @@ impl TaskSheet {
         .detach();
         let ui = ui.clone();
         cx.observe_in(&ui, window, |this, _, window, cx| this.follow(window, cx)).detach();
+        // Where it is mentioned: messages come from the server, notes from here.
+        ui.update(cx, |ui, _| ui.read_task_mentions(id));
         let mut sheet = Self {
             shell,
             ui,
@@ -119,6 +131,7 @@ impl TaskSheet {
             due_error: None,
             history: None,
             history_for: None,
+            picker: None,
             focus: cx.focus_handle(),
         };
         sheet.load_history(cx);
@@ -166,6 +179,165 @@ impl TaskSheet {
                 }
             },
         );
+    }
+
+    /// While typing in the notes, `@` offers the people who can see the project and work items.
+    fn notes_changed(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let notes = self.notes.read(cx);
+        let focused = notes.focus_handle(cx).is_focused(window);
+        let (text, caret) = (notes.value().to_string(), notes.cursor());
+        let ui = self.ui.read(cx);
+        let id = self.task;
+        self.picker = ui.store.shown().filter(|_| focused).and_then(|snap| {
+            let project = snap.tasks.get(&id)?.project_id;
+            Picker::for_text(snap, &chat::note_people(snap, project), Some(project), &text, caret)
+        });
+        cx.notify();
+    }
+
+    /// Writes the chosen suggestion over the `@` and what was typed after it, as Markdown source.
+    pub fn pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(picker) = self.picker.take() else { return };
+        let Some(item) = picker.items.get(index).copied() else { return };
+        let Some(insert) = self.ui.read(cx).store.shown().and_then(|s| chat::source_insertion(s, item)) else {
+            return;
+        };
+        let caret = self.notes.read(cx).cursor();
+        self.notes.update(cx, |n, cx| {
+            n.set_selected_range(picker.at..caret, cx);
+            n.replace(format!("{insert} "), window, cx);
+            n.focus(window, cx);
+        });
+        self.picker = None;
+        cx.notify();
+    }
+
+    /// The notes editor, with what `@` offers under it. While the list is open, the arrows move
+    /// in it, Return or Tab picks and Escape closes it (not the sheet).
+    fn notes_editor(&self, snap: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
+        let picker =
+            self.picker.as_ref().map(|p| picker_view(snap, p, cx, |this: &mut Self, n, w, cx| this.pick(n, w, cx)));
+        div()
+            .id("notes-box")
+            .test_support()
+            .relative()
+            .when(picker.is_some(), |d| {
+                d.capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+                    if let Some(p) = &mut this.picker {
+                        p.up();
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
+                .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+                    if let Some(p) = &mut this.picker {
+                        p.down();
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
+                .capture_action(cx.listener(|this, _: &Enter, window, cx| {
+                    if let Some(n) = this.picker.as_ref().map(|p| p.selected) {
+                        this.pick(n, window, cx);
+                        cx.stop_propagation();
+                    }
+                }))
+                .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
+                    if let Some(n) = this.picker.as_ref().map(|p| p.selected) {
+                        this.pick(n, window, cx);
+                        cx.stop_propagation();
+                    }
+                }))
+                .capture_action(cx.listener(|this, _: &Escape, _, cx| {
+                    this.picker = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                }))
+            })
+            .child(markdown_editor(&self.notes).h(px(160.)))
+            .when_some(picker, |d, p| {
+                d.child(div().absolute().top_full().left_0().child(deferred(anchored().child(p)).with_priority(1)))
+            })
+            .into_any_element()
+    }
+
+    /// Where the item is mentioned, among the places this person can see: messages (read from
+    /// the server) and other items' notes. Nothing when there are none, as in the prototype.
+    fn mentioned_in(&self, snap: &Snapshot, t: &TaskRecord, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ui = self.ui.read(cx);
+        let now = Utc::now();
+        let messages: Vec<MessageRecord> = ui.task_mentions(t.id).map(|m| m.to_vec()).unwrap_or_default();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for m in messages {
+            let Some(c) = snap.channels.get(&m.channel_id) else { continue };
+            let (mark, place) = match c.kind {
+                ChannelKind::Dm => {
+                    let other = chat::dm_other(snap, c.id);
+                    let online = other.is_some_and(|p| ui.store.is_online(p.id) && !p.deactivated);
+                    (style::any(presence(online)), chat::title(snap, c))
+                }
+                kind => (style::any(channel_mark(kind, style::mute())), format!("#{}", c.name)),
+            };
+            let who = snap.people.get(&m.author_id).map_or("Someone".to_string(), |p| p.name.clone());
+            let channel = c.id;
+            rows.push(
+                row(ElementId::Name(format!("mentioned-message-{}", m.id).into()), false)
+                    .child(mark)
+                    .child(div().flex_1().min_w(px(0.)).overflow_hidden().child(label(place)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w(px(220.))
+                            .overflow_hidden()
+                            .text_size(px(11.))
+                            .text_color(style::faint())
+                            .child(label(format!("{who} · {}", style::ago(m.created_at, now)))),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.shell.update(cx, |sh, cx| sh.go(View::Channel(channel), cx));
+                    }))
+                    .into_any_element(),
+            );
+        }
+        for other in chat::mentioned_in_notes(snap, t) {
+            let id = other.id;
+            rows.push(
+                row(ElementId::Name(format!("mentioned-task-{id}").into()), false)
+                    .child(style::kind_mark(other.kind))
+                    .child(div().flex_1().min_w(px(0.)).overflow_hidden().child(label(format!(
+                        "{} {}",
+                        query::task_ref(snap, other),
+                        other.title
+                    ))))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.shell.update(cx, |sh, cx| sh.open(Overlay::Task(id), cx));
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if rows.is_empty() {
+            return None;
+        }
+        Some(
+            div()
+                .id("mentioned-in")
+                .test_support()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .mt_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(style::heading("Mentioned in"))
+                        .child(style::count(rows.len())),
+                )
+                .children(rows)
+                .child(style::note("Only places you can see are listed.").mt_1())
+                .into_any_element(),
+        )
     }
 
     fn change(&self, op: Op, cx: &mut Context<Self>) {
@@ -534,6 +706,28 @@ impl Render for TaskSheet {
             })
             .collect();
 
+        let notes_editor = editable.then(|| self.notes_editor(&snap, cx));
+        let notes_view = (!t.notes.is_empty()).then(|| {
+            let view = markdown_view_in(&t.notes, &Reader(&snap));
+            let probes = view.probes();
+            let shell = self.shell.clone();
+            div()
+                .id("task-notes")
+                .test_support()
+                .p_3()
+                .rounded(px(8.))
+                .bg(style::panel())
+                .border_1()
+                .border_color(style::line())
+                .child(view)
+                .on_click(move |ev, _, cx| {
+                    if let Some(target) = link_at(&probes, ev.position()) {
+                        open_target(&shell, &target, cx);
+                    }
+                })
+        });
+        let mentioned = self.mentioned_in(&snap, &t, cx);
+
         let left = div()
             .flex_1()
             .min_w(px(0.))
@@ -557,23 +751,14 @@ impl Render for TaskSheet {
                     .into_any_element()
             })
             .child(style::note("Notes"))
-            .when(editable, |d| {
-                d.child(markdown_editor(&self.notes).h(px(160.))).child(style::note(
+            .when_some(notes_editor, |d, editor| {
+                d.child(editor).child(style::note(
                     "Saved when you leave the field. Edits by the same person within 60 s fold into one history entry.",
                 ))
             })
-            .when(!t.notes.is_empty(), |d| {
-                d.child(
-                    div()
-                        .p_3()
-                        .rounded(px(8.))
-                        .bg(style::panel())
-                        .border_1()
-                        .border_color(style::line())
-                        .child(markdown_view(&t.notes)),
-                )
-            })
+            .when_some(notes_view, |d, view| d.child(view))
             .when(t.notes.is_empty() && !editable, |d| d.child(style::note("No notes.")))
+            .when_some(mentioned, |d, m| d.child(m))
             .child(style::heading("History").mt_2())
             .when(self.history.is_none(), |d| d.child(style::note("Loading…")))
             .children(history);

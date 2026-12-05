@@ -12,7 +12,8 @@ use ob_client::calls::{Call, CallId};
 use ob_client::fixtures::*;
 use ob_client::ops::Op;
 use ob_client::store::{Cmd, Conn, Update};
-use ob_shared::records::Snapshot;
+use ob_shared::records::{MessageRecord, Snapshot};
+use ob_shared::wire::Live;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use uuid::Uuid;
 
@@ -26,8 +27,10 @@ pub struct Screen {
     pub shell: Entity<Shell>,
     pub ui: Entity<Ui>,
     cmds: UnboundedReceiver<Cmd>,
-    ops: Vec<Op>,
+    ops: Vec<(u64, Op)>,
     calls: Vec<(CallId, Call)>,
+    fetches: Vec<(Uuid, Option<i64>)>,
+    lives: Vec<Live>,
 }
 
 pub fn eid(s: &str) -> ElementId {
@@ -65,13 +68,18 @@ pub fn open_in(me: u128, snap: Snapshot, view: View, window_size: gpui_kit::Size
     let (window, shell) = open_window(&mut cx, window_size, move |_, cx| cx.new(|cx| Shell::new(u, None, cx)));
     let window: AnyWindowHandle = window.into();
     // Nothing is given focus here, as in the app after signing in: the shell takes it itself.
-    let mut s = Screen { cx, window, shell, ui, cmds, ops: vec![], calls: vec![] };
+    let mut s = Screen { cx, window, shell, ui, cmds, ops: vec![], calls: vec![], fetches: vec![], lives: vec![] };
     s.act(|_, _, _| {});
     s
 }
 
 pub fn board(me: u128) -> Screen {
     open(me, world(me), View::Project { id: uid(WEB), tab: Tab::Board })
+}
+
+/// A channel open in the window of `me`, with the chat fixtures.
+pub fn in_channel(me: u128, channel: u128) -> Screen {
+    open(me, chat_world(me), View::Channel(uid(channel)))
 }
 
 impl Screen {
@@ -135,8 +143,10 @@ impl Screen {
     fn pump(&mut self) {
         while let Ok(cmd) = self.cmds.try_recv() {
             match cmd {
-                Cmd::Perform { change, .. } => self.ops.push(change),
+                Cmd::Perform { op, change } => self.ops.push((op, change)),
                 Cmd::Call { id, call } => self.calls.push((id, call)),
+                Cmd::FetchMessages { channel, before } => self.fetches.push((channel, before)),
+                Cmd::Live(live) => self.lives.push(live),
                 _ => {}
             }
         }
@@ -145,7 +155,35 @@ impl Screen {
     /// The changes sent to the server since the last look.
     pub fn sent(&mut self) -> Vec<Op> {
         self.pump();
+        std::mem::take(&mut self.ops).into_iter().map(|(_, op)| op).collect()
+    }
+
+    /// Like `sent`, with the ids the server's answers name.
+    pub fn sent_with_ids(&mut self) -> Vec<(u64, Op)> {
+        self.pump();
         std::mem::take(&mut self.ops)
+    }
+
+    /// The message pages asked for since the last look: channel, and the seq they come before.
+    pub fn fetches(&mut self) -> Vec<(Uuid, Option<i64>)> {
+        self.pump();
+        std::mem::take(&mut self.fetches)
+    }
+
+    /// The live frames sent (typing) since the last look.
+    pub fn lives(&mut self) -> Vec<Live> {
+        self.pump();
+        std::mem::take(&mut self.lives)
+    }
+
+    /// The server sends a page of a channel's messages.
+    pub fn page(&mut self, channel: u128, before: Option<i64>, messages: Vec<MessageRecord>) {
+        self.receive(Update::Messages { channel: uid(channel), before, result: Ok(messages) });
+    }
+
+    /// The server accepts change `op`, written as event `seq`.
+    pub fn done(&mut self, op: u64, seq: Option<i64>) {
+        self.receive(Update::Done { op, result: Ok(seq) });
     }
 
     /// The calls sent to the server since the last look, with their ids.

@@ -222,7 +222,8 @@ impl ChannelPane {
         let composer = cx.new(|cx| TextareaState::new(window, cx).submit_on_enter(true).auto_grow(2, 8));
         cx.subscribe_in(&composer, window, |this, _, ev: &InputEvent, window, cx| match ev {
             InputEvent::Change => this.composer_changed(cx),
-            InputEvent::PressEnter { .. } => match this.picker.as_ref().map(|p| p.selected) {
+            // Shift+Return has put a new line in already.
+            InputEvent::PressEnter { shift: false, .. } => match this.picker.as_ref().map(|p| p.selected) {
                 Some(n) => this.pick(n, window, cx),
                 None => this.send(window, cx),
             },
@@ -314,7 +315,7 @@ impl ChannelPane {
         let input =
             cx.new(|cx| TextareaState::new(window, cx).submit_on_enter(true).auto_grow(1, 10).default_value(text));
         cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter { .. } = ev {
+            if let InputEvent::PressEnter { shift: false, .. } = ev {
                 this.save_edit(window, cx);
             }
         })
@@ -327,7 +328,21 @@ impl ChannelPane {
     fn save_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editing) = self.editing.take() else { return };
         let text = editing.input.read(cx).value().to_string();
-        let body = storable(&text, &editing.named);
+        // As the server stores it; one it would refuse stays open, with why.
+        let body = match ob_shared::chat::message_body(&storable(&text, &editing.named)) {
+            Ok(body) => body,
+            Err(e) => {
+                self.editing = Some(editing);
+                // Deleting is its own button.
+                let why = if text.trim().is_empty() {
+                    "A message can't be empty. To remove it, delete it.".to_string()
+                } else {
+                    e.message
+                };
+                self.toast(&why, cx);
+                return;
+            }
+        };
         let channel = self.channel;
         let unchanged = self
             .ui
@@ -335,14 +350,8 @@ impl ChannelPane {
             .store
             .messages(channel)
             .and_then(|ms| ms.into_iter().find(|m| m.record.id == editing.message))
-            .is_some_and(|m| m.record.body == body.trim_end());
+            .is_some_and(|m| m.record.body == body);
         if !unchanged {
-            if text.trim().is_empty() {
-                // An emptied message is kept open: deleting is its own button.
-                self.editing = Some(editing);
-                self.toast("A message can't be empty. To remove it, delete it.", cx);
-                return;
-            }
             self.ui.update(cx, |ui, cx| {
                 ui.change(Op::EditMessage { id: editing.message, channel_id: channel, body }, Utc::now());
                 cx.notify();

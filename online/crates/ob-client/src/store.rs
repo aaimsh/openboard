@@ -388,6 +388,11 @@ impl Store {
         Some(Cmd::FetchMessages { channel, before: Some(before) })
     }
 
+    /// Counts message events anywhere and reloads (see [`chat::Chat::message_events`]).
+    pub fn message_events(&self) -> u64 {
+        self.chat.message_events
+    }
+
     /// Who is online now, of the people this person can see (not known while offline).
     pub fn is_online(&self, user: Uuid) -> bool {
         self.chat.online.contains(&user)
