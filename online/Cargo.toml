@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/ob-shared", "crates/ob-server", "crates/ob-sdk", "crates/ob-app", "crates/ob-cli", "vendor/gpui-bidi"]
+members = ["crates/ob-shared", "crates/ob-server", "crates/ob-sdk", "crates/ob-client", "crates/ob-app", "crates/ob-cli", "vendor/gpui-bidi"]
 # The server, SDK and command build without the GUI system packages.
-default-members = ["crates/ob-shared", "crates/ob-server", "crates/ob-sdk", "crates/ob-cli"]
+default-members = ["crates/ob-shared", "crates/ob-server", "crates/ob-sdk", "crates/ob-client", "crates/ob-cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 ob-shared = { path = "crates/ob-shared" }
 ob-sdk = { path = "crates/ob-sdk" }
+ob-client = { path = "crates/ob-client" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

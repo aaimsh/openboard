@@ -7,6 +7,9 @@ use serde_json::Value;
 /// The client version sent in `X-OB-Client`.
 pub const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The response header naming the last event a change wrote.
+pub const SEQ_HEADER: &str = "x-ob-seq";
+
 /// A refusal from the server, as its error body described it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ApiFailure {
@@ -114,6 +117,17 @@ impl Client {
         path: &str,
         body: Option<Vec<u8>>,
     ) -> Result<(StatusCode, Value), SdkError> {
+        self.send_change(method, path, body).await.map(|(status, value, _)| (status, value))
+    }
+
+    /// Like [`Client::send_raw`], with the seq of the event the change wrote (the `x-ob-seq`
+    /// header), if it wrote one.
+    pub async fn send_change(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+    ) -> Result<(StatusCode, Value, Option<i64>), SdkError> {
         let url = format!("{}/api/v1{}", self.base, path);
         let mut req = self.http.request(method, url).header("x-ob-client", &self.version);
         if let Some(token) = &self.token {
@@ -124,6 +138,7 @@ impl Client {
         }
         let res = req.send().await.map_err(|e| SdkError::Network(e.to_string()))?;
         let status = res.status();
+        let seq = res.headers().get(SEQ_HEADER).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
         let bytes = res.bytes().await.map_err(|e| SdkError::Network(e.to_string()))?;
         let value = if bytes.is_empty() {
             Value::Null
@@ -132,7 +147,7 @@ impl Client {
                 .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
         };
         if status.is_success() {
-            return Ok((status, value));
+            return Ok((status, value, seq));
         }
         Err(SdkError::from_body(status.as_u16(), &value))
     }

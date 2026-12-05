@@ -1,5 +1,6 @@
 //! REST and WebSocket client for an OpenBoard Online server. Used by the app, the `ob` command
 //! and the server's scenario tests.
+pub mod auth;
 pub mod rest;
 pub mod sync;
 pub mod ws;

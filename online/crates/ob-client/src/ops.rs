@@ -1,0 +1,481 @@
+//! The changes a person can make, each with the request that asks the server for it and its
+//! optimistic effect on the replica. The effect is only shown until the server's own event
+//! arrives (design rule 1); the request carries the client's id for creates (design rule 5) and
+//! anchors for moves (design rule 4).
+use chrono::{DateTime, NaiveDate, Utc};
+use ob_shared::model::{PinKind, Priority, TaskKind, Visibility};
+use ob_shared::position;
+use ob_shared::records::{LabelRecord, ModuleRecord, PinRecord, ProjectRecord, Snapshot, TaskRecord, Theme};
+use serde::Serialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+/// A new work item. The id is made here, so a retry after a dropped connection returns the same
+/// task instead of a second one.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct NewTask {
+    pub id: Uuid,
+    #[serde(skip)]
+    pub project_id: Uuid,
+    pub lane_id: Uuid,
+    pub title: String,
+    pub notes: String,
+    pub kind: TaskKind,
+    pub priority: Priority,
+    pub due_date: Option<NaiveDate>,
+    pub module_id: Option<Uuid>,
+    pub label_ids: Vec<Uuid>,
+    pub assignee_id: Option<Uuid>,
+}
+
+/// Fields to change on a task. `None` leaves a field as it is; for the clearable ones,
+/// `Some(None)` clears it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct TaskPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    /// Sent with `notes`: the version the edit started from, so a stale save conflicts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes_version: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<TaskKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<Priority>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<Option<NaiveDate>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub module_id: Option<Option<Uuid>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignee_id: Option<Option<Uuid>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_ids: Option<Vec<Uuid>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct NewProject {
+    pub id: Uuid,
+    pub name: String,
+    /// Empty: the server suggests one from the name.
+    pub key: String,
+    pub visibility: Visibility,
+    pub color: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct ProjectPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<Visibility>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Op {
+    CreateTask(NewTask),
+    UpdateTask {
+        id: Uuid,
+        patch: TaskPatch,
+    },
+    /// To `lane_id`, right after `after` or right before `before`; neither means the top.
+    MoveTask {
+        id: Uuid,
+        lane_id: Uuid,
+        after: Option<Uuid>,
+        before: Option<Uuid>,
+    },
+    ArchiveTask {
+        id: Uuid,
+    },
+    RestoreTask {
+        id: Uuid,
+    },
+    DeleteTask {
+        id: Uuid,
+    },
+    CreateProject(NewProject),
+    UpdateProject {
+        id: Uuid,
+        patch: ProjectPatch,
+    },
+    ArchiveProject {
+        id: Uuid,
+    },
+    UnarchiveProject {
+        id: Uuid,
+    },
+    CreateLabel {
+        id: Uuid,
+        project_id: Uuid,
+        name: String,
+        color: String,
+    },
+    UpdateLabel {
+        id: Uuid,
+        name: String,
+        color: String,
+    },
+    DeleteLabel {
+        id: Uuid,
+    },
+    CreateModule {
+        id: Uuid,
+        project_id: Uuid,
+        name: String,
+        description: String,
+    },
+    UpdateModule {
+        id: Uuid,
+        name: String,
+        description: String,
+    },
+    DeleteModule {
+        id: Uuid,
+    },
+    Pin {
+        project_id: Uuid,
+        kind: PinKind,
+        item_id: Uuid,
+    },
+    Unpin {
+        pin_id: Uuid,
+    },
+}
+
+/// An HTTP request, relative to `/api/v1`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Request {
+    pub method: reqwest::Method,
+    pub path: String,
+    pub body: Option<Value>,
+}
+
+impl Request {
+    fn new(method: reqwest::Method, path: String, body: Option<Value>) -> Self {
+        Self { method, path, body }
+    }
+}
+
+fn to_json<T: Serialize>(value: &T) -> Value {
+    serde_json::to_value(value).expect("request bodies serialize")
+}
+
+impl Op {
+    /// The record this change is about: the server's event for it carries the same id.
+    pub fn entity(&self) -> Uuid {
+        match self {
+            Op::CreateTask(t) => t.id,
+            Op::CreateProject(p) => p.id,
+            Op::Pin { item_id, .. } => *item_id,
+            Op::Unpin { pin_id } => *pin_id,
+            Op::UpdateTask { id, .. }
+            | Op::MoveTask { id, .. }
+            | Op::ArchiveTask { id }
+            | Op::RestoreTask { id }
+            | Op::DeleteTask { id }
+            | Op::UpdateProject { id, .. }
+            | Op::ArchiveProject { id }
+            | Op::UnarchiveProject { id }
+            | Op::CreateLabel { id, .. }
+            | Op::UpdateLabel { id, .. }
+            | Op::DeleteLabel { id }
+            | Op::CreateModule { id, .. }
+            | Op::UpdateModule { id, .. }
+            | Op::DeleteModule { id } => *id,
+        }
+    }
+
+    /// The project the change happens in, for the access check before it is sent. `None` for a
+    /// new project (a workspace-level change).
+    pub fn project(&self, snap: &Snapshot) -> Option<Uuid> {
+        let task = |id: &Uuid| snap.tasks.get(id).map(|t| t.project_id);
+        match self {
+            Op::CreateTask(t) => Some(t.project_id),
+            Op::UpdateTask { id, .. }
+            | Op::MoveTask { id, .. }
+            | Op::ArchiveTask { id }
+            | Op::RestoreTask { id }
+            | Op::DeleteTask { id } => task(id),
+            Op::CreateProject(_) => None,
+            Op::UpdateProject { id, .. } | Op::ArchiveProject { id } | Op::UnarchiveProject { id } => Some(*id),
+            Op::CreateLabel { project_id, .. } | Op::CreateModule { project_id, .. } | Op::Pin { project_id, .. } => {
+                Some(*project_id)
+            }
+            Op::UpdateLabel { id, .. } | Op::DeleteLabel { id } => snap.labels.get(id).map(|l| l.project_id),
+            Op::UpdateModule { id, .. } | Op::DeleteModule { id } => snap.modules.get(id).map(|m| m.project_id),
+            Op::Unpin { pin_id } => snap.pins.get(pin_id).map(|p| p.project_id),
+        }
+    }
+
+    pub fn request(&self) -> Request {
+        use reqwest::Method as M;
+        match self {
+            Op::CreateTask(t) => Request::new(M::POST, format!("/projects/{}/tasks", t.project_id), Some(to_json(t))),
+            Op::UpdateTask { id, patch } => Request::new(M::PATCH, format!("/tasks/{id}"), Some(to_json(patch))),
+            Op::MoveTask { id, lane_id, after, before } => Request::new(
+                M::POST,
+                format!("/tasks/{id}/move"),
+                Some(json!({ "lane_id": lane_id, "after": after, "before": before })),
+            ),
+            Op::ArchiveTask { id } => Request::new(M::POST, format!("/tasks/{id}/archive"), None),
+            Op::RestoreTask { id } => Request::new(M::POST, format!("/tasks/{id}/restore"), None),
+            Op::DeleteTask { id } => Request::new(M::DELETE, format!("/tasks/{id}"), None),
+            Op::CreateProject(p) => Request::new(M::POST, String::new(), Some(to_json(p))),
+            Op::UpdateProject { id, patch } => Request::new(M::PATCH, format!("/projects/{id}"), Some(to_json(patch))),
+            Op::ArchiveProject { id } => Request::new(M::POST, format!("/projects/{id}/archive"), None),
+            Op::UnarchiveProject { id } => Request::new(M::POST, format!("/projects/{id}/unarchive"), None),
+            Op::CreateLabel { id, project_id, name, color } => Request::new(
+                M::POST,
+                format!("/projects/{project_id}/labels"),
+                Some(json!({ "id": id, "name": name, "color": color })),
+            ),
+            Op::UpdateLabel { id, name, color } => {
+                Request::new(M::PATCH, format!("/labels/{id}"), Some(json!({ "name": name, "color": color })))
+            }
+            Op::DeleteLabel { id } => Request::new(M::DELETE, format!("/labels/{id}"), None),
+            Op::CreateModule { id, project_id, name, description } => Request::new(
+                M::POST,
+                format!("/projects/{project_id}/modules"),
+                Some(json!({ "id": id, "name": name, "description": description })),
+            ),
+            Op::UpdateModule { id, name, description } => Request::new(
+                M::PATCH,
+                format!("/modules/{id}"),
+                Some(json!({ "name": name, "description": description })),
+            ),
+            Op::DeleteModule { id } => Request::new(M::DELETE, format!("/modules/{id}"), None),
+            Op::Pin { kind, item_id, .. } => {
+                Request::new(M::POST, String::new(), Some(json!({ "kind": kind, "item_id": item_id })))
+            }
+            Op::Unpin { pin_id } => Request::new(M::DELETE, format!("/pins/{pin_id}"), None),
+        }
+    }
+
+    /// The request, for workspace-level paths that need the workspace id.
+    pub fn request_in(&self, ws: Uuid) -> Request {
+        let mut req = self.request();
+        match self {
+            Op::CreateProject(_) => req.path = format!("/workspaces/{ws}/projects"),
+            Op::Pin { .. } => req.path = format!("/workspaces/{ws}/pins"),
+            _ => {}
+        }
+        req
+    }
+
+    /// Shows the change on `snap` the way the server will make it.
+    pub fn apply(&self, snap: &mut Snapshot, now: DateTime<Utc>) {
+        match self {
+            Op::CreateTask(t) => {
+                let position = place_in_lane(snap, t.lane_id, t.id, None, None);
+                let task = TaskRecord {
+                    id: t.id,
+                    project_id: t.project_id,
+                    lane_id: t.lane_id,
+                    number: 0,
+                    title: t.title.trim().to_string(),
+                    notes: t.notes.clone(),
+                    notes_version: 0,
+                    kind: t.kind,
+                    priority: t.priority,
+                    due_date: t.due_date,
+                    position,
+                    module_id: t.module_id,
+                    assignee_id: t.assignee_id,
+                    label_ids: t.label_ids.clone(),
+                    created_by: Some(snap.me),
+                    created_at: now,
+                    updated_at: now,
+                    completed_at: None,
+                    archived_at: None,
+                };
+                snap.tasks.insert(t.id, task);
+            }
+            Op::UpdateTask { id, patch } => {
+                if let Some(t) = snap.tasks.get_mut(id) {
+                    if let Some(v) = &patch.title {
+                        t.title = v.trim().to_string();
+                    }
+                    if let Some(v) = &patch.notes {
+                        t.notes = v.clone();
+                    }
+                    if let Some(v) = patch.kind {
+                        t.kind = v;
+                    }
+                    if let Some(v) = patch.priority {
+                        t.priority = v;
+                    }
+                    if let Some(v) = patch.due_date {
+                        t.due_date = v;
+                    }
+                    if let Some(v) = patch.module_id {
+                        t.module_id = v;
+                    }
+                    if let Some(v) = patch.assignee_id {
+                        t.assignee_id = v;
+                    }
+                    if let Some(v) = &patch.label_ids {
+                        t.label_ids = v.clone();
+                    }
+                    t.updated_at = now;
+                }
+            }
+            Op::MoveTask { id, lane_id, after, before } => {
+                if snap.tasks.contains_key(id) && snap.lanes.contains_key(lane_id) {
+                    let position = place_in_lane(snap, *lane_id, *id, *after, *before);
+                    let t = snap.tasks.get_mut(id).expect("checked above");
+                    t.lane_id = *lane_id;
+                    t.position = position;
+                    t.updated_at = now;
+                }
+            }
+            Op::ArchiveTask { id } => {
+                if let Some(t) = snap.tasks.get_mut(id) {
+                    t.archived_at = Some(now);
+                }
+            }
+            Op::RestoreTask { id } => {
+                if let Some(t) = snap.tasks.get_mut(id) {
+                    t.archived_at = None;
+                }
+            }
+            Op::DeleteTask { id } => {
+                snap.tasks.remove(id);
+                snap.pins.retain(|_, p| p.item_id != *id);
+            }
+            Op::CreateProject(p) => {
+                let last = snap.projects.values().map(|x| x.position.as_str()).max();
+                let position = position::key_between(last, None).unwrap_or_else(|_| "~".into());
+                snap.projects.insert(
+                    p.id,
+                    ProjectRecord {
+                        id: p.id,
+                        key: if p.key.trim().is_empty() {
+                            ob_shared::rules::keys::suggested_key(&p.name)
+                        } else {
+                            p.key.trim().to_uppercase()
+                        },
+                        name: p.name.trim().to_string(),
+                        notes: String::new(),
+                        icon: ob_shared::model::DEFAULT_PROJECT_ICON.into(),
+                        color: p.color.clone(),
+                        theme: Theme::default(),
+                        visibility: p.visibility,
+                        position,
+                        created_at: now,
+                        archived_at: None,
+                    },
+                );
+            }
+            Op::UpdateProject { id, patch } => {
+                if let Some(p) = snap.projects.get_mut(id) {
+                    if let Some(v) = &patch.name {
+                        p.name = v.trim().to_string();
+                    }
+                    if let Some(v) = &patch.notes {
+                        p.notes = v.clone();
+                    }
+                    if let Some(v) = patch.visibility {
+                        p.visibility = v;
+                    }
+                }
+            }
+            Op::ArchiveProject { id } => {
+                if let Some(p) = snap.projects.get_mut(id) {
+                    p.archived_at = Some(now);
+                }
+            }
+            Op::UnarchiveProject { id } => {
+                if let Some(p) = snap.projects.get_mut(id) {
+                    p.archived_at = None;
+                }
+            }
+            Op::CreateLabel { id, project_id, name, color } => {
+                let last =
+                    snap.labels.values().filter(|l| l.project_id == *project_id).map(|l| l.position.as_str()).max();
+                let position = position::key_between(last, None).unwrap_or_else(|_| "~".into());
+                let label = LabelRecord {
+                    id: *id,
+                    project_id: *project_id,
+                    name: name.trim().into(),
+                    color: color.clone(),
+                    position,
+                };
+                snap.labels.insert(*id, label);
+            }
+            Op::UpdateLabel { id, name, color } => {
+                if let Some(l) = snap.labels.get_mut(id) {
+                    l.name = name.trim().into();
+                    l.color = color.clone();
+                }
+            }
+            Op::DeleteLabel { id } => {
+                snap.labels.remove(id);
+                for t in snap.tasks.values_mut() {
+                    t.label_ids.retain(|l| l != id);
+                }
+            }
+            Op::CreateModule { id, project_id, name, description } => {
+                let last =
+                    snap.modules.values().filter(|m| m.project_id == *project_id).map(|m| m.position.as_str()).max();
+                let position = position::key_between(last, None).unwrap_or_else(|_| "~".into());
+                let module = ModuleRecord {
+                    id: *id,
+                    project_id: *project_id,
+                    name: name.trim().into(),
+                    description: description.clone(),
+                    position,
+                };
+                snap.modules.insert(*id, module);
+            }
+            Op::UpdateModule { id, name, description } => {
+                if let Some(m) = snap.modules.get_mut(id) {
+                    m.name = name.trim().into();
+                    m.description = description.clone();
+                }
+            }
+            Op::DeleteModule { id } => {
+                snap.modules.remove(id);
+                snap.pins.retain(|_, p| p.item_id != *id);
+                for t in snap.tasks.values_mut() {
+                    if t.module_id == Some(*id) {
+                        t.module_id = None;
+                    }
+                }
+            }
+            Op::Pin { project_id, kind, item_id } => {
+                if !snap.pins.values().any(|p| p.item_id == *item_id) {
+                    let last =
+                        snap.pins.values().filter(|p| p.project_id == *project_id).map(|p| p.position.as_str()).max();
+                    let position = position::key_between(last, None).unwrap_or_else(|_| "~".into());
+                    // The server makes the pin's id; this stand-in goes when its event arrives.
+                    let id = Uuid::new_v5(&Uuid::NAMESPACE_OID, item_id.as_bytes());
+                    snap.pins.insert(
+                        id,
+                        PinRecord { id, project_id: *project_id, kind: *kind, item_id: *item_id, position },
+                    );
+                }
+            }
+            Op::Unpin { pin_id } => {
+                snap.pins.remove(pin_id);
+            }
+        }
+    }
+}
+
+/// The position a task gets in `lane`: after `after`, before `before`, or at the top, among the
+/// lane's other tasks that are not archived. A neighbour that is gone means the top.
+fn place_in_lane(snap: &Snapshot, lane: Uuid, task: Uuid, after: Option<Uuid>, before: Option<Uuid>) -> String {
+    let mut list: Vec<(Uuid, &str)> = snap
+        .tasks
+        .values()
+        .filter(|t| t.lane_id == lane && t.id != task && t.archived_at.is_none())
+        .map(|t| (t.id, t.position.as_str()))
+        .collect();
+    list.sort_by(|a, b| a.1.cmp(b.1));
+    position::place(&list, after, before, true)
+        .or_else(|_| position::place(&list, None, None, true))
+        .unwrap_or_else(|_| "0".into())
+}

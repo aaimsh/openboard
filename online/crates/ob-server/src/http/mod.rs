@@ -12,6 +12,7 @@ use crate::service::{auth, invites, members};
 use crate::state::AppState;
 
 pub const CLIENT_HEADER: &str = "x-ob-client";
+pub const SEQ_HEADER: &str = "x-ob-seq";
 
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
@@ -47,6 +48,7 @@ pub fn router(state: AppState) -> Router {
         .route("/readyz", get(readyz))
         .fallback(|| async { ApiError::not_found() })
         .layer(middleware::from_fn_with_state(state.clone(), client_version))
+        .layer(middleware::from_fn(committed_seq))
         .layer(DefaultBodyLimit::max(state.config.body_limit))
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, state.config.request_timeout))
         .with_state(state)
@@ -57,6 +59,21 @@ async fn readyz(State(state): State<AppState>) -> Response {
         Ok(_) => "ok".into_response(),
         Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "database unreachable").into_response(),
     }
+}
+
+/// A change's answer carries the seq of the last event it wrote, so the client can keep showing
+/// its change until that event has reached it.
+async fn committed_seq(request: Request, next: Next) -> Response {
+    use crate::events::COMMITTED;
+    COMMITTED
+        .scope(std::cell::Cell::new(None), async move {
+            let mut response = next.run(request).await;
+            if let Some(seq) = COMMITTED.with(|c| c.get()) {
+                response.headers_mut().insert(SEQ_HEADER, seq.into());
+            }
+            response
+        })
+        .await
 }
 
 /// Clients send `X-OB-Client: <version>`; one older than the server supports gets 426.

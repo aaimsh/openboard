@@ -348,3 +348,22 @@ async fn deactivated_person_is_signed_out_of_live_connection() {
     assert!(matches!(ended, Ended::Closed { code: 4401, .. }), "{ended:?}");
     assert!(mia.connect(w.ws).await.is_err(), "and cannot connect again");
 }
+
+/// A change's answer says which event it wrote, so a client keeps showing its change until that
+/// event has reached it (no flicker back to the old state).
+#[tokio::test]
+async fn a_change_answers_with_the_seq_of_its_event() {
+    let w = World::new().await;
+    let web = id(&w.project(&w.owner, "Website").await);
+    let lane = w.lane(&w.owner, web, "todo").await;
+    let task = id(&w.task(&w.owner, lane, web, "Header").await);
+    let body = serde_json::to_vec(&json!({ "title": "Header v2" })).unwrap();
+    let (_, _, seq) = w.owner.send_change(reqwest::Method::PATCH, &format!("/tasks/{task}"), Some(body)).await.unwrap();
+    assert_eq!(seq, Some(head(&w).await));
+    // Nothing changed: no event, no seq.
+    let body = serde_json::to_vec(&json!({ "title": "Header v2" })).unwrap();
+    let (_, _, seq) = w.owner.send_change(reqwest::Method::PATCH, &format!("/tasks/{task}"), Some(body)).await.unwrap();
+    assert_eq!(seq, None);
+    let (_, _, seq) = w.owner.send_change(reqwest::Method::GET, &format!("/tasks/{task}"), None).await.unwrap();
+    assert_eq!(seq, None, "reads write no events");
+}

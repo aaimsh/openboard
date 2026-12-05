@@ -1,0 +1,18 @@
+[package]
+name = "ob-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The desktop client's state without the GUI: the replica, optimistic changes, the views' queries
+# and the live session. The app and the server's end-to-end tests both use it.
+[dependencies]
+ob-shared.workspace = true
+ob-sdk.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+tokio.workspace = true
+reqwest.workspace = true

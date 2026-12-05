@@ -105,6 +105,16 @@ impl Events {
         .await?;
         tx.commit().await?;
         state.hub.committed(self.ws, head);
+        note_committed(head);
         Ok(Some(head))
     }
+}
+
+tokio::task_local! {
+    /// The last event seq the current request committed; the HTTP layer sends it as `x-ob-seq`.
+    pub static COMMITTED: std::cell::Cell<Option<i64>>;
+}
+
+fn note_committed(seq: i64) {
+    let _ = COMMITTED.try_with(|c| c.set(Some(c.get().map_or(seq, |x| x.max(seq)))));
 }
