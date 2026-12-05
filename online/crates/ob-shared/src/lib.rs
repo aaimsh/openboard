@@ -1,2 +1,12 @@
 //! Types and rules shared by the server and the clients. No I/O, no clock.
+pub mod access;
+pub mod error;
+pub mod fold;
+pub mod legacy;
+pub mod model;
+pub mod position;
+pub mod rules;
+pub mod search;
 pub mod wire;
+
+pub use error::Invalid;

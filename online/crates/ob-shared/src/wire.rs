@@ -15,6 +15,62 @@ pub struct EventEnvelope {
     pub data: serde_json::Value,
 }
 
+impl EventEnvelope {
+    pub fn event_kind(&self) -> EventKind {
+        EventKind::parse(&self.kind)
+    }
+}
+
+macro_rules! event_kinds {
+    ($($variant:ident = $text:literal),+ $(,)?) => {
+        /// The event kinds this build knows. Anything else is `Unknown` and is ignored.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        pub enum EventKind {
+            $(#[serde(rename = $text)] $variant,)+
+            #[serde(other)]
+            Unknown,
+        }
+
+        impl EventKind {
+            pub fn as_str(self) -> &'static str {
+                match self { $(EventKind::$variant => $text,)+ EventKind::Unknown => "unknown" }
+            }
+
+            pub fn parse(value: &str) -> Self {
+                match value { $($text => EventKind::$variant,)+ _ => EventKind::Unknown }
+            }
+        }
+    };
+}
+
+event_kinds! {
+    WorkspaceUpdated = "workspace.updated",
+    MemberJoined = "member.joined",
+    MemberUpdated = "member.updated",
+    AccessProjectGranted = "access.project_granted",
+    AccessProjectRevoked = "access.project_revoked",
+    ProjectCreated = "project.created",
+    ProjectUpdated = "project.updated",
+    ProjectDeleted = "project.deleted",
+    ProjectMemberSet = "project.member_set",
+    ProjectMemberRemoved = "project.member_removed",
+    LaneCreated = "lane.created",
+    LaneUpdated = "lane.updated",
+    LaneDeleted = "lane.deleted",
+    LabelCreated = "label.created",
+    LabelUpdated = "label.updated",
+    LabelDeleted = "label.deleted",
+    ModuleCreated = "module.created",
+    ModuleUpdated = "module.updated",
+    ModuleDeleted = "module.deleted",
+    TaskCreated = "task.created",
+    TaskUpdated = "task.updated",
+    TaskDeleted = "task.deleted",
+    PinCreated = "pin.created",
+    PinDeleted = "pin.deleted",
+    ImportDone = "import.done",
+}
+
 /// A frame from the server.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
@@ -67,5 +123,16 @@ mod tests {
         assert_eq!(serde_json::from_str::<ServerFrame>(&json).unwrap(), ev);
         let future: ServerFrame = serde_json::from_str(r#"{"t":"something_new","x":1}"#).unwrap();
         assert_eq!(future, ServerFrame::Unknown);
+    }
+
+    #[test]
+    fn unknown_event_kinds_deserialize_to_unknown() {
+        assert_eq!(serde_json::from_str::<EventKind>(r#""task.updated""#).unwrap(), EventKind::TaskUpdated);
+        assert_eq!(serde_json::from_str::<EventKind>(r#""task.flurbed""#).unwrap(), EventKind::Unknown);
+        let json = r#"{"t":"ev","seq":3,"at":"2026-12-05T00:00:00Z","actor":null,"scope":"all","scope_id":null,"kind":"poll.created","data":{}}"#;
+        let ServerFrame::Ev(ev) = serde_json::from_str::<ServerFrame>(json).unwrap() else { panic!("an event") };
+        assert_eq!(ev.event_kind(), EventKind::Unknown);
+        assert_eq!(ev.kind, "poll.created");
+        assert_eq!(EventKind::parse(EventKind::LaneCreated.as_str()), EventKind::LaneCreated);
     }
 }

@@ -185,3 +185,24 @@ hashing off the async threads. The server speaks HTTP; Compose offers Caddy for 
 | M5 | Docs | Page tree, viewer, editor with autosave, one-editor lease, live view, revisions. A second client sees typing within 2 s; a forced conflict keeps both texts |
 | M6 | Mac app extras | List view, Overview stats, pins, project themes, icon picker, display options, manage projects, settings, import from the UI |
 | M7 | Agents and shipping | `ob` command and MCP with API tokens; Docker Compose with backup; macOS and Windows packages; release workflow on `online-v*` tags |
+
+### M1 steps (from the approved plan)
+
+| Step | What | Tests (by name) |
+|---|---|---|
+| 1.1 | Shared rules in `ob-shared` | the 5 `model.rs` tests; history fold (extends, other actor, typed back); `project_level_matches_the_matrix`; position properties; `folds_tashkeel_tatweel_alef_yaa_taa_marbuta_and_digits`; the 2 search scoring tests; legacy file validation; `unknown_event_kinds_deserialize_to_unknown` |
+| 1.2 | Migrations 0002–0007 and `repo/` | `only_one_owner_per_workspace`, `owner_cannot_be_deactivated`, `second_backlog_lane_is_rejected`, `task_cannot_reference_a_lane_of_another_project`, `label_of_another_project_cannot_be_attached`, `module_delete_clears_task_module_only`, `audit_rows_cannot_be_updated_or_deleted` |
+| 1.3 | Setup, login, sessions, password change, reset links | `setup_requires_the_setup_token_and_runs_once`, `login_only_stores_a_token_hash`, `wrong_password_is_rate_limited`, `password_change_revokes_other_sessions`, `admin_reset_link_works_once` |
+| 1.4 | Members, invites, access | `accepting_an_invite_creates_member_and_project_rows_atomically`, `guest_invite_needs_a_project`, `sql_and_rust_access_agree_on_every_combination`, `guest_gets_404_for_hidden_projects`, `viewer_gets_403_on_writes`, `deactivating_revokes_tokens_and_unassigns_open_tasks`, `admins_cannot_touch_the_owner` |
+| 1.5 | Projects, lanes, labels, modules, tasks, pins, history | 32 ported `store.rs` tests under their old names; `concurrent_creates_get_distinct_numbers`, `concurrent_moves_keep_a_total_order`, `create_with_same_client_id_is_idempotent`, `history_folds_per_actor`, `notes_save_with_stale_version_conflicts` |
+| 1.6 | Event log and WebSocket | `rolled_back_mutations_leave_no_events`, `seq_is_gapless_and_in_commit_order_under_concurrency`, `resume_replays_missed_events`, `resume_from_pruned_seq_demands_resync`, `guest_never_receives_hidden_project_events`, `granting_access_emits_access_event_first`, `revoking_access_stops_delivery`, `slow_consumer_is_disconnected` |
+| 1.7 | Snapshot and search | `snapshot_plus_later_events_equals_later_snapshot`, `arabic_search_ignores_tashkeel_and_alef_forms`, `search_never_returns_hidden_projects` |
+| 1.8 | Import of OpenBoard export files | the 8 `transfer.rs` tests (with `samples/sample-data.json`); `import_skips_cycles_and_reports_it` |
+| 1.9 | `ob-sdk` and hardening | `owner_invites_guest_restricted_to_one_project`, `two_clients_converge_after_disconnect`, `oversized_bodies_are_rejected`, `client_too_old_gets_426` |
+
+Reuse from `core/src/`: `model.rs` (enums, `suggested_key`, `normalized_key`, `required_text`,
+`validate_date`, `normalized_theme_colors`, `TaskItem::with_status`), `db.rs` `unique_key`,
+`store.rs` (lanes, `record_text` 60 s fold, `record_edits`; one service function per public method),
+`search.rs` (same score table, Arabic folding first), `transfer.rs` (`ExportFile`, `validate`,
+`place_task`; import is a plan run in one transaction). 50 of the 55 core tests are ported as the
+specification (not: the two SQLite file tests, the cycles test, the two `previous.rs` tests).
