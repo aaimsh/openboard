@@ -5,6 +5,7 @@ mod common;
 
 use chrono::{Duration, Utc};
 use common::screen::*;
+use gpui_kit::{AppContext as _, test::TestWindowExt};
 use ob_app::state::nav::{Tab, View};
 use ob_app::state::overlay::Overlay;
 use ob_app::views::access::GUEST_NOT_MANAGER;
@@ -165,6 +166,30 @@ fn deactivating_and_reactivating_someone() {
 }
 
 #[test]
+fn a_new_link_and_its_note_wrap_so_all_of_them_show() {
+    // As the prototype's link box (word-break: break-all): a link wider than the dialog goes on
+    // over more lines rather than being cut, and so does the note under it.
+    let mut s = open(OWNER, world(OWNER), View::Invites);
+    let height = |s: &mut Screen, link: &str, target: &str| -> f32 {
+        let link = link.to_string();
+        s.ui.update(&mut s.cx, |ui, cx| {
+            ui.overlays.open(Overlay::InviteReady { link });
+            cx.notify();
+        });
+        s.act(|_, _, _| {});
+        let t = target.to_string();
+        s.cx.update_window(s.window, |_, w, _| f32::from(w.find(eid(&t)).bounds().size.height)).unwrap()
+    };
+    let short = height(&mut s, "https://a.test/join#k3Fz9Q", "link-box");
+    let long =
+        height(&mut s, &format!("https://openboard.example-company.com/join#{}", "k3Fz9Qx7".repeat(12)), "link-box");
+    assert!(long > short * 1.3, "the whole link shows, over more lines ({short} px, then {long} px)");
+    let note = height(&mut s, "https://a.test/join#k3Fz9Q", "link-note");
+    let line = short - 24.; // the box's padding
+    assert!(note > line * 1.5, "the note wraps rather than being cut ({note} px; a line is {line} px)");
+}
+
+#[test]
 fn a_reset_link_is_made_on_request_and_shown_once() {
     let mut s = members(OWNER);
     s.click(&id("reset-link", MEMBER));
@@ -284,6 +309,25 @@ fn the_audit_log_reads_its_rows_in_words_and_pages_back() {
     s.scroll_down("audit", 6000.);
     s.click("audit-more");
     assert_eq!(call_of(&mut s).1, Call::Audit { before: Some(1000 - AUDIT_PAGE + 1) });
+}
+
+#[test]
+fn a_long_audit_line_wraps_rather_than_being_cut() {
+    let mut snap = world(OWNER);
+    snap.people.get_mut(&uid(VIEWER)).unwrap().name = "Vera Viewer-Lindqvist ".repeat(16).trim().to_string();
+    let mut s = open(OWNER, snap, View::Home);
+    s.click("nav-audit");
+    let (call, _) = call_of(&mut s);
+    let row = |id: i64, who: u128| {
+        json!({ "id": id, "at": t0(), "actor_id": uid(OWNER), "action": "member.deactivated",
+                "target": uid(who).to_string(), "data": { "unassigned": 2 } })
+    };
+    s.answer(call, json!([row(2, VIEWER), row(1, MEMBER)]));
+    let height = |s: &mut Screen, target: &'static str| {
+        s.cx.update_window(s.window, |_, w, _| f32::from(w.find(eid(target)).bounds().size.height)).unwrap()
+    };
+    let (long, short) = (height(&mut s, "audit-2"), height(&mut s, "audit-1"));
+    assert!(long > short * 1.3, "the long line takes more lines ({long} px; a one-line row is {short} px)");
 }
 
 // --- Account ---
@@ -436,6 +480,19 @@ fn the_access_tab_has_its_tab_and_shortcut() {
 }
 
 // --- Assignees ---
+
+#[test]
+fn the_assignee_note_wraps_in_the_task_sheet() {
+    let mut s = open(OWNER, world(OWNER), View::Project { id: uid(WEB), tab: Tab::Board });
+    s.click(&id("card", 11));
+    let height = |s: &mut Screen, target: &'static str| {
+        s.cx.update_window(s.window, |_, w, _| f32::from(w.find(eid(target)).bounds().size.height)).unwrap()
+    };
+    // "One assignee per work item. Only people who can edit WEB are listed." is longer than the
+    // properties column: it goes on to a second line rather than being cut.
+    let (note, line) = (height(&mut s, "assignee-note"), height(&mut s, "task-created-by"));
+    assert!(note > line * 1.5, "the note wraps ({note} px; one line is {line} px)");
+}
 
 #[test]
 fn only_people_who_can_edit_are_offered_as_assignees_and_the_current_one_stays() {

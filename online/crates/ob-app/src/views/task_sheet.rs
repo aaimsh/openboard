@@ -468,11 +468,14 @@ impl Render for TaskSheet {
                         .when_some(self.due_error.clone(), |d, e| d.child(style::note(e).text_color(style::red())))
                         .into_any_element(),
                 ))
-                .child(prop_row("Created by", div().child(label(creator)).into_any_element()))
+                .child(prop_row(
+                    "Created by",
+                    div().id("task-created-by").test_support().child(label(creator)).into_any_element(),
+                ))
                 .child(
-                    div().mt_2().text_size(px(12.)).text_color(style::mute()).child(label(format!(
-                        "One assignee per work item. Only people who can edit {key} are listed."
-                    ))),
+                    div().id("assignee-note").test_support().mt_2().text_size(px(12.)).text_color(style::mute()).child(
+                        wrapped(format!("One assignee per work item. Only people who can edit {key} are listed.")),
+                    ),
                 )
                 .child(div().flex().gap_2().mt_2().when(
                     editable || (writable && archived && query::level(&snap, t.project_id) >= Level::Edit),

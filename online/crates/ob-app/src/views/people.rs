@@ -16,7 +16,7 @@ use ob_shared::records::Snapshot;
 use super::select::{Opt, select};
 use super::shell::{Dropdown, Shell, sheet_frame};
 use super::style::{self, Col, Look, button, cell, table_head, table_row};
-use crate::text::{field, label, label_ltr};
+use crate::text::{field, label, label_ltr, link_text, wrapped};
 
 /// The shortest password the server takes.
 pub const MIN_PASSWORD: usize = 10;
@@ -300,7 +300,7 @@ pub fn audit(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
             table_row(ElementId::Name(format!("audit-{}", r.id).into()))
                 .child(cell(cols[0].0).text_color(style::mute()).child(style::ago(r.at, now)))
                 .child(who)
-                .child(cell(cols[2].0).child(div().min_w(px(0.)).child(label(r.text(&snap)))))
+                .child(cell(cols[2].0).child(div().flex_1().min_w(px(0.)).child(wrapped(r.text(&snap)))))
                 .into_any_element(),
         );
     }
@@ -516,9 +516,9 @@ pub fn link_ready(
                 .border_1()
                 .border_color(style::line())
                 .text_size(px(13.))
-                .child(label_ltr(link)),
+                .child(link_text(link)),
         )
-        .child(div().text_size(px(12.)).text_color(style::mute()).child(label(note)))
+        .child(div().id("link-note").test_support().text_size(px(12.)).text_color(style::mute()).child(wrapped(note)))
         .child(
             div()
                 .flex()

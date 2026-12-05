@@ -346,7 +346,17 @@ pub fn table_head(cols: &[(Col, &'static str)]) -> gpui_kit::Div {
 
 /// A table row; the caller adds one `cell` per column.
 pub fn table_row(id: impl Into<ElementId>) -> Clickable {
-    div().id(id).test_support().flex().items_center().gap_3().px_2().min_h(px(40.)).border_b_1().border_color(line())
+    div()
+        .id(id)
+        .test_support()
+        .flex()
+        .items_center()
+        .gap_3()
+        .px_2()
+        .py(px(6.))
+        .min_h(px(40.))
+        .border_b_1()
+        .border_color(line())
 }
 
 /// A role or access level as a small tag in its own colour, as the prototype shows them. `kind`
