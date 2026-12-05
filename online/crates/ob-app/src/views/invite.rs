@@ -11,7 +11,7 @@ use gpui_kit::{
 use ob_client::calls::Call;
 use ob_client::query;
 use ob_shared::model::{ProjectRole, Visibility, WorkspaceRole};
-use ob_shared::records::InviteProjectRecord;
+use ob_shared::records::{InviteProjectRecord, ProjectRecord};
 use uuid::Uuid;
 
 use super::shell::{Shell, sheet_frame};
@@ -147,17 +147,11 @@ impl Render for InviteSheet {
                 }))
         });
 
-        let projects: Vec<(Uuid, String, String, String, Visibility)> = snap
+        let projects: Vec<(Uuid, ProjectRecord, String, Visibility)> = snap
             .as_ref()
-            .map(|s| {
-                query::projects(s)
-                    .0
-                    .iter()
-                    .map(|p| (p.id, p.key.clone(), p.color.clone(), p.name.clone(), p.visibility))
-                    .collect()
-            })
+            .map(|s| query::projects(s).0.iter().map(|p| (p.id, (*p).clone(), p.name.clone(), p.visibility)).collect())
             .unwrap_or_default();
-        let project_rows = projects.into_iter().map(|(id, key, color, name, visibility)| {
+        let project_rows = projects.into_iter().map(|(id, project, name, visibility)| {
             let on = form.chosen.contains(&id);
             let chosen_role = form.role_in(id);
             let role_buttons = [ProjectRole::Editor, ProjectRole::Viewer, ProjectRole::Manager].into_iter().map(|r| {
@@ -184,7 +178,7 @@ impl Render for InviteSheet {
                     style::checkbox(ElementId::Name(format!("invite-project-{id}").into()), on, true)
                         .flex_1()
                         .min_w(px(0.))
-                        .child(style::project_glyph(&key, &color, 16.))
+                        .child(super::look::glyph(&project, &project.theme, 16.))
                         .child(div().min_w(px(0.)).overflow_hidden().child(label(name)))
                         .when(visibility == Visibility::Private, |d| d.child(style::note("private")))
                         .on_click(cx.listener(move |this, _, _, cx| {

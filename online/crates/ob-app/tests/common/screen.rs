@@ -149,6 +149,12 @@ impl Screen {
         self.cx.update_window(self.window, |_, w, _| w.try_find(eid(&t)).is_some()).unwrap()
     }
 
+    /// Where `target` is drawn in the window.
+    pub fn bounds(&mut self, target: &str) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+        let t = target.to_string();
+        self.cx.update_window(self.window, |_, w, _| w.find(eid(&t)).bounds()).unwrap()
+    }
+
     pub fn overlay(&mut self) -> Option<Overlay> {
         self.ui.read_with(&self.cx, |ui, _| ui.overlays.current().cloned())
     }

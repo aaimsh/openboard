@@ -4,7 +4,7 @@ use ob_app::views::actions::{self, Quit};
 use ob_app::{net, text};
 
 fn main() {
-    gpui_kit::application().run(|cx| {
+    gpui_kit::application().with_assets(ob_app::icons::AppAssets).run(|cx| {
         gpui_kit::init(cx);
         text::init(cx);
         net::runtime::init(cx);

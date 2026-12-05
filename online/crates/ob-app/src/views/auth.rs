@@ -274,7 +274,7 @@ impl Render for AuthView {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(style::project_glyph("O", "indigo", 26.))
+                            .child(super::look::letter_glyph("O", "indigo", 26.))
                             .child(style::heading("OpenBoard Online")),
                     )
                     .child(div().text_size(px(24.)).font_weight(gpui_kit::FontWeight::SEMIBOLD).child("Sign in"))

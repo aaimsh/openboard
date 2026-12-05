@@ -71,7 +71,10 @@ fn available(c: &Command, snap: &Snapshot, view: View) -> bool {
     if name.starts_with("New Project") {
         return query::my_role(snap) != Some(WorkspaceRole::Guest);
     }
-    if matches!(name, "Board" | "Docs" | "Archive" | "Labels and Modules" | "Members & Access" | "Kanban or List") {
+    if matches!(
+        name,
+        "Board" | "Overview" | "Docs" | "Archive" | "Labels and Modules" | "Members & Access" | "Kanban or List"
+    ) {
         return project.is_some();
     }
     if name == "New Page" {
@@ -289,7 +292,7 @@ impl Render for Palette {
                     }
                     Item::Project(id) => {
                         let p = &snap.projects[&id];
-                        el.child(style::project_glyph(&p.key, &p.color, 16.))
+                        el.child(super::look::glyph(p, &p.theme, 16.))
                             .child(div().flex_1().min_w(px(0.)).child(label(p.name.clone())))
                     }
                     Item::Task(id) => {

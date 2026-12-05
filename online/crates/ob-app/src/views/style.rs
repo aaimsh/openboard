@@ -32,6 +32,16 @@ pub fn set_look(dark: bool, accent: Accent) {
     LOOK.with(|l| l.set((dark, accent)));
 }
 
+/// Builds what `f` makes in the dark or light look (the sidebar under a dark or light project
+/// theme, the theme editor), then goes back.
+pub fn with_dark<R>(dark: bool, f: impl FnOnce() -> R) -> R {
+    let saved = LOOK.with(|l| l.get());
+    LOOK.with(|l| l.set((dark, saved.1)));
+    let out = f();
+    LOOK.with(|l| l.set(saved));
+    out
+}
+
 pub fn is_dark() -> bool {
     LOOK.with(|l| l.get().0)
 }

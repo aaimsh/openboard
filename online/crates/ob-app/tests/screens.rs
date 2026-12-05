@@ -239,7 +239,7 @@ fn archived_work_items_are_restored_from_the_archive_tab() {
     snap.tasks.get_mut(&uid(14)).unwrap().archived_at = Some(t0());
     let mut s = open(OWNER, snap, View::Project { id: uid(WEB), tab: Tab::Board });
     assert!(!s.shows(&id("card", 14)), "archived items leave the board");
-    s.press(&format!("alt-{SECONDARY}-3"));
+    s.press(&format!("alt-{SECONDARY}-4"));
     assert_eq!(s.view(), View::Project { id: uid(WEB), tab: Tab::Archive });
     s.click(&id("restore", 14));
     assert_eq!(s.sent(), vec![Op::RestoreTask { id: uid(14) }]);

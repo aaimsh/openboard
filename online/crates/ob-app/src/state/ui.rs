@@ -13,7 +13,7 @@ use ob_client::ops::{NewDoc, Op};
 use ob_client::query::Filter;
 use ob_client::store::{Cmd, Notice, OpId, Store, Update, error_text};
 use ob_sdk::SdkError;
-use ob_shared::records::{MessageRecord, RevisionRecord};
+use ob_shared::records::{MessageRecord, ProjectRecord, RevisionRecord, Theme};
 use ob_shared::wire::ImportSummary;
 use serde::de::DeserializeOwned;
 use tokio::sync::mpsc::UnboundedSender;
@@ -99,6 +99,8 @@ pub struct Ui {
     launched: bool,
     /// The time, when a test fixes it (the done window counts back from it).
     pub now: Option<DateTime<Utc>>,
+    /// The theme editor's draft, shown on the window while it is open.
+    pub theme_preview: Option<(Uuid, Theme)>,
 }
 
 /// A page save that conflicted: both texts, until the person settles it.
@@ -159,6 +161,25 @@ impl Ui {
         {
             let _ = self.settings.save_to(dir);
         }
+    }
+
+    /// A project's theme as the window shows it: the editor's draft while it is open.
+    pub fn theme_of(&self, p: &ProjectRecord) -> Theme {
+        match &self.theme_preview {
+            Some((id, theme)) if *id == p.id => theme.clone(),
+            _ => p.theme.clone(),
+        }
+    }
+
+    /// The project whose theme tints the window: the one in view, on its tabs or one of its pages.
+    pub fn tinting_project(&self) -> Option<&ProjectRecord> {
+        let snap = self.store.shown()?;
+        let id = match self.view() {
+            View::Project { id, .. } => id,
+            View::Doc(doc) => snap.docs.get(&doc)?.project_id?,
+            _ => return None,
+        };
+        snap.projects.get(&id)
     }
 
     /// Now, or the time a test fixed.

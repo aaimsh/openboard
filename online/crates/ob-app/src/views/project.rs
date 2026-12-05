@@ -59,6 +59,7 @@ pub fn view(shell: &mut Shell, id: Uuid, tab: Tab, window: &mut Window, cx: &mut
     let writable = ui.store.writable();
     let snap = ui.store.shown().expect("loaded").clone();
     let Some(p) = snap.projects.get(&id).cloned() else { return div().into_any_element() };
+    let theme = ui.theme_of(&p);
     let level = query::level(&snap, id);
     let editable = writable && level >= Level::Edit;
     let manage = writable && level >= Level::Manage;
@@ -86,7 +87,8 @@ pub fn view(shell: &mut Shell, id: Uuid, tab: Tab, window: &mut Window, cx: &mut
         .py_3()
         .border_b_1()
         .border_color(style::line())
-        .child(style::project_glyph(&p.key, &p.color, 26.))
+        .bg(super::look::header_tint(&p, &theme))
+        .child(super::look::glyph(&p, &theme, 26.))
         .child(
             div()
                 .min_w(px(0.))
@@ -125,6 +127,7 @@ pub fn view(shell: &mut Shell, id: Uuid, tab: Tab, window: &mut Window, cx: &mut
 
     let body = match tab {
         Tab::Board => board(shell, &snap, id, editable, cx),
+        Tab::Overview => super::overview::view(shell, &snap, &p, editable, cx),
         Tab::Docs => super::docs::project_tab(&snap, id, writable, cx),
         Tab::Archive => archive(shell, &snap, id, editable, cx),
         Tab::LabelsAndModules => structure(shell, &snap, id, editable, window, cx),

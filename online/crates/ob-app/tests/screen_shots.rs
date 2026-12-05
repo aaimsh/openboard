@@ -197,7 +197,7 @@ fn shoot_answering(
         return;
     }
     let text_system = common::platform_text_system();
-    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(gpui_kit::assets::Assets), || {
+    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(ob_app::icons::AppAssets), || {
         gpui_kit::platform::current_headless_renderer()
     });
     cx.update(|cx| {
@@ -353,7 +353,7 @@ fn shoot_auth(name: &str, prep: impl FnOnce(&mut AuthView) + 'static) {
         return;
     }
     let text_system = common::platform_text_system();
-    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(gpui_kit::assets::Assets), || {
+    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(ob_app::icons::AppAssets), || {
         gpui_kit::platform::current_headless_renderer()
     });
     cx.update(|cx| {

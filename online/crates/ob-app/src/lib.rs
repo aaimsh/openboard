@@ -1,5 +1,6 @@
 //! OpenBoard Online desktop client.
 pub mod app;
+pub mod icons;
 pub mod lab;
 pub mod net;
 pub mod state;

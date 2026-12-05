@@ -28,9 +28,10 @@ use super::palette::Palette;
 use super::people::AccountInputs;
 use super::style::{self, Look, button};
 use super::task_sheet::TaskSheet;
-use super::{chat_sheets, content, docs, people, project, settings, sidebar};
+use super::{chat_sheets, content, docs, look, people, project, settings, sidebar};
 use crate::state::nav::{Tab, View};
 use crate::state::overlay::Overlay;
+use crate::state::settings::ProjectThemes;
 use crate::state::ui::Ui;
 use crate::text::markdown_view::{markdown_view, markdown_view_in};
 use crate::text::wrapped;
@@ -897,8 +898,25 @@ impl Render for Shell {
         } else {
             div().p_5().child(style::note("Loading the workspace…")).into_any_element()
         };
-        let side: AnyElement =
-            if loaded { sidebar::view(self, cx) } else { div().w(px(248.)).bg(style::side()).into_any_element() };
+        // The open project's theme tints the sidebar, and with "Sidebar and window" the window too
+        // (Settings > Project themes). A light or dark theme draws the sidebar light or dark.
+        let (tint, themes) = {
+            let ui = self.ui.read(cx);
+            let tint = ui.tinting_project().map(|p| look::Tint::of(p, &ui.theme_of(p)));
+            (tint, ui.settings.project_themes)
+        };
+        let app_dark = style::is_dark();
+        let side_tint = tint.clone().filter(|_| themes != ProjectThemes::Off);
+        let wash = tint.filter(|_| themes == ProjectThemes::Window).map(|t| look::layers(&t, true, app_dark));
+        let side_dark = side_tint.as_ref().map_or(app_dark, |t| t.sidebar_dark(app_dark));
+        let side: AnyElement = if loaded {
+            style::with_dark(side_dark, || {
+                let backdrop = side_tint.map(|t| look::layers(&t, false, side_dark));
+                sidebar::view(self, backdrop, cx)
+            })
+        } else {
+            div().w(px(248.)).bg(style::side()).into_any_element()
+        };
         div()
             .key_context(CONTEXT)
             .track_focus(&self.focus)
@@ -923,6 +941,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &GoAssigned, _, cx| this.go(View::Assigned, cx)))
             .on_action(cx.listener(|this, _: &GoPinned, _, cx| this.go(View::Pinned, cx)))
             .on_action(cx.listener(|this, _: &ShowBoard, _, cx| this.show_tab(Tab::Board, cx)))
+            .on_action(cx.listener(|this, _: &ShowOverview, _, cx| this.show_tab(Tab::Overview, cx)))
             .on_action(cx.listener(|this, _: &ShowDocs, _, cx| this.show_tab(Tab::Docs, cx)))
             .on_action(cx.listener(|this, _: &ShowArchive, _, cx| this.show_tab(Tab::Archive, cx)))
             .on_action(cx.listener(|this, _: &ShowLabels, _, cx| this.show_tab(Tab::LabelsAndModules, cx)))
@@ -958,8 +977,10 @@ impl Render for Shell {
                     .flex_1()
                     .min_w(px(0.))
                     .h_full()
+                    .relative()
                     .flex()
                     .flex_col()
+                    .when_some(wash, |d, w| d.child(w))
                     .when_some(banner, |d, b| d.child(b))
                     .child(div().flex_1().min_h(px(0.)).child(main)),
             )

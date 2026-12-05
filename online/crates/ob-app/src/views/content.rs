@@ -203,7 +203,7 @@ fn home(snap: &Snapshot, today: chrono::NaiveDate, cx: &mut Context<Shell>) -> A
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(style::project_glyph(&p.project.key, &p.project.color, 22.))
+                        .child(super::look::glyph(p.project, &p.project.theme, 22.))
                         .child(div().flex_1().min_w(px(0.)).child(label(p.project.name.clone())))
                         .child(style::role_chip(p.level.as_str())),
                 )

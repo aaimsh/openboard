@@ -8,6 +8,8 @@ use uuid::Uuid;
 pub enum Tab {
     #[default]
     Board,
+    /// The project's numbers and lists, as the Mac app's Overview.
+    Overview,
     /// The project's pages.
     Docs,
     Archive,
@@ -17,11 +19,12 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [Tab::Board, Tab::Docs, Tab::Archive, Tab::LabelsAndModules, Tab::Access];
+    pub const ALL: [Tab; 6] = [Tab::Board, Tab::Overview, Tab::Docs, Tab::Archive, Tab::LabelsAndModules, Tab::Access];
 
     pub fn title(self) -> &'static str {
         match self {
             Tab::Board => "Board",
+            Tab::Overview => "Overview",
             Tab::Docs => "Docs",
             Tab::Archive => "Archive",
             Tab::LabelsAndModules => "Labels and modules",
@@ -139,8 +142,8 @@ mod tests {
     }
 
     #[test]
-    fn docs_is_the_second_tab_of_a_project() {
-        assert_eq!(Tab::ALL[1], Tab::Docs);
-        assert_eq!(Tab::Docs.title(), "Docs");
+    fn a_project_has_the_prototypes_tabs_with_archive_and_labels_between() {
+        assert_eq!(Tab::ALL, [Tab::Board, Tab::Overview, Tab::Docs, Tab::Archive, Tab::LabelsAndModules, Tab::Access]);
+        assert_eq!(Tab::Overview.title(), "Overview");
     }
 }

@@ -109,7 +109,8 @@ fn channel_row(on: bool, item: ChannelItem, cx: &mut Context<Shell>) -> AnyEleme
         .into_any_element()
 }
 
-pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
+/// The sidebar; `backdrop` is the open project's theme, drawn behind it.
+pub fn view(shell: &mut Shell, backdrop: Option<AnyElement>, cx: &mut Context<Shell>) -> AnyElement {
     let ui = shell.ui.read(cx);
     let snap = ui.store.shown().expect("loaded");
     let current = ui.view();
@@ -149,7 +150,7 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
         let on = current.project() == Some(id);
         let item = row(ElementId::Name(format!("nav-project-{id}").into()), on)
             .when(p.archived_at.is_some(), |d| d.opacity(0.6))
-            .child(style::project_glyph(&p.key, &p.color, 18.))
+            .child(super::look::glyph(p, &ui.theme_of(p), 18.))
             .child(grow_label(p.name.clone()))
             .when(p.visibility == Visibility::Private, |d| d.child(style::note("private")))
             .when(p.archived_at.is_some(), |d| d.child(style::note("archived")))
@@ -182,9 +183,11 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
         .h_full()
         .flex()
         .flex_col()
+        .relative()
         .bg(style::side())
         .border_r_1()
         .border_color(style::line())
+        .when_some(backdrop, |d, b| d.child(b))
         .child(
             div()
                 .flex()
@@ -193,7 +196,7 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .px_3()
                 .pt_3()
                 .pb_2()
-                .child(style::project_glyph(&workspace, "indigo", 26.))
+                .child(super::look::letter_glyph(&workspace, "indigo", 26.))
                 .child(grow_label(workspace).font_weight(gpui_kit::FontWeight::SEMIBOLD))
                 // How the app looks and works on this computer (also ⌘, and the command bar).
                 .child(
