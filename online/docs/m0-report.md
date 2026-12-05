@@ -38,7 +38,7 @@ hand). `cargo fmt --check` and `clippy -D warnings` are clean.
 
 ## What could not be verified here
 
-- macOS and Windows: the same tests run in CI, which needs GitHub Actions on the fork.
+- macOS and Windows: the same tests run in CI (Actions is on; the first run started with the push).
 - Windows saves no screenshot (GPUI has no headless renderer there); its checks are position-based.
 - Real keyboards, Arabic input methods, clipboard with other apps: manual checklist.
 - At a direction change, the caret follows the strong-caret rule (one place per offset), which can
@@ -60,9 +60,8 @@ hand). `cargo fmt --check` and `clippy -D warnings` are clean.
 
 ## Asks
 
-1. Turn on GitHub Actions for the fork (Settings, Actions, Allow all actions), so the macOS and
-   Windows checks run.
-2. Run the lab app on a Mac and a PC with the checklist in `rtl-spike.md`.
-3. Confirm or change the three defaults above.
+1. Run the lab app on a Mac and a PC with the checklist in `rtl-spike.md` (the CI run's `rtl-macos`
+   and `rtl-windows` downloads hold the built app).
+2. Confirm or change the three defaults above.
 
 Next: M1 (server core) starts now. No screens are built until the gate passes on macOS and Windows.
