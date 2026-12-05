@@ -6,7 +6,9 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::model::{PinKind, Priority, ProjectRole, TaskKind, TaskStatus, ThemeMode, Visibility, WorkspaceRole};
+use crate::model::{
+    ChannelKind, PinKind, Priority, ProjectRole, TaskKind, TaskStatus, ThemeMode, Visibility, WorkspaceRole,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceRecord {
@@ -152,6 +154,93 @@ impl InviteRecord {
     }
 }
 
+/// A channel as its people see it. A project's channel is named after the project's key, has the
+/// project's name as its topic and follows access to the project. A direct message has no name:
+/// the app shows the other person.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelRecord {
+    pub id: Uuid,
+    pub kind: ChannelKind,
+    pub name: String,
+    pub topic: String,
+    pub project_id: Option<Uuid>,
+    pub created_by: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Someone in a private channel or a direct message. Only these rows let people into those.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ChannelMemberRecord {
+    pub channel_id: Uuid,
+    pub user_id: Uuid,
+}
+
+/// How far one person has read a channel, and what is unread after that: messages by other people
+/// that aren't deleted. Counted by the server; events keep it current.
+///
+/// `newest_seq` and `deleted` let a replica apply a message event twice without counting it twice
+/// (events that a bundle fetched later already counted come again after it).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadState {
+    pub channel_id: Uuid,
+    pub last_read_seq: i64,
+    /// The newest message's seq; 0 for a channel without messages.
+    pub newest_seq: i64,
+    pub unread: i64,
+    /// The seqs of the unread messages that mention this person, in order.
+    pub mentions: Vec<i64>,
+    /// The seqs of messages by others after the read mark that were deleted, in order. They don't
+    /// count as unread.
+    pub deleted: Vec<i64>,
+}
+
+impl ReadState {
+    pub fn new(channel_id: Uuid) -> Self {
+        Self { channel_id, last_read_seq: 0, newest_seq: 0, unread: 0, mentions: Vec::new(), deleted: Vec::new() }
+    }
+}
+
+/// A message. `seq` counts within its channel. A deleted message keeps its place, author and time,
+/// and loses its text and mentions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageRecord {
+    pub id: Uuid,
+    pub channel_id: Uuid,
+    pub seq: i64,
+    pub author_id: Uuid,
+    pub body: String,
+    /// The people it mentions.
+    pub mentions: Vec<Uuid>,
+    pub created_at: DateTime<Utc>,
+    pub edited_at: Option<DateTime<Utc>>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+/// A channel's creation or change as an event: the channel and, for private channels and direct
+/// messages, its people.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelChange {
+    pub channel: ChannelRecord,
+    #[serde(default)]
+    pub members: Vec<Uuid>,
+}
+
+/// One channel's share of a snapshot, sent when someone is let into it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelBundle {
+    pub head_seq: i64,
+    pub channel: ChannelRecord,
+    pub members: Vec<ChannelMemberRecord>,
+    pub read: ReadState,
+}
+
+/// Event data for being let into, or out of, a private channel or a direct message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelAccess {
+    pub user_id: Uuid,
+    pub channel_id: Uuid,
+}
+
 /// What one person may see of a workspace, as of `head_seq`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -169,6 +258,15 @@ pub struct Snapshot {
     /// The invites, for the owner and admins only.
     #[serde(default)]
     pub invites: BTreeMap<Uuid, InviteRecord>,
+    /// The channels this person can see; their messages are fetched page by page.
+    #[serde(default)]
+    pub channels: BTreeMap<Uuid, ChannelRecord>,
+    /// The people in the private channels and direct messages above.
+    #[serde(default)]
+    pub channel_members: Vec<ChannelMemberRecord>,
+    /// This person's read state, for every channel above.
+    #[serde(default)]
+    pub reads: BTreeMap<Uuid, ReadState>,
 }
 
 /// One project's share of a snapshot, sent when someone gains access to it.
@@ -181,6 +279,11 @@ pub struct ProjectBundle {
     pub labels: Vec<LabelRecord>,
     pub modules: Vec<ModuleRecord>,
     pub tasks: Vec<TaskRecord>,
+    /// The project's channel and this person's read state in it.
+    #[serde(default)]
+    pub channel: Option<ChannelRecord>,
+    #[serde(default)]
+    pub read: Option<ReadState>,
 }
 
 /// Event data for deletions and access changes.

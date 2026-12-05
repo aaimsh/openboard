@@ -73,6 +73,18 @@ event_kinds! {
     PinCreated = "pin.created",
     PinDeleted = "pin.deleted",
     ImportDone = "import.done",
+    ChannelCreated = "channel.created",
+    ChannelUpdated = "channel.updated",
+    ChannelMemberAdded = "channel.member_added",
+    ChannelMemberRemoved = "channel.member_removed",
+    // Let into, or out of, a private channel or a direct message (to that person only).
+    AccessChannelGranted = "access.channel_granted",
+    AccessChannelRevoked = "access.channel_revoked",
+    MessageCreated = "message.created",
+    MessageUpdated = "message.updated",
+    MessageDeleted = "message.deleted",
+    // One's own read state moved (to that person only).
+    ChannelRead = "channel.read",
 }
 
 /// A frame from the server.

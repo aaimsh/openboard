@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod chat;
 pub mod common;
 pub mod import;
 pub mod invites;
@@ -14,7 +15,7 @@ use axum::routing::{delete, get, post};
 
 use crate::state::AppState;
 
-/// Project, lane, label, module, task and pin routes.
+/// Project, lane, label, module, task, pin and chat routes.
 pub fn routes(api: Router<AppState>) -> Router<AppState> {
     api.route("/workspaces/{ws}/projects", get(projects::list).post(projects::create))
         .route("/workspaces/{ws}/projects/suggest-key", get(projects::suggest_key))
@@ -55,4 +56,12 @@ pub fn routes(api: Router<AppState>) -> Router<AppState> {
         .route("/tasks/{id}/history", get(tasks::history))
         .route("/pins/{id}", delete(tasks::unpin))
         .route("/pins/{id}/move", post(tasks::move_pin))
+        .route("/workspaces/{ws}/channels", get(chat::list).post(chat::create))
+        .route("/workspaces/{ws}/dms", post(chat::open_dm))
+        .route("/channels/{id}", get(chat::get).patch(chat::update))
+        .route("/channels/{id}/members", get(chat::members))
+        .route("/channels/{id}/members/{user}", axum::routing::put(chat::add_member).delete(chat::remove_member))
+        .route("/channels/{id}/messages", get(chat::messages).post(chat::post))
+        .route("/channels/{id}/read", post(chat::read))
+        .route("/messages/{id}", axum::routing::patch(chat::edit).delete(chat::delete))
 }

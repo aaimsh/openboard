@@ -4,6 +4,7 @@
 //! - `staff`: owner, admins and members (not guests).
 //! - `admins`: owner and admins.
 //! - `project`: whoever can see the project now.
+//! - `channel`: whoever can see the channel now.
 //! - `user`: that person only.
 use chrono::{DateTime, Utc};
 use ob_shared::wire::EventEnvelope;
@@ -41,6 +42,7 @@ pub async fn visible_events(
                WHEN 'staff' THEN me.role <> 'guest'
                WHEN 'admins' THEN me.role IN ('owner', 'admin')
                WHEN 'project' THEN e.scope_id IN (SELECT project_id FROM ob_visible_projects($1, $2))
+               WHEN 'channel' THEN e.scope_id IN (SELECT channel_id FROM ob_visible_channels($1, $2))
                WHEN 'user' THEN e.scope_id = $2
                ELSE false
            END

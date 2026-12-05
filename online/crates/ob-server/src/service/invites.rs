@@ -320,6 +320,8 @@ pub async fn accept(
     sqlx::query("UPDATE invite SET uses = uses + 1 WHERE id = $1").bind(invite_id).execute(&mut *tx).await?;
     member_event(&mut tx, &mut events, EventKind::MemberJoined, user_id).await?;
     reconcile_access(&mut tx, &mut events, ws, user_id, &[]).await?;
+    // What was said before they joined counts as read.
+    crate::service::chat::read_history_of_new_channels(&mut tx, ws, user_id, &[]).await?;
     audit::write(
         &mut tx,
         Some(ws),

@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use ob_sdk::{Client, SdkError};
-use ob_shared::records::{ProjectBundle, Snapshot};
+use ob_shared::records::{ChannelBundle, ProjectBundle, Snapshot};
 use ob_shared::wire::ServerFrame;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use uuid::Uuid;
@@ -70,7 +70,7 @@ async fn run(client: Client, ws: Uuid, mut cmds: UnboundedReceiver<Cmd>, updates
                     Some(Cmd::Call { id, call }) => { let _ = perform_tx.send(Work::Call(id, call)); }
                     // A reload happens anyway once connected again.
                     Some(Cmd::Reload) => cursor = None,
-                    Some(Cmd::FetchBundle(_)) => cursor = None,
+                    Some(Cmd::FetchBundle(_) | Cmd::FetchChannel(_)) => cursor = None,
                 },
             }
         }
@@ -161,6 +161,13 @@ async fn connected(
                     match client.get::<ProjectBundle>(&format!("/projects/{project}/snapshot")).await {
                         Ok(bundle) => { let _ = updates.send(Update::Bundle(Box::new(bundle))); }
                         // Access went again before the bundle came: the revoke event follows.
+                        Err(e) if e.status() == Some(404) => {}
+                        Err(e) => return dropped(e),
+                    }
+                }
+                Some(Cmd::FetchChannel(channel)) => {
+                    match client.get::<ChannelBundle>(&format!("/channels/{channel}")).await {
+                        Ok(bundle) => { let _ = updates.send(Update::ChannelBundle(Box::new(bundle))); }
                         Err(e) if e.status() == Some(404) => {}
                         Err(e) => return dropped(e),
                     }

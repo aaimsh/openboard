@@ -1,12 +1,13 @@
 //! Cmd-K search over what the person can see: active projects, their modules and open or done
-//! (not archived) tasks. Access is filtered in SQL; scoring is the shared table over folded text.
+//! (not archived) tasks, and messages in the channels they can see. Access is filtered in SQL;
+//! scoring is the shared table over folded text.
 use std::collections::HashMap;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use chrono::{DateTime, Utc};
 use ob_shared::fold::fold;
-use ob_shared::records::{ModuleRecord, ProjectRecord, TaskRecord};
+use ob_shared::records::{MessageRecord, ModuleRecord, ProjectRecord, TaskRecord};
 use ob_shared::search::score::{MAX_OTHER_RESULTS, TaskText, module_matches, project_matches, query_words, score_task};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -29,6 +30,8 @@ pub struct SearchResults {
     pub projects: Vec<ProjectRecord>,
     pub tasks: Vec<TaskRecord>,
     pub modules: Vec<ModuleRecord>,
+    /// Messages with every word, newest first.
+    pub messages: Vec<MessageRecord>,
 }
 
 type TaskRow = (Uuid, Uuid, i64, String, String, Option<Uuid>, String, DateTime<Utc>, Vec<String>);
@@ -107,5 +110,60 @@ pub async fn search(
     let mut tasks: HashMap<Uuid, TaskRecord> =
         repo::tasks_by_id(&mut conn, &ids).await?.into_iter().map(|t| (t.id, t)).collect();
     results.tasks = ids.iter().filter_map(|id| tasks.remove(id)).collect();
+    results.messages = messages(&mut conn, ws, me.user_id, &words, MAX_OTHER_RESULTS).await?;
     Ok(Json(results))
+}
+
+/// `%word%`, with LIKE's own characters taken literally.
+fn contains_pattern(word: &str) -> String {
+    let mut out = String::from("%");
+    for c in word.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('%');
+    out
+}
+
+/// Messages, not deleted, in channels the person can see, that have every word (folded, as
+/// people read them: mentions by their names).
+async fn messages(
+    conn: &mut sqlx::PgConnection,
+    ws: Uuid,
+    user: Uuid,
+    words: &[String],
+    limit: usize,
+) -> ApiResult<Vec<MessageRecord>> {
+    let patterns: Vec<String> = words.iter().map(|w| contains_pattern(w)).collect();
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT m.id FROM message m
+         WHERE m.workspace_id = $1 AND m.channel_id IN (SELECT channel_id FROM ob_visible_channels($1, $2))
+           AND m.deleted_at IS NULL AND m.body_norm LIKE ALL($3)
+         ORDER BY m.created_at DESC, m.seq DESC
+         LIMIT $4",
+    )
+    .bind(ws)
+    .bind(user)
+    .bind(&patterns)
+    .bind(limit as i64)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut found: HashMap<Uuid, MessageRecord> =
+        repo::messages_by_id(conn, &ids).await?.into_iter().map(|m| (m.id, m)).collect();
+    Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contains_pattern;
+
+    #[test]
+    fn like_patterns_take_percent_underscore_and_backslash_literally() {
+        assert_eq!(contains_pattern("50%"), "%50\\%%");
+        assert_eq!(contains_pattern("a_b"), "%a\\_b%");
+        assert_eq!(contains_pattern("c:\\x"), "%c:\\\\x%");
+        assert_eq!(contains_pattern("مرحبا"), "%مرحبا%");
+    }
 }

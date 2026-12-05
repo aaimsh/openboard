@@ -1,8 +1,8 @@
 //! A replica of one workspace kept current from the live connection: the snapshot, then every
-//! event through the shared reducer. Granted projects are fetched as bundles; `resync` and an
-//! import reload the snapshot. The app's store and the scenario tests use the same loop.
-use ob_shared::records::{ProjectBundle, Snapshot};
-use ob_shared::replica::{Applied, add_bundle, apply};
+//! event through the shared reducer. Granted projects and channels are fetched as bundles; `resync`
+//! and an import reload the snapshot. The app's store and the scenario tests use the same loop.
+use ob_shared::records::{ChannelBundle, ProjectBundle, Snapshot};
+use ob_shared::replica::{Applied, add_bundle, add_channel_bundle, apply};
 use ob_shared::wire::ServerFrame;
 use uuid::Uuid;
 
@@ -55,8 +55,20 @@ impl Synced {
                 Applied::Done => Ok(Step::Applied),
                 Applied::Ignored => Ok(Step::Idle),
                 Applied::NeedsProject(project) => {
-                    let bundle: ProjectBundle = self.client.get(&format!("/projects/{project}/snapshot")).await?;
-                    add_bundle(&mut self.snapshot, bundle);
+                    match self.client.get::<ProjectBundle>(&format!("/projects/{project}/snapshot")).await {
+                        Ok(bundle) => add_bundle(&mut self.snapshot, bundle),
+                        // Access went again before the bundle came: the revoke event follows.
+                        Err(e) if e.status() == Some(404) => return Ok(Step::Idle),
+                        Err(e) => return Err(e),
+                    }
+                    Ok(Step::Applied)
+                }
+                Applied::NeedsChannel(channel) => {
+                    match self.client.get::<ChannelBundle>(&format!("/channels/{channel}")).await {
+                        Ok(bundle) => add_channel_bundle(&mut self.snapshot, bundle),
+                        Err(e) if e.status() == Some(404) => return Ok(Step::Idle),
+                        Err(e) => return Err(e),
+                    }
                     Ok(Step::Applied)
                 }
                 Applied::NeedsResync | Applied::Malformed(_) => {

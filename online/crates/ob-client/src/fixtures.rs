@@ -143,6 +143,9 @@ pub fn world(me: u128) -> Snapshot {
         tasks,
         pins: BTreeMap::new(),
         invites: BTreeMap::new(),
+        channels: BTreeMap::new(),
+        channel_members: Vec::new(),
+        reads: BTreeMap::new(),
     }
 }
 

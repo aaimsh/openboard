@@ -18,6 +18,7 @@ use crate::auth::{Member, Session};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{Events, Scope};
 use crate::repo;
+use crate::service::chat::{read_history, read_history_of_new_channels, visible_channel_ids};
 use crate::state::AppState;
 
 pub async fn role_of(conn: &mut PgConnection, ws: Uuid, user: Uuid) -> ApiResult<WorkspaceRole> {
@@ -54,6 +55,15 @@ pub async fn reconcile_access(
     let before: HashMap<Uuid, Level> = before.iter().copied().collect();
     let mut access = Events::new(ws, events.actor);
     let mut lost = Vec::new();
+    // A project's channel comes with it; what was said there before counts as read.
+    let gained: Vec<Uuid> = after.keys().filter(|p| !before.contains_key(p)).copied().collect();
+    if !gained.is_empty() {
+        let channels: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM channel WHERE project_id = ANY($1)")
+            .bind(&gained)
+            .fetch_all(&mut *conn)
+            .await?;
+        read_history(conn, ws, user, &channels).await?;
+    }
     for (project, level) in &after {
         if before.get(project) != Some(level) {
             access.push(
@@ -189,6 +199,7 @@ pub async fn set_role(
     }
     let before = visible_projects(&mut tx, ws, target).await?;
     let people_before = people_views(&mut tx, ws, &[target]).await?;
+    let channels_before = visible_channel_ids(&mut tx, ws, target).await?;
     sqlx::query("UPDATE workspace_member SET role = $3 WHERE workspace_id = $1 AND user_id = $2")
         .bind(ws)
         .bind(target)
@@ -215,6 +226,8 @@ pub async fn set_role(
     }
     let person = member_event(&mut tx, &mut events, EventKind::MemberUpdated, target).await?;
     reconcile_access(&mut tx, &mut events, ws, target, &before).await?;
+    // Public channels come with a member's role.
+    read_history_of_new_channels(&mut tx, ws, target, &channels_before).await?;
     people_changed(&mut events, &people_before, &people_views(&mut tx, ws, &[target]).await?);
     audit::write(
         &mut tx,
@@ -296,6 +309,8 @@ pub async fn reactivate(
         .bind(target)
         .execute(&mut *tx)
         .await?;
+    // What was said while they were away counts as read.
+    read_history_of_new_channels(&mut tx, ws, target, &[]).await?;
     let mut events = Events::new(ws, Some(me.user_id));
     let person = member_event(&mut tx, &mut events, EventKind::MemberUpdated, target).await?;
     audit::write(&mut tx, Some(ws), Some(me.user_id), "member.reactivated", &target.to_string(), json!({})).await?;

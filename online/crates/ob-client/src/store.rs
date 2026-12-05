@@ -12,8 +12,8 @@
 use chrono::{DateTime, Duration, Utc};
 use ob_sdk::SdkError;
 use ob_shared::access::Level;
-use ob_shared::records::{ProjectBundle, Snapshot};
-use ob_shared::replica::{Applied, add_bundle, apply};
+use ob_shared::records::{ChannelBundle, ProjectBundle, Snapshot};
+use ob_shared::replica::{Applied, add_bundle, add_channel_bundle, apply};
 use ob_shared::wire::EventEnvelope;
 use uuid::Uuid;
 
@@ -48,6 +48,8 @@ pub enum Update {
     Snapshot(Box<Snapshot>),
     Event(Box<EventEnvelope>),
     Bundle(Box<ProjectBundle>),
+    /// A private channel or direct message this person was let into.
+    ChannelBundle(Box<ChannelBundle>),
     /// The server's answer to a change: the seq of the event it wrote, if it wrote one.
     Done {
         op: OpId,
@@ -65,6 +67,7 @@ pub enum Update {
 pub enum Cmd {
     Reload,
     FetchBundle(Uuid),
+    FetchChannel(Uuid),
     Perform { op: OpId, change: Op },
     Call { id: CallId, call: Call },
 }
@@ -185,12 +188,19 @@ impl Store {
                     self.recompute(now);
                 }
             }
+            Update::ChannelBundle(bundle) => {
+                if let Some(replica) = &mut self.replica {
+                    add_channel_bundle(replica, *bundle);
+                    self.recompute(now);
+                }
+            }
             Update::Event(ev) => {
                 let Some(replica) = &mut self.replica else { return cmds };
                 match apply(replica, &ev) {
                     Applied::Done => {}
                     Applied::Ignored => return cmds,
                     Applied::NeedsProject(project) => cmds.push(Cmd::FetchBundle(project)),
+                    Applied::NeedsChannel(channel) => cmds.push(Cmd::FetchChannel(channel)),
                     Applied::NeedsResync | Applied::Malformed(_) => cmds.push(Cmd::Reload),
                 }
                 self.settle();

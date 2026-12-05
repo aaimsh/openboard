@@ -66,6 +66,13 @@ impl World {
         (self.anon().with_token(signed["token"].as_str().unwrap()), id(&signed["user"]))
     }
 
+    /// Signs in again (after a deactivation ended the person's sessions).
+    pub async fn sign_in(&self, email: &str) -> Client {
+        let signed: Value =
+            self.anon().post("/auth/login", &json!({ "email": email, "password": PASSWORD })).await.unwrap();
+        self.anon().with_token(signed["token"].as_str().unwrap())
+    }
+
     pub async fn project(&self, client: &Client, name: &str) -> Value {
         client.post(&format!("/workspaces/{}/projects", self.ws), &json!({ "name": name })).await.unwrap()
     }

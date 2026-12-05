@@ -80,11 +80,14 @@ columns hold the folded search text, written by the server.
   archived_at; no status column); `task_label`; `task_change` (actor_id, field, old_value, new_value);
   `pin` (per user; a task or a module).
 - **0007** SQL functions `ob_visible_projects(ws, user)` and `ob_visible_people(ws, user)`.
-- **0008 chat (M4):** `channel` (kind public|private|project|dm, name, topic, project_id, dm_key,
-  message_seq); `channel_member` (grants access; private and dm only); `channel_read` (last_read_seq,
-  follow; never grants access); `message` (seq per channel, body, edited_at, deleted_at);
-  `message_mention`; `ob_visible_channels`.
-- **0009 docs (M5):** `doc` (workspace_id, project_id nullable, parent_id, title, content,
+- **0008** event pruning (`events_pruned_seq`).
+- **0009 chat (M4):** `channel` (kind public|private|project|dm, name, topic, project_id, dm_key,
+  message_seq; a trigger keeps one channel per project, named after its key); `channel_member`
+  (grants access; private and dm only); `channel_read` (last_read_seq; never grants access);
+  `message` (seq per channel, body, body_norm, edited_at, deleted_at); `message_mention`;
+  `ob_channel_visible` (twin of `ob_shared::access::channel_visible`), `ob_visible_channels`;
+  `ob_visible_people` also counts the people in a guest's private channels and DMs.
+- **0010 docs (M5):** `doc` (workspace_id, project_id nullable, parent_id, title, content,
   content_version, position, archived_at, editing_user_id, editing_until); `doc_revision`.
 
 Enforced in SQL: tenant consistency through composite foreign keys; one owner; key format and
@@ -132,7 +135,7 @@ last, with nothing after it but COMMIT).
 | Projects | `GET/POST …/projects`; `…/projects/suggest-key`; `GET/PATCH/DELETE /projects/{id}`; `POST /projects/{id}/move`, `/archive`, `/unarchive`; `/projects/{id}/snapshot`; `/projects/{id}/members…` |
 | Lanes, labels, modules | `POST /projects/{id}/lanes`; `PATCH /lanes/{id}`; `POST /lanes/{id}/move`; `DELETE /lanes/{id}?move_to=`; same shape for labels and modules |
 | Tasks, pins | `POST /projects/{id}/tasks`; `GET/PATCH/DELETE /tasks/{id}`; `POST /tasks/{id}/move`, `/status`, `/archive`, `/restore`; `GET /tasks/{id}/history`; `…/tasks/by-ref/{KEY-N}`; `POST …/pins`, `DELETE /pins/{id}` |
-| Chat (M4) | `POST …/channels`, `…/dms`; `PATCH /channels/{id}`; `POST /channels/{id}/read`, `/follow`; members; `GET/POST /channels/{id}/messages`; `PATCH/DELETE /messages/{id}` |
+| Chat (M4) | `GET/POST …/channels`, `POST …/dms`; `GET/PATCH /channels/{id}`; `POST /channels/{id}/read`; `GET /channels/{id}/members`, `PUT/DELETE /channels/{id}/members/{user}`; `GET/POST /channels/{id}/messages?before=&limit=`; `PATCH/DELETE /messages/{id}` |
 | Docs (M5) | `POST …/docs`; `GET/PATCH/DELETE /docs/{id}`; `PUT /docs/{id}/content` (`base_version`); `/move`, `/archive`; `/revisions`, `/revisions/{rev}/restore` |
 | Tokens (M7) | `GET/POST …/api-tokens`; `DELETE …/api-tokens/{id}` |
 

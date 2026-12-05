@@ -15,6 +15,7 @@ use crate::auth::{Member, Session};
 use crate::error::ApiResult;
 use crate::events::{Events, Scope};
 use crate::repo;
+use crate::service::chat::visible_channel_ids;
 use crate::state::AppState;
 
 pub async fn get(
@@ -68,6 +69,7 @@ pub async fn snapshot(
     let ids: Vec<Uuid> = visible_projects(&mut tx, ws, me.user_id).await?.into_iter().map(|(id, _)| id).collect();
     let mut project_members = repo::project_members(&mut tx, &ids).await?;
     project_members.sort();
+    let channels = visible_channel_ids(&mut tx, ws, me.user_id).await?;
     let snapshot = Snapshot {
         workspace: repo::workspace(&mut tx, ws).await?,
         head_seq: head,
@@ -85,6 +87,13 @@ pub async fn snapshot(
         } else {
             Default::default()
         },
+        channel_members: repo::channel_members(&mut tx, &channels).await?,
+        reads: repo::read_states(&mut tx, me.user_id, &channels)
+            .await?
+            .into_iter()
+            .map(|r| (r.channel_id, r))
+            .collect(),
+        channels: repo::channels(&mut tx, &channels).await?.into_iter().map(|c| (c.id, c)).collect(),
     };
     tx.commit().await?;
     Ok(Json(snapshot))

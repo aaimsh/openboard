@@ -1,9 +1,10 @@
 //! Reading records from the database in the shape `ob_shared::records` sends them.
 use chrono::{DateTime, NaiveDate, Utc};
-use ob_shared::model::{PinKind, Priority, ProjectRole, TaskKind, TaskStatus, Visibility, WorkspaceRole};
+use ob_shared::model::{ChannelKind, PinKind, Priority, ProjectRole, TaskKind, TaskStatus, Visibility, WorkspaceRole};
 use ob_shared::records::{
-    InviteProjectRecord, InviteRecord, LabelRecord, LaneRecord, ModuleRecord, PersonRecord, PinRecord,
-    ProjectMemberRecord, ProjectRecord, TaskRecord, Theme, WorkspaceRecord,
+    ChannelMemberRecord, ChannelRecord, InviteProjectRecord, InviteRecord, LabelRecord, LaneRecord, MessageRecord,
+    ModuleRecord, PersonRecord, PinRecord, ProjectMemberRecord, ProjectRecord, ReadState, TaskRecord, Theme,
+    WorkspaceRecord,
 };
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -370,4 +371,177 @@ pub async fn invites(conn: &mut PgConnection, ws: Uuid, only: Option<&[Uuid]>) -
 /// One invite, for its event.
 pub async fn invite(conn: &mut PgConnection, ws: Uuid, id: Uuid) -> ApiResult<InviteRecord> {
     invites(conn, ws, Some(&[id])).await?.pop().ok_or_else(ApiError::not_found)
+}
+
+// --- Chat ---
+
+#[derive(sqlx::FromRow)]
+struct ChannelRow {
+    id: Uuid,
+    kind: String,
+    name: String,
+    topic: String,
+    project_id: Option<Uuid>,
+    created_by: Option<Uuid>,
+    created_at: DateTime<Utc>,
+}
+
+const CHANNEL: &str = "SELECT id, kind, name, topic, project_id, created_by, created_at FROM channel";
+
+impl From<ChannelRow> for ChannelRecord {
+    fn from(r: ChannelRow) -> Self {
+        ChannelRecord {
+            id: r.id,
+            kind: text(&r.kind, ChannelKind::parse),
+            name: r.name,
+            topic: r.topic,
+            project_id: r.project_id,
+            created_by: r.created_by,
+            created_at: r.created_at,
+        }
+    }
+}
+
+pub async fn channel(conn: &mut PgConnection, id: Uuid) -> ApiResult<ChannelRecord> {
+    let row: Option<ChannelRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{CHANNEL} WHERE id = $1"))).bind(id).fetch_optional(conn).await?;
+    row.map(Into::into).ok_or_else(ApiError::not_found)
+}
+
+/// In the order they were made.
+pub async fn channels(conn: &mut PgConnection, ids: &[Uuid]) -> ApiResult<Vec<ChannelRecord>> {
+    let rows: Vec<ChannelRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{CHANNEL} WHERE id = ANY($1) ORDER BY created_at, id")))
+            .bind(ids)
+            .fetch_all(conn)
+            .await?;
+    Ok(rows.into_iter().map(Into::into).collect())
+}
+
+pub async fn project_channel(conn: &mut PgConnection, project: Uuid) -> ApiResult<ChannelRecord> {
+    let row: Option<ChannelRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!("{CHANNEL} WHERE project_id = $1")))
+        .bind(project)
+        .fetch_optional(conn)
+        .await?;
+    row.map(Into::into).ok_or_else(ApiError::not_found)
+}
+
+/// The people in these channels (only private channels and direct messages have any), sorted.
+pub async fn channel_members(conn: &mut PgConnection, channels: &[Uuid]) -> ApiResult<Vec<ChannelMemberRecord>> {
+    let rows: Vec<(Uuid, Uuid)> =
+        sqlx::query_as("SELECT channel_id, user_id FROM channel_member WHERE channel_id = ANY($1)")
+            .bind(channels)
+            .fetch_all(conn)
+            .await?;
+    let mut out: Vec<ChannelMemberRecord> =
+        rows.into_iter().map(|(channel_id, user_id)| ChannelMemberRecord { channel_id, user_id }).collect();
+    out.sort();
+    Ok(out)
+}
+
+type ReadRow = (Uuid, i64, i64, i64, Vec<i64>, Vec<i64>);
+
+/// `user`'s read state in each of these channels: after their mark, the messages by others that
+/// aren't deleted (and which of them mention `user`), and the ones that were deleted.
+pub async fn read_states(conn: &mut PgConnection, user: Uuid, channels: &[Uuid]) -> ApiResult<Vec<ReadState>> {
+    let rows: Vec<ReadRow> = sqlx::query_as(
+        "SELECT c.id, coalesce(r.last_read_seq, 0), c.message_seq,
+                (SELECT count(*) FROM message m
+                 WHERE m.channel_id = c.id AND m.seq > coalesce(r.last_read_seq, 0) AND m.author_id <> $1
+                   AND m.deleted_at IS NULL),
+                coalesce((SELECT array_agg(m.seq ORDER BY m.seq) FROM message m
+                          WHERE m.channel_id = c.id AND m.seq > coalesce(r.last_read_seq, 0) AND m.author_id <> $1
+                            AND m.deleted_at IS NULL
+                            AND EXISTS (SELECT 1 FROM message_mention mm WHERE mm.message_id = m.id AND mm.user_id = $1)), '{}'),
+                coalesce((SELECT array_agg(m.seq ORDER BY m.seq) FROM message m
+                          WHERE m.channel_id = c.id AND m.seq > coalesce(r.last_read_seq, 0) AND m.author_id <> $1
+                            AND m.deleted_at IS NOT NULL), '{}')
+         FROM channel c LEFT JOIN channel_read r ON r.channel_id = c.id AND r.user_id = $1
+         WHERE c.id = ANY($2)",
+    )
+    .bind(user)
+    .bind(channels)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(channel_id, last_read_seq, newest_seq, unread, mentions, deleted)| ReadState {
+            channel_id,
+            last_read_seq,
+            newest_seq,
+            unread,
+            mentions,
+            deleted,
+        })
+        .collect())
+}
+
+pub async fn read_state(conn: &mut PgConnection, user: Uuid, channel: Uuid) -> ApiResult<ReadState> {
+    read_states(conn, user, &[channel]).await?.pop().ok_or_else(ApiError::not_found)
+}
+
+#[derive(sqlx::FromRow)]
+struct MessageRow {
+    id: Uuid,
+    channel_id: Uuid,
+    seq: i64,
+    author_id: Uuid,
+    body: String,
+    mentions: Vec<Uuid>,
+    created_at: DateTime<Utc>,
+    edited_at: Option<DateTime<Utc>>,
+    deleted_at: Option<DateTime<Utc>>,
+}
+
+const MESSAGE: &str = "SELECT m.id, m.channel_id, m.seq, m.author_id, m.body,
+        coalesce((SELECT array_agg(mm.user_id ORDER BY mm.user_id) FROM message_mention mm WHERE mm.message_id = m.id), '{}') AS mentions,
+        m.created_at, m.edited_at, m.deleted_at
+    FROM message m";
+
+impl From<MessageRow> for MessageRecord {
+    fn from(r: MessageRow) -> Self {
+        MessageRecord {
+            id: r.id,
+            channel_id: r.channel_id,
+            seq: r.seq,
+            author_id: r.author_id,
+            body: r.body,
+            mentions: r.mentions,
+            created_at: r.created_at,
+            edited_at: r.edited_at,
+            deleted_at: r.deleted_at,
+        }
+    }
+}
+
+pub async fn message(conn: &mut PgConnection, id: Uuid) -> ApiResult<MessageRecord> {
+    let row: Option<MessageRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{MESSAGE} WHERE m.id = $1"))).bind(id).fetch_optional(conn).await?;
+    row.map(Into::into).ok_or_else(ApiError::not_found)
+}
+
+/// Up to `limit` messages of a channel before `before` (the newest when `None`), oldest first.
+pub async fn messages(
+    conn: &mut PgConnection,
+    channel: Uuid,
+    before: Option<i64>,
+    limit: i64,
+) -> ApiResult<Vec<MessageRecord>> {
+    let rows: Vec<MessageRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{MESSAGE} WHERE m.channel_id = $1 AND ($2::bigint IS NULL OR m.seq < $2) ORDER BY m.seq DESC LIMIT $3"
+    )))
+    .bind(channel)
+    .bind(before)
+    .bind(limit)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows.into_iter().rev().map(Into::into).collect())
+}
+
+pub async fn messages_by_id(conn: &mut PgConnection, ids: &[Uuid]) -> ApiResult<Vec<MessageRecord>> {
+    let rows: Vec<MessageRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!("{MESSAGE} WHERE m.id = ANY($1)")))
+        .bind(ids)
+        .fetch_all(conn)
+        .await?;
+    Ok(rows.into_iter().map(Into::into).collect())
 }

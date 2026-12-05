@@ -16,6 +16,8 @@ pub enum Scope {
     Staff,
     Admins,
     Project(Uuid),
+    /// Whoever can see the channel when the event is delivered.
+    Channel(Uuid),
     User(Uuid),
 }
 
@@ -26,6 +28,7 @@ impl Scope {
             Scope::Staff => ("staff", None),
             Scope::Admins => ("admins", None),
             Scope::Project(id) => ("project", Some(id)),
+            Scope::Channel(id) => ("channel", Some(id)),
             Scope::User(id) => ("user", Some(id)),
         }
     }

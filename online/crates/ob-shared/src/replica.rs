@@ -3,8 +3,9 @@
 use uuid::Uuid;
 
 use crate::records::{
-    AccessChange, Deleted, InviteRecord, LabelRecord, LaneRecord, MemberChange, ModuleRecord, PinRecord,
-    ProjectMemberRecord, ProjectRecord, Snapshot, TaskRecord, WorkspaceRecord,
+    AccessChange, ChannelAccess, ChannelBundle, ChannelChange, ChannelMemberRecord, ChannelRecord, Deleted,
+    InviteRecord, LabelRecord, LaneRecord, MemberChange, MessageRecord, ModuleRecord, PinRecord, ProjectMemberRecord,
+    ProjectRecord, ReadState, Snapshot, TaskRecord, WorkspaceRecord,
 };
 use crate::wire::{EventEnvelope, EventKind};
 
@@ -15,6 +16,8 @@ pub enum Applied {
     Ignored,
     /// Access to a project was granted: fetch its bundle.
     NeedsProject(Uuid),
+    /// This person was let into a private channel or a direct message: fetch its bundle.
+    NeedsChannel(Uuid),
     /// Too much changed at once (an import), or what this person may see changed in a way
     /// events don't carry (their own role, the people they may see): reload the snapshot.
     NeedsResync,
@@ -134,9 +137,122 @@ fn apply_kind(snap: &mut Snapshot, ev: &EventEnvelope) -> Result<Applied, Applie
             snap.pins.remove(&data::<Deleted>(ev)?.id);
         }
         K::ImportDone => return Ok(Applied::NeedsResync),
+        K::ChannelCreated => {
+            let c: ChannelChange = data(ev)?;
+            let id = c.channel.id;
+            snap.channel_members.retain(|m| m.channel_id != id);
+            snap.channel_members
+                .extend(c.members.into_iter().map(|user_id| ChannelMemberRecord { channel_id: id, user_id }));
+            snap.channel_members.sort();
+            snap.reads.entry(id).or_insert_with(|| ReadState::new(id));
+            snap.channels.insert(id, c.channel);
+        }
+        // Events about a channel this replica doesn't have yet are covered by its bundle, which
+        // is on its way (or access went again).
+        K::ChannelUpdated => {
+            let c: ChannelRecord = data(ev)?;
+            if !snap.channels.contains_key(&c.id) {
+                return Ok(Applied::Ignored);
+            }
+            snap.channels.insert(c.id, c);
+        }
+        K::ChannelMemberAdded => {
+            let m: ChannelMemberRecord = data(ev)?;
+            if !snap.channels.contains_key(&m.channel_id) {
+                return Ok(Applied::Ignored);
+            }
+            if !snap.channel_members.contains(&m) {
+                snap.channel_members.push(m);
+                snap.channel_members.sort();
+            }
+        }
+        K::ChannelMemberRemoved => {
+            let m: ChannelMemberRecord = data(ev)?;
+            snap.channel_members.retain(|x| *x != m);
+        }
+        K::AccessChannelGranted => {
+            let a: ChannelAccess = data(ev)?;
+            return Ok(if a.user_id == snap.me { Applied::NeedsChannel(a.channel_id) } else { Applied::Ignored });
+        }
+        K::AccessChannelRevoked => {
+            let a: ChannelAccess = data(ev)?;
+            if a.user_id != snap.me {
+                return Ok(Applied::Ignored);
+            }
+            remove_channel(snap, a.channel_id);
+        }
+        K::MessageCreated => {
+            let m: MessageRecord = data(ev)?;
+            let me = snap.me;
+            let Some(read) = snap.reads.get_mut(&m.channel_id) else { return Ok(Applied::Ignored) };
+            if m.seq <= read.newest_seq {
+                // Counted already, by a bundle fetched after it.
+                return Ok(Applied::Ignored);
+            }
+            read.newest_seq = m.seq;
+            if m.author_id == me {
+                // Posting reads the channel up to one's own message, the newest (the server does
+                // the same).
+                read.last_read_seq = m.seq;
+                read.unread = 0;
+                read.mentions.clear();
+                read.deleted.clear();
+            } else if m.seq > read.last_read_seq && m.deleted_at.is_none() {
+                read.unread += 1;
+                if m.mentions.contains(&me) {
+                    read.mentions.push(m.seq);
+                }
+            }
+        }
+        K::MessageUpdated => {
+            let m: MessageRecord = data(ev)?;
+            let me = snap.me;
+            let Some(read) = snap.reads.get_mut(&m.channel_id) else { return Ok(Applied::Ignored) };
+            if counted(read, &m, me) {
+                // An edit can add or take away a mention of this person.
+                let mentions_me = m.mentions.contains(&me);
+                let listed = read.mentions.contains(&m.seq);
+                if mentions_me && !listed {
+                    read.mentions.push(m.seq);
+                    read.mentions.sort();
+                } else if !mentions_me && listed {
+                    read.mentions.retain(|s| *s != m.seq);
+                }
+            }
+        }
+        K::MessageDeleted => {
+            let m: MessageRecord = data(ev)?;
+            let me = snap.me;
+            let Some(read) = snap.reads.get_mut(&m.channel_id) else { return Ok(Applied::Ignored) };
+            if counted(read, &m, me) {
+                read.unread = (read.unread - 1).max(0);
+                read.mentions.retain(|s| *s != m.seq);
+                read.deleted.push(m.seq);
+                read.deleted.sort();
+            }
+        }
+        K::ChannelRead => {
+            let r: ReadState = data(ev)?;
+            if !snap.channels.contains_key(&r.channel_id) {
+                return Ok(Applied::Ignored);
+            }
+            snap.reads.insert(r.channel_id, r);
+        }
         K::Unknown => return Ok(Applied::Ignored),
     }
     Ok(Applied::Done)
+}
+
+/// Counted as unread in `read` until now: by someone else, after the read mark, known, and not
+/// deleted already. (A deleted message's event carries its deletion; it counted until then.)
+fn counted(read: &ReadState, m: &MessageRecord, me: Uuid) -> bool {
+    m.author_id != me && m.seq > read.last_read_seq && m.seq <= read.newest_seq && !read.deleted.contains(&m.seq)
+}
+
+fn remove_channel(snap: &mut Snapshot, id: Uuid) {
+    snap.channels.remove(&id);
+    snap.channel_members.retain(|m| m.channel_id != id);
+    snap.reads.remove(&id);
 }
 
 fn remove_project(snap: &mut Snapshot, id: Uuid) {
@@ -149,6 +265,10 @@ fn remove_project(snap: &mut Snapshot, id: Uuid) {
     snap.pins.retain(|_, x| x.project_id != id);
     for invite in snap.invites.values_mut() {
         invite.projects.retain(|p| p.project_id != id);
+    }
+    let channels: Vec<Uuid> = snap.channels.values().filter(|c| c.project_id == Some(id)).map(|c| c.id).collect();
+    for channel in channels {
+        remove_channel(snap, channel);
     }
 }
 
@@ -163,4 +283,259 @@ pub fn add_bundle(snap: &mut Snapshot, bundle: crate::records::ProjectBundle) {
     snap.labels.extend(bundle.labels.into_iter().map(|x| (x.id, x)));
     snap.modules.extend(bundle.modules.into_iter().map(|x| (x.id, x)));
     snap.tasks.extend(bundle.tasks.into_iter().map(|x| (x.id, x)));
+    if let Some(channel) = bundle.channel {
+        let read = bundle.read.unwrap_or_else(|| ReadState::new(channel.id));
+        snap.reads.insert(channel.id, read);
+        snap.channels.insert(channel.id, channel);
+    }
+}
+
+/// Adds a private channel or direct message fetched after this person was let in.
+pub fn add_channel_bundle(snap: &mut Snapshot, bundle: ChannelBundle) {
+    let id = bundle.channel.id;
+    remove_channel(snap, id);
+    snap.channels.insert(id, bundle.channel);
+    snap.channel_members.extend(bundle.members);
+    snap.channel_members.sort();
+    snap.reads.insert(id, bundle.read);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use chrono::{DateTime, Utc};
+    use serde_json::json;
+
+    use super::*;
+    use crate::model::ChannelKind;
+
+    fn at() -> DateTime<Utc> {
+        DateTime::from_timestamp(1_800_000_000, 0).unwrap()
+    }
+
+    const ME: Uuid = Uuid::from_u128(1);
+    const OTHER: Uuid = Uuid::from_u128(2);
+    const CH: Uuid = Uuid::from_u128(10);
+
+    fn snapshot() -> Snapshot {
+        Snapshot {
+            workspace: WorkspaceRecord { id: Uuid::from_u128(99), name: "Acme".into(), slug: "acme".into() },
+            head_seq: 0,
+            me: ME,
+            people: BTreeMap::new(),
+            projects: BTreeMap::new(),
+            project_members: Vec::new(),
+            lanes: BTreeMap::new(),
+            labels: BTreeMap::new(),
+            modules: BTreeMap::new(),
+            tasks: BTreeMap::new(),
+            pins: BTreeMap::new(),
+            invites: BTreeMap::new(),
+            channels: BTreeMap::new(),
+            channel_members: Vec::new(),
+            reads: BTreeMap::new(),
+        }
+    }
+
+    struct Log {
+        seq: i64,
+    }
+
+    impl Log {
+        fn ev(&mut self, kind: EventKind, data: serde_json::Value) -> EventEnvelope {
+            self.seq += 1;
+            EventEnvelope {
+                seq: self.seq,
+                at: at(),
+                actor: None,
+                scope: "channel".into(),
+                scope_id: Some(CH),
+                kind: kind.as_str().into(),
+                data,
+            }
+        }
+    }
+
+    fn message(seq: i64, author: Uuid, mentions: &[Uuid]) -> MessageRecord {
+        MessageRecord {
+            id: Uuid::from_u128(1000 + seq as u128),
+            channel_id: CH,
+            seq,
+            author_id: author,
+            body: "hello".into(),
+            mentions: mentions.to_vec(),
+            created_at: at(),
+            edited_at: None,
+            deleted_at: None,
+        }
+    }
+
+    fn channel(kind: ChannelKind) -> ChannelRecord {
+        ChannelRecord {
+            id: CH,
+            kind,
+            name: "general".into(),
+            topic: String::new(),
+            project_id: None,
+            created_by: Some(OTHER),
+            created_at: at(),
+        }
+    }
+
+    #[test]
+    fn messages_by_others_after_the_read_mark_are_unread_and_mentions_are_counted_apart() {
+        let mut snap = snapshot();
+        let mut log = Log { seq: 0 };
+        let created = json!(ChannelChange { channel: channel(ChannelKind::Public), members: vec![] });
+        assert_eq!(apply(&mut snap, &log.ev(EventKind::ChannelCreated, created)), Applied::Done);
+        for (seq, mentions) in [(1, vec![]), (2, vec![ME]), (3, vec![OTHER])] {
+            apply(&mut snap, &log.ev(EventKind::MessageCreated, json!(message(seq, OTHER, &mentions))));
+        }
+        let read = &snap.reads[&CH];
+        assert_eq!((read.unread, read.mentions.clone()), (3, vec![2]));
+
+        // An edit takes the mention away, another adds one.
+        let mut edited = message(2, OTHER, &[]);
+        edited.edited_at = Some(at());
+        apply(&mut snap, &log.ev(EventKind::MessageUpdated, json!(edited)));
+        apply(&mut snap, &log.ev(EventKind::MessageUpdated, json!(message(3, OTHER, &[ME]))));
+        assert_eq!(snap.reads[&CH].mentions, vec![3]);
+
+        // A deleted unread message stops counting.
+        let mut deleted = message(3, OTHER, &[]);
+        deleted.deleted_at = Some(at());
+        apply(&mut snap, &log.ev(EventKind::MessageDeleted, json!(deleted)));
+        assert_eq!((snap.reads[&CH].unread, snap.reads[&CH].mentions.len()), (2, 0));
+
+        // Reading moves the mark; the server's counts come with it.
+        let read = ReadState { last_read_seq: 3, newest_seq: 3, ..ReadState::new(CH) };
+        apply(&mut snap, &log.ev(EventKind::ChannelRead, json!(read)));
+        assert_eq!(snap.reads[&CH].unread, 0);
+        // An edit of a read message changes nothing.
+        apply(&mut snap, &log.ev(EventKind::MessageUpdated, json!(message(1, OTHER, &[ME]))));
+        assert!(snap.reads[&CH].mentions.is_empty());
+    }
+
+    #[test]
+    fn posting_reads_the_channel_up_to_ones_own_message() {
+        let mut snap = snapshot();
+        let mut log = Log { seq: 0 };
+        apply(
+            &mut snap,
+            &log.ev(
+                EventKind::ChannelCreated,
+                json!(ChannelChange { channel: channel(ChannelKind::Public), members: vec![] }),
+            ),
+        );
+        apply(&mut snap, &log.ev(EventKind::MessageCreated, json!(message(1, OTHER, &[ME]))));
+        apply(&mut snap, &log.ev(EventKind::MessageCreated, json!(message(2, ME, &[]))));
+        let read = &snap.reads[&CH];
+        assert_eq!((read.last_read_seq, read.unread, read.mentions.len()), (2, 0, 0));
+        // One's own messages never count.
+        apply(
+            &mut snap,
+            &log.ev(EventKind::MessageDeleted, json!(MessageRecord { deleted_at: Some(at()), ..message(2, ME, &[]) })),
+        );
+        assert_eq!(snap.reads[&CH].unread, 0);
+    }
+
+    #[test]
+    fn events_that_a_later_bundle_already_counted_are_not_counted_again() {
+        // The person is let in at event 1; their bundle is fetched after events 2..=6, so it
+        // counts them; then events 2..=6 arrive (again) and must change nothing.
+        let mut log = Log { seq: 1 };
+        let mut deleted = message(3, OTHER, &[ME]);
+        deleted.deleted_at = Some(at());
+        let events = vec![
+            log.ev(EventKind::MessageCreated, json!(message(1, OTHER, &[ME]))),
+            log.ev(EventKind::MessageCreated, json!(message(2, OTHER, &[]))),
+            log.ev(EventKind::MessageCreated, json!(message(3, OTHER, &[ME]))),
+            log.ev(EventKind::MessageDeleted, json!(deleted)),
+            log.ev(EventKind::MessageUpdated, json!(message(2, OTHER, &[ME]))),
+        ];
+        let bundled =
+            ReadState { newest_seq: 3, unread: 2, mentions: vec![1, 2], deleted: vec![3], ..ReadState::new(CH) };
+        let mut snap = snapshot();
+        add_channel_bundle(
+            &mut snap,
+            ChannelBundle {
+                head_seq: 6,
+                channel: channel(ChannelKind::Private),
+                members: vec![],
+                read: bundled.clone(),
+            },
+        );
+        for ev in &events {
+            apply(&mut snap, ev);
+        }
+        assert_eq!(snap.reads[&CH], bundled);
+
+        // A read mark that comes again puts back what it said then; what followed it comes again too.
+        let mut snap = snapshot();
+        let bundle = ChannelBundle {
+            head_seq: 6,
+            channel: channel(ChannelKind::Private),
+            members: vec![],
+            read: bundled.clone(),
+        };
+        add_channel_bundle(&mut snap, bundle);
+        let read_then = ReadState { last_read_seq: 1, newest_seq: 1, ..ReadState::new(CH) };
+        let mut log = Log { seq: 2 };
+        let again = vec![
+            log.ev(EventKind::ChannelRead, json!(read_then)),
+            log.ev(EventKind::MessageCreated, json!(message(2, OTHER, &[]))),
+            log.ev(EventKind::MessageCreated, json!(message(3, OTHER, &[ME]))),
+            log.ev(EventKind::MessageDeleted, json!(deleted)),
+            log.ev(EventKind::MessageUpdated, json!(message(2, OTHER, &[ME]))),
+        ];
+        for ev in &again {
+            apply(&mut snap, ev);
+        }
+        let expected = ReadState {
+            last_read_seq: 1,
+            newest_seq: 3,
+            unread: 1,
+            mentions: vec![2],
+            deleted: vec![3],
+            ..ReadState::new(CH)
+        };
+        assert_eq!(snap.reads[&CH], expected);
+
+        // Events for a channel this replica doesn't have yet change nothing.
+        let mut snap = snapshot();
+        for ev in &events {
+            assert_eq!(apply(&mut snap, ev), Applied::Ignored);
+        }
+        assert!(snap.reads.is_empty() && snap.channels.is_empty());
+    }
+
+    #[test]
+    fn being_let_out_of_a_channel_removes_it_and_a_projects_channel_goes_with_the_project() {
+        let mut snap = snapshot();
+        let mut log = Log { seq: 0 };
+        let created = ChannelChange { channel: channel(ChannelKind::Private), members: vec![ME, OTHER] };
+        apply(&mut snap, &log.ev(EventKind::ChannelCreated, json!(created)));
+        assert_eq!(snap.channel_members.len(), 2);
+        let other_out = ChannelAccess { user_id: OTHER, channel_id: CH };
+        assert_eq!(apply(&mut snap, &log.ev(EventKind::AccessChannelRevoked, json!(other_out))), Applied::Ignored);
+        let me_out = ChannelAccess { user_id: ME, channel_id: CH };
+        apply(&mut snap, &log.ev(EventKind::AccessChannelRevoked, json!(me_out)));
+        assert!(snap.channels.is_empty() && snap.channel_members.is_empty() && snap.reads.is_empty());
+        let me_in = ChannelAccess { user_id: ME, channel_id: CH };
+        assert_eq!(apply(&mut snap, &log.ev(EventKind::AccessChannelGranted, json!(me_in))), Applied::NeedsChannel(CH));
+
+        let project = Uuid::from_u128(50);
+        let mut project_channel = channel(ChannelKind::Project);
+        project_channel.project_id = Some(project);
+        apply(
+            &mut snap,
+            &log.ev(EventKind::ChannelCreated, json!(ChannelChange { channel: project_channel, members: vec![] })),
+        );
+        apply(
+            &mut snap,
+            &log.ev(EventKind::AccessProjectRevoked, json!(AccessChange { user_id: ME, project_id: project })),
+        );
+        assert!(snap.channels.is_empty() && snap.reads.is_empty());
+    }
 }

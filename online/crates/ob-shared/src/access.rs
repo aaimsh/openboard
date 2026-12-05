@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::Invalid;
-use crate::model::{ProjectRole, Visibility, WorkspaceRole};
+use crate::model::{ChannelKind, ProjectRole, Visibility, WorkspaceRole};
 
 /// What someone may do in a project. Ordered: each level includes the ones below it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -65,6 +65,58 @@ pub fn check_project_role(role: WorkspaceRole, project_role: ProjectRole) -> Res
         return Err(Invalid::on("role", "A guest can be an editor or a viewer, not a manager."));
     }
     Ok(())
+}
+
+/// A channel, from one person's side: its kind, whether they are in it (private channels and
+/// direct messages keep member rows), and their level on its project (project channels).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChannelFacts {
+    pub kind: ChannelKind,
+    pub member: bool,
+    pub project_level: Level,
+}
+
+/// Who sees a channel. Public: the owner, admins and members, not guests. A project's channel:
+/// whoever sees the project. Private channels and direct messages: the people in them, whatever
+/// their role. Deactivated people see none. Reading a channel never grants access to it.
+/// `ob_channel_visible` in migration 0009 is its SQL twin.
+pub fn channel_visible(role: WorkspaceRole, deactivated: bool, channel: ChannelFacts) -> bool {
+    if deactivated {
+        return false;
+    }
+    match channel.kind {
+        ChannelKind::Public => role != WorkspaceRole::Guest,
+        ChannelKind::Project => channel.project_level != Level::None,
+        ChannelKind::Private | ChannelKind::Dm => channel.member,
+    }
+}
+
+/// Posting needs sight of the channel; an archived project's channel is read-only. A project's
+/// viewers post in its channel.
+pub fn can_post(visible: bool, kind: ChannelKind, project_archived: bool) -> bool {
+    visible && !(kind == ChannelKind::Project && project_archived)
+}
+
+/// Guests can't create channels; the owner, admins and members can.
+pub fn can_create_channel(role: WorkspaceRole) -> bool {
+    role != WorkspaceRole::Guest
+}
+
+/// Every channel combination, for tests that compare implementations.
+pub fn all_channel_combinations() -> Vec<(WorkspaceRole, bool, ChannelFacts)> {
+    let mut out = Vec::new();
+    for &role in WorkspaceRole::ALL {
+        for deactivated in [false, true] {
+            for &kind in ChannelKind::ALL {
+                for member in [false, true] {
+                    for project_level in [Level::None, Level::View, Level::Edit, Level::Manage] {
+                        out.push((role, deactivated, ChannelFacts { kind, member, project_level }));
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Every combination the matrix covers, for tests that compare implementations.
@@ -131,6 +183,50 @@ mod tests {
             let open = project_level(person, ProjectFacts { archived: false, ..project });
             let archived = project_level(person, ProjectFacts { archived: true, ..project });
             assert_eq!(archived, if open == Edit { View } else { open });
+        }
+    }
+
+    #[test]
+    fn channel_visibility_follows_kind_membership_and_project_access() {
+        use ChannelKind::{Dm, Private, Project, Public};
+        use WorkspaceRole as W;
+        let facts = |kind, member, project_level| ChannelFacts { kind, member, project_level };
+        // Public: everyone but guests, member row or not.
+        for role in [W::Owner, W::Admin, W::Member] {
+            assert!(channel_visible(role, false, facts(Public, false, Level::None)));
+        }
+        assert!(!channel_visible(W::Guest, false, facts(Public, false, Level::None)));
+        assert!(!channel_visible(W::Guest, false, facts(Public, true, Level::Manage)), "a row doesn't let a guest in");
+        // A project's channel follows the project, for every role.
+        for &role in W::ALL {
+            assert!(!channel_visible(role, false, facts(Project, false, Level::None)));
+            assert!(!channel_visible(role, false, facts(Project, true, Level::None)), "a row doesn't let anyone in");
+            for level in [View, Edit, Manage] {
+                assert!(channel_visible(role, false, facts(Project, false, level)));
+            }
+        }
+        // Private channels and direct messages: member rows only, even for the owner.
+        for &role in W::ALL {
+            for kind in [Private, Dm] {
+                assert!(channel_visible(role, false, facts(kind, true, Level::None)));
+                assert!(!channel_visible(role, false, facts(kind, false, Level::Manage)));
+            }
+        }
+        // Deactivated: nothing.
+        for (role, _, channel) in all_channel_combinations() {
+            assert!(!channel_visible(role, true, channel));
+        }
+    }
+
+    #[test]
+    fn an_archived_projects_channel_is_read_only_and_guests_create_no_channels() {
+        assert!(can_post(true, ChannelKind::Project, false));
+        assert!(!can_post(true, ChannelKind::Project, true));
+        assert!(can_post(true, ChannelKind::Public, true), "only project channels follow an archive");
+        assert!(!can_post(false, ChannelKind::Public, false));
+        assert!(!can_create_channel(WorkspaceRole::Guest));
+        for role in [WorkspaceRole::Owner, WorkspaceRole::Admin, WorkspaceRole::Member] {
+            assert!(can_create_channel(role));
         }
     }
 

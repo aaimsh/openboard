@@ -75,6 +75,12 @@ text_enum! {
     PinKind { Task = "task" / "Task", Module = "module" / "Module" }
 }
 
+text_enum! {
+    /// Public channels are for owner, admins and members; a project's channel follows access to
+    /// the project; private channels and direct messages are for the people in them.
+    ChannelKind { Public = "public" / "Public", Private = "private" / "Private", Project = "project" / "Project", Dm = "dm" / "Direct message" }
+}
+
 impl WorkspaceRole {
     /// Owner and admin: invites, reset links, audit, import, and manage on every project.
     pub fn is_staff(self) -> bool {

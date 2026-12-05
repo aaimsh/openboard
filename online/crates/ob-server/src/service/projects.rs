@@ -21,6 +21,7 @@ use crate::auth::{Member, Session};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{Events, Scope};
 use crate::repo;
+use crate::service::chat;
 use crate::service::common::{Anchors, position_in};
 use crate::service::members::{reconcile_access, role_of};
 use crate::state::AppState;
@@ -149,6 +150,8 @@ pub async fn create(
             .await?;
         events.push(Scope::Project(id), EventKind::LaneCreated, repo::lane(&mut tx, lane).await?);
     }
+    // The database made the project's channel with it.
+    chat::project_channel_created(&mut tx, &mut events, id).await?;
     // A member who makes a private project manages it.
     if body.visibility == Some(Visibility::Private) && !me.role.is_staff() {
         sqlx::query(
@@ -315,6 +318,10 @@ pub async fn update(
     let mut events = Events::new(me.ws, Some(me.user_id));
     let project = repo::project(&mut tx, id).await?;
     events.push(Scope::Project(id), EventKind::ProjectUpdated, &project);
+    if project.key != current.key || project.name != current.name {
+        // The database renamed the project's channel with it.
+        chat::project_channel_updated(&mut tx, &mut events, id).await?;
+    }
     for (user, before) in watchers {
         reconcile_access(&mut tx, &mut events, me.ws, user, &before).await?;
     }
@@ -472,6 +479,7 @@ pub async fn bundle(
     let head: i64 =
         sqlx::query_scalar("SELECT event_seq FROM workspace WHERE id = $1").bind(me.ws).fetch_one(&mut *tx).await?;
     let ids = [id];
+    let channel = repo::project_channel(&mut tx, id).await?;
     let bundle = ProjectBundle {
         head_seq: head,
         project: repo::project(&mut tx, id).await?,
@@ -480,6 +488,8 @@ pub async fn bundle(
         labels: repo::labels(&mut tx, &ids).await?,
         modules: repo::modules(&mut tx, &ids).await?,
         tasks: repo::tasks_in_projects(&mut tx, &ids).await?,
+        channel: Some(channel.clone()),
+        read: Some(repo::read_state(&mut tx, me.user_id, channel.id).await?),
     };
     tx.commit().await?;
     Ok(Json(bundle))

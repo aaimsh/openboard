@@ -1,5 +1,6 @@
 //! Types and rules shared by the server and the clients. No I/O, no clock.
 pub mod access;
+pub mod chat;
 pub mod error;
 pub mod fold;
 pub mod legacy;

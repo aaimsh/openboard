@@ -31,6 +31,7 @@ async fn catch_up(w: &World, client: &Client, snap: &mut Snapshot) -> usize {
                     let bundle: ProjectBundle = client.get(&format!("/projects/{project}/snapshot")).await.unwrap();
                     add_bundle(snap, bundle);
                 }
+                Applied::NeedsChannel(channel) => panic!("no channels here, got {channel} for {ev:?}"),
                 Applied::NeedsResync => {
                     *snap = snapshot(w, client).await;
                     reloads += 1;
