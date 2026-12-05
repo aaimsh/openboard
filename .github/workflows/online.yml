@@ -88,3 +88,78 @@ jobs:
             online/target/release/examples/rtl_lab
             online/target/release/examples/rtl_lab.exe
           if-no-files-found: ignore
+
+  # scripts/try.sh on a Mac, as someone trying the app runs it: Postgres 16 from Homebrew, a build
+  # with the Command Line Tools only (no Xcode), the demo workspace, the app opened, then the API
+  # as the demo people, a restart that keeps the data, and a reset.
+  try:
+    runs-on: macos-latest
+    env:
+      OB_TRY_DIR: ${{ github.workspace }}/try-data
+      OUT: ${{ github.workspace }}/try-out
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: online
+          key: try
+      - name: Postgres 16
+        run: brew install postgresql@16
+      - name: try.sh
+        run: |
+          if [ -d /Library/Developer/CommandLineTools ]; then
+            export DEVELOPER_DIR=/Library/Developer/CommandLineTools
+          fi
+          xcode-select -p; xcrun --show-sdk-path
+          scripts/try.sh
+      - name: The app stays open
+        run: |
+          sleep 20
+          ps -p "$(cat "$OB_TRY_DIR/app-maya/app.pid")" -o args= | grep openboard-online
+          if grep -i panic "$OB_TRY_DIR"/app-maya.log; then exit 1; fi
+          mkdir -p "$OUT"
+          screencapture -x "$OUT/screen.png" || echo "no screenshot"
+      - name: The demo people see what the prototype shows them
+        run: |
+          api=http://127.0.0.1:8787/api/v1
+          login() {
+            curl -s -o "$OB_TRY_DIR/login.json" -w '%{http_code}' -H 'content-type: application/json' \
+              -d "{\"email\":\"$1\",\"password\":\"openboard-demo\",\"device\":\"ci\"}" "$api/auth/login"
+          }
+          keys() {
+            [ "$(login "$1")" = 200 ]
+            token=$(jq -r .token "$OB_TRY_DIR/login.json")
+            ws=$(jq -r '.workspaces[0].id' "$OB_TRY_DIR/login.json")
+            curl -fsS -H "authorization: Bearer $token" "$api/workspaces/$ws/snapshot" |
+              jq -r '[.projects[].key] | sort | join(",")'
+          }
+          [ "$(keys maya@acme.test)" = "BLOG,HOME,JP,OB,WEB" ]
+          [ "$(keys rami@contractor.test)" = WEB ]
+          [ "$(keys noura@client.test)" = HOME ]
+          [ "$(keys jonas@acme.test)" = "BLOG,HOME,JP,OB" ]
+          [ "$(login tom@acme.test)" = 403 ]
+          # Arabic search on Homebrew's Postgres (en_US.UTF-8)
+          login maya@acme.test >/dev/null
+          token=$(jq -r .token "$OB_TRY_DIR/login.json")
+          ws=$(jq -r '.workspaces[0].id' "$OB_TRY_DIR/login.json")
+          found=$(curl -fsS -G -H "authorization: Bearer $token" --data-urlencode "q=ترجمة" "$api/workspaces/$ws/search" |
+            jq -r '[.tasks[].number] | join(",")')
+          [ "$found" = 14 ]
+      - name: Stop, start again with the data kept, reset
+        run: |
+          scripts/try.sh stop
+          if curl -fs http://127.0.0.1:8787/readyz; then exit 1; fi
+          OB_TRY_SKIP_BUILD=1 OB_TRY_NO_APP=1 scripts/try.sh | tee "$OB_TRY_DIR/again.txt"
+          grep -q "Filling" "$OB_TRY_DIR/again.txt" && exit 1
+          grep -q "maya@acme.test" "$OB_TRY_DIR/again.txt"
+          cp "$OB_TRY_DIR"/*.log "$OB_TRY_DIR"/*.txt "$OUT/"
+          scripts/try.sh reset
+          test ! -e "$OB_TRY_DIR"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: try-macOS
+          path: |
+            try-out
+            try-data/*.log
+          if-no-files-found: ignore

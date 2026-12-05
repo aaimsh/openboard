@@ -15,3 +15,12 @@ tokio.workspace = true
 reqwest.workspace = true
 tokio-tungstenite.workspace = true
 futures-util.workspace = true
+chrono = { workspace = true, optional = true }
+
+[features]
+# The prototype's demo workspace (`demo` module, `examples/demo.rs`), for `scripts/try.sh`.
+demo = ["dep:chrono"]
+
+[[example]]
+name = "demo"
+required-features = ["demo"]

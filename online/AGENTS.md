@@ -25,6 +25,10 @@ cargo test --locked --workspace --exclude ob-app
 cargo test --locked -p ob-app            # needs scripts/gpui-deps.sh on Linux
 ```
 
+To use the app by hand: `scripts/try.sh` starts a database and server of its own with the
+prototype's demo workspace and opens the app (`docs/try.md`). The demo is made through the API by
+`crates/ob-sdk/src/demo.rs`; add each milestone's data there (chat in M4, docs in M5).
+
 Every server test gets a database of its own, cloned from a migrated template (`ob_server::testing`).
 
 ## Rules

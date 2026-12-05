@@ -44,6 +44,12 @@ opt-level = 1
 codegen-units = 1
 lto = "thin"
 
+# For scripts/try.sh: optimized, but quicker to build than release.
+[profile.try]
+inherits = "release"
+codegen-units = 16
+lto = false
+
 # gpui-bidi 0.1.2 (MIT) with OpenBoard's patches; see vendor/README.md.
 [patch.crates-io]
 gpui-bidi = { path = "vendor/gpui-bidi" }

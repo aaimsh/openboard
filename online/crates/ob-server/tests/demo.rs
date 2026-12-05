@@ -1,0 +1,313 @@
+//! The demo workspace `scripts/try.sh` makes (`ob_sdk::demo`): the requirements prototype's people,
+//! access, assignees, Arabic tasks and pins, made through the API. The expected values are copied
+//! from the prototype (`prototype/data.js`), not from the demo's own tables.
+mod common;
+
+use std::collections::BTreeSet;
+
+use chrono::NaiveDate;
+use common::TestServer;
+use ob_sdk::demo::{self, Filled, PASSWORD};
+use ob_sdk::{Client, SdkError};
+use ob_shared::model::{Priority, ProjectRole, TaskKind, Visibility, WorkspaceRole};
+use ob_shared::records::{Snapshot, TaskRecord};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+const SAMPLE: &str = include_str!("../../../../samples/sample-data.json");
+
+fn day(s: &str) -> NaiveDate {
+    s.parse().unwrap()
+}
+
+struct Seen {
+    client: Client,
+    ws: Uuid,
+    s: Snapshot,
+}
+
+impl Seen {
+    async fn sign_in(server: &TestServer, email: &str) -> Seen {
+        let anon = Client::new(&server.base);
+        let signed = anon.login(email, PASSWORD, "demo test").await.unwrap_or_else(|e| panic!("{email}: {e}"));
+        let client = anon.with_token(signed.token);
+        let ws = signed.workspaces[0].id;
+        let s = client.get(&format!("/workspaces/{ws}/snapshot")).await.unwrap();
+        Seen { client, ws, s }
+    }
+
+    fn keys(&self) -> Vec<&str> {
+        let mut keys: Vec<&str> = self.s.projects.values().map(|p| p.key.as_str()).collect();
+        keys.sort();
+        keys
+    }
+
+    fn project(&self, key: &str) -> Uuid {
+        self.s.projects.values().find(|p| p.key == key).unwrap_or_else(|| panic!("no {key}")).id
+    }
+
+    fn task(&self, reference: &str) -> &TaskRecord {
+        let (key, number) = reference.split_once('-').unwrap();
+        let project = self.project(key);
+        let number: i64 = number.parse().unwrap();
+        self.s.tasks.values().find(|t| t.project_id == project && t.number == number).unwrap()
+    }
+
+    fn reference(&self, t: &TaskRecord) -> String {
+        format!("{}-{}", self.s.projects[&t.project_id].key, t.number)
+    }
+
+    fn person(&self, id: Option<Uuid>) -> Option<&str> {
+        id.map(|id| self.s.people[&id].name.as_str())
+    }
+
+    fn lane(&self, t: &TaskRecord) -> &str {
+        &self.s.lanes[&t.lane_id].name
+    }
+
+    fn labels(&self, t: &TaskRecord) -> Vec<&str> {
+        t.label_ids.iter().map(|l| self.s.labels[l].name.as_str()).collect()
+    }
+
+    /// The task's place in its lane, from the top, counting tasks that aren't archived.
+    fn place(&self, t: &TaskRecord) -> usize {
+        let mut lane: Vec<&TaskRecord> =
+            self.s.tasks.values().filter(|x| x.lane_id == t.lane_id && x.archived_at.is_none()).collect();
+        lane.sort_by(|a, b| a.position.cmp(&b.position));
+        lane.iter().position(|x| x.id == t.id).unwrap()
+    }
+
+    fn lane_len(&self, t: &TaskRecord) -> usize {
+        self.s.tasks.values().filter(|x| x.lane_id == t.lane_id && x.archived_at.is_none()).count()
+    }
+
+    async fn search(&self, q: &str) -> Vec<String> {
+        let path = format!("/workspaces/{}/search?q={}", self.ws, urlencode(q));
+        let found: Value = self.client.get(&path).await.unwrap();
+        found["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                let project: Uuid = t["project_id"].as_str().unwrap().parse().unwrap();
+                format!("{}-{}", self.s.projects[&project].key, t["number"])
+            })
+            .collect()
+    }
+}
+
+fn urlencode(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+#[tokio::test]
+async fn the_demo_workspace_is_the_prototypes() {
+    let server = TestServer::start().await;
+    // A month after the prototype's today, so the due dates must move.
+    let today = day("2027-01-10");
+    let filled = demo::fill(&server.base, &server.setup_token, SAMPLE, today).await.unwrap();
+    assert_eq!(filled, Filled::Made);
+
+    let maya = Seen::sign_in(&server, "maya@acme.test").await;
+    assert_eq!(maya.s.workspace.name, "Acme Studio");
+
+    // People, as in the prototype: every role, a deactivated member, an Arabic name.
+    let mut people: Vec<(String, String, WorkspaceRole, String, bool)> = maya
+        .s
+        .people
+        .values()
+        .map(|p| (p.name.clone(), p.email.clone(), p.role, p.color.clone(), p.deactivated))
+        .collect();
+    people.sort_by(|a, b| a.1.cmp(&b.1));
+    let expected = [
+        ("Jonas Weber", "jonas@acme.test", WorkspaceRole::Member, "#e8590c", false),
+        ("Lina Saleh", "lina@acme.test", WorkspaceRole::Member, "#0ca678", false),
+        ("Maya Chen", "maya@acme.test", WorkspaceRole::Owner, "#7048e8", false),
+        ("نورة العتيبي", "noura@client.test", WorkspaceRole::Guest, "#5c940d", false),
+        ("Omar Haddad", "omar@acme.test", WorkspaceRole::Admin, "#1c7ed6", false),
+        ("Rami Kassem", "rami@contractor.test", WorkspaceRole::Guest, "#c2255c", false),
+        ("Tom Price", "tom@acme.test", WorkspaceRole::Member, "#868e96", true),
+    ];
+    let expected: Vec<(String, String, WorkspaceRole, String, bool)> =
+        expected.iter().map(|(n, e, r, c, d)| (n.to_string(), e.to_string(), *r, c.to_string(), *d)).collect();
+    assert_eq!(people, expected);
+
+    // The sample's five projects and 56 tasks, plus the prototype's three.
+    assert_eq!(maya.keys(), ["BLOG", "HOME", "JP", "OB", "WEB"]);
+    assert_eq!(maya.s.tasks.len(), 59);
+    let visibility = |key: &str| maya.s.projects[&maya.project(key)].visibility;
+    assert_eq!(visibility("WEB"), Visibility::Private);
+    assert_eq!(visibility("HOME"), Visibility::Private);
+    for key in ["OB", "JP", "BLOG"] {
+        assert_eq!(visibility(key), Visibility::Open, "{key}");
+    }
+    assert!(maya.s.projects[&maya.project("BLOG")].archived_at.is_some());
+
+    // Project members, as the prototype's table.
+    let mut members: Vec<(String, String, ProjectRole)> = maya
+        .s
+        .project_members
+        .iter()
+        .map(|m| (maya.s.projects[&m.project_id].key.clone(), maya.s.people[&m.user_id].name.clone(), m.role))
+        .collect();
+    members.sort();
+    let expected = [
+        ("HOME", "Jonas Weber", ProjectRole::Manager),
+        ("HOME", "نورة العتيبي", ProjectRole::Viewer),
+        ("JP", "Lina Saleh", ProjectRole::Viewer),
+        ("OB", "Jonas Weber", ProjectRole::Manager),
+        ("OB", "Lina Saleh", ProjectRole::Editor),
+        ("OB", "Tom Price", ProjectRole::Editor),
+        ("WEB", "Lina Saleh", ProjectRole::Manager),
+        ("WEB", "Rami Kassem", ProjectRole::Editor),
+    ];
+    let expected: Vec<(String, String, ProjectRole)> =
+        expected.iter().map(|(k, n, r)| (k.to_string(), n.to_string(), *r)).collect();
+    assert_eq!(members, expected);
+
+    // Assignees: the prototype's rotation, and nothing left with Tom.
+    let assignee = |r: &str| maya.person(maya.task(r).assignee_id);
+    assert_eq!(assignee("OB-1"), Some("Jonas Weber"));
+    assert_eq!(assignee("OB-12"), Some("Omar Haddad"));
+    assert_eq!(assignee("OB-16"), Some("Maya Chen"));
+    assert_eq!(assignee("OB-22"), Some("Lina Saleh"));
+    assert_eq!(assignee("WEB-9"), Some("Rami Kassem"));
+    assert_eq!(assignee("WEB-4"), Some("Maya Chen"));
+    assert_eq!(assignee("HOME-4"), Some("Jonas Weber"));
+    assert_eq!(assignee("JP-7"), Some("Omar Haddad"));
+    for r in ["OB-4", "OB-14", "OB-15", "OB-20", "WEB-8", "HOME-9", "JP-3", "BLOG-1"] {
+        assert_eq!(assignee(r), None, "{r}");
+    }
+    let assigned = maya.s.tasks.values().filter(|t| t.assignee_id.is_some()).count();
+    assert_eq!((assigned, 59 - assigned), (42, 17));
+
+    // Due dates keep their distance from today: the prototype showed OB-7 due on its today
+    // (2026-12-05) and WEB-9 the day after.
+    assert_eq!(maya.task("OB-7").due_date, Some(today));
+    assert_eq!(maya.task("WEB-9").due_date, Some(day("2027-01-11")));
+    assert_eq!(maya.task("HOME-6").due_date, Some(day("2027-01-09")));
+    assert_eq!(maya.task("OB-1").due_date, None);
+
+    // The prototype's Arabic and mixed tasks, made by the people it names.
+    let web14 = maya.task("WEB-14");
+    assert_eq!(web14.title, "ترجمة صفحة «من نحن» إلى العربية");
+    assert!(web14.notes.starts_with("نحتاج نسخة عربية من صفحة **من نحن** قبل الإطلاق."));
+    assert!(web14.notes.ends_with("The English source is final; only the Arabic copy is open."));
+    assert_eq!(maya.person(web14.created_by), Some("Lina Saleh"));
+    assert_eq!(maya.person(web14.assignee_id), Some("Rami Kassem"));
+    assert_eq!((web14.kind, web14.priority), (TaskKind::Task, Priority::High));
+    assert_eq!(web14.due_date, Some(day("2027-01-14")));
+    assert_eq!((maya.lane(web14), maya.place(web14)), ("In Progress", 0));
+    assert_eq!(maya.labels(web14), ["Content"]);
+
+    let web15 = maya.task("WEB-15");
+    assert_eq!(web15.title, "إصلاح رابط WEB-12 في https://example.com/ar قبل ٢٠ ديسمبر");
+    assert_eq!(maya.person(web15.created_by), Some("Rami Kassem"));
+    assert_eq!(maya.person(web15.assignee_id), Some("Lina Saleh"));
+    assert_eq!((web15.kind, web15.priority), (TaskKind::Bug, Priority::Medium));
+    assert_eq!(web15.due_date, Some(day("2027-01-25")));
+    assert_eq!((maya.lane(web15), maya.place(web15)), ("To Do", 0));
+    assert_eq!(maya.labels(web15), ["Bug"]);
+
+    let home13 = maya.task("HOME-13");
+    assert_eq!(home13.title, "Order the زليج tiles for the bathroom wall");
+    assert_eq!(maya.person(home13.created_by), Some("Jonas Weber"));
+    assert_eq!(maya.person(home13.assignee_id), Some("Jonas Weber"));
+    assert_eq!((home13.kind, home13.priority), (TaskKind::Task, Priority::Low));
+    assert_eq!(home13.due_date, Some(day("2027-01-17")));
+    assert_eq!(maya.lane(home13), "To Do");
+    assert_eq!(maya.place(home13), maya.lane_len(home13) - 1, "last in its lane");
+
+    // Pins are each person's own: Maya's come from the sample file, Rami pinned WEB-14.
+    let pins = |seen: &Seen| -> BTreeSet<String> {
+        seen.s
+            .pins
+            .values()
+            .map(|p| match seen.s.tasks.get(&p.item_id) {
+                Some(t) => seen.reference(t),
+                None => format!("module {}", seen.s.modules[&p.item_id].name),
+            })
+            .collect()
+    };
+    assert_eq!(pins(&maya), BTreeSet::from(["OB-1".to_string(), "module Board".to_string()]));
+
+    // What each person sees and may do.
+    let rami = Seen::sign_in(&server, "rami@contractor.test").await;
+    assert_eq!(rami.keys(), ["WEB"]);
+    assert_eq!(pins(&rami), BTreeSet::from(["WEB-14".to_string()]));
+    let moved: Result<Value, SdkError> =
+        rami.client.patch(&format!("/tasks/{}", rami.task("WEB-10").id), &json!({ "priority": "high" })).await;
+    assert!(moved.is_ok(), "a guest editor edits: {moved:?}");
+
+    let noura = Seen::sign_in(&server, "noura@client.test").await;
+    assert_eq!(noura.keys(), ["HOME"]);
+    let refused: Result<Value, SdkError> =
+        noura.client.patch(&format!("/tasks/{}", noura.task("HOME-13").id), &json!({ "priority": "high" })).await;
+    assert_eq!(refused.unwrap_err().status(), Some(403), "a guest viewer only reads");
+
+    let jonas = Seen::sign_in(&server, "jonas@acme.test").await;
+    assert_eq!(jonas.keys(), ["BLOG", "HOME", "JP", "OB"], "WEB is private");
+    let lina = Seen::sign_in(&server, "lina@acme.test").await;
+    assert_eq!(lina.keys(), ["BLOG", "JP", "OB", "WEB"], "HOME is private");
+    let refused: Result<Value, SdkError> =
+        lina.client.patch(&format!("/tasks/{}", lina.task("JP-3").id), &json!({ "priority": "high" })).await;
+    assert_eq!(refused.unwrap_err().status(), Some(403), "a viewer row lowers an open project");
+    let omar = Seen::sign_in(&server, "omar@acme.test").await;
+    assert_eq!(omar.keys(), maya.keys(), "an admin sees every project");
+
+    let tom = Client::new(&server.base).login("tom@acme.test", PASSWORD, "demo test").await;
+    assert_eq!(tom.unwrap_err().status(), Some(403), "Tom is deactivated");
+
+    // Search finds Arabic words, only in what the person can see.
+    assert_eq!(maya.search("ترجمة").await, ["WEB-14"]);
+    assert_eq!(rami.search("ترجمة").await, ["WEB-14"]);
+    assert!(noura.search("ترجمة").await.is_empty());
+    assert_eq!(noura.search("زليج").await, ["HOME-13"]);
+
+    // Each person joined by an invite (Omar invited the guests), and one is still unused: Omar's,
+    // for a guest.
+    let invites: Value = maya.client.get(&format!("/workspaces/{}/invites", maya.ws)).await.unwrap();
+    let by = |i: &Value| maya.person(i["created_by"].as_str().map(|id| id.parse().unwrap())).unwrap().to_string();
+    let mut used: Vec<(String, String)> = invites
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["uses"] == 1)
+        .map(|i| (i["role"].as_str().unwrap().to_string(), by(i)))
+        .collect();
+    used.sort();
+    let expected = [
+        ("admin", "Maya Chen"),
+        ("guest", "Omar Haddad"),
+        ("guest", "Omar Haddad"),
+        ("member", "Maya Chen"),
+        ("member", "Maya Chen"),
+        ("member", "Maya Chen"),
+    ];
+    assert_eq!(used, expected.map(|(r, b)| (r.to_string(), b.to_string())));
+    let pending: Vec<&Value> = invites.as_array().unwrap().iter().filter(|i| i["uses"] == 0).collect();
+    assert_eq!(pending.len(), 1, "{invites}");
+    assert_eq!((pending[0]["role"].as_str(), by(pending[0]).as_str()), (Some("guest"), "Omar Haddad"));
+
+    // A second run leaves a set-up server alone.
+    let again = demo::fill(&server.base, &server.setup_token, SAMPLE, today).await.unwrap();
+    assert_eq!(again, Filled::AlreadySetUp);
+    let after: Snapshot = maya.client.get(&format!("/workspaces/{}/snapshot", maya.ws)).await.unwrap();
+    assert_eq!(after.tasks.len(), 59);
+    assert_eq!(after.people.len(), 7);
+}
+
+#[tokio::test]
+async fn due_dates_move_with_the_day_the_demo_is_made() {
+    // On the prototype's own today, its dates come back as they were.
+    let server = TestServer::start().await;
+    demo::fill(&server.base, &server.setup_token, SAMPLE, day("2026-12-05")).await.unwrap();
+    let maya = Seen::sign_in(&server, "maya@acme.test").await;
+    let due = |r: &str| maya.task(r).due_date;
+    assert_eq!(due("OB-7"), Some(day("2026-12-05")));
+    assert_eq!(due("HOME-4"), Some(day("2026-12-09")));
+    assert_eq!(due("WEB-3"), Some(day("2026-12-20")));
+    assert_eq!(due("WEB-14"), Some(day("2026-12-09")));
+    assert_eq!(due("WEB-15"), Some(day("2026-12-20")));
+    assert_eq!(due("HOME-13"), Some(day("2026-12-12")));
+}
