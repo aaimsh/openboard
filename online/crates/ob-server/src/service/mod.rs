@@ -6,6 +6,7 @@ pub mod projects;
 pub mod search;
 pub mod structure;
 pub mod tasks;
+pub mod workspace;
 
 use axum::Router;
 use axum::routing::{delete, get, post};
@@ -19,6 +20,9 @@ pub fn routes(api: Router<AppState>) -> Router<AppState> {
         .route("/workspaces/{ws}/tasks/by-ref/{reference}", get(tasks::by_ref))
         .route("/workspaces/{ws}/pins", post(tasks::pin))
         .route("/workspaces/{ws}/search", get(search::search))
+        .route("/workspaces/{ws}", get(workspace::get).patch(workspace::update))
+        .route("/workspaces/{ws}/snapshot", get(workspace::snapshot))
+        .route("/workspaces/{ws}/audit", get(workspace::audit_log))
         .route("/workspaces/{ws}/events", get(crate::realtime::ws::events))
         .route("/workspaces/{ws}/ws", get(crate::realtime::ws::connect))
         .route("/projects/{id}", get(projects::get).patch(projects::update).delete(projects::delete))
