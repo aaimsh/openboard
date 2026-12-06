@@ -391,13 +391,16 @@ with a test before the code that needs it:
   with `ob` inside (`Contents/Helpers/ob`), in a DMG; signed ad hoc (no Apple Developer ID here).
   Windows: an installer for one person (no administrator; Start menu entry, `ob` on the person's
   PATH, uninstall) and a zip; not signed. Both have the app icon: the prototype's mark (an "O" on
-  its violet to pink square). `ob` alone for macOS, Windows and Linux. The token dialog shows
-  where this app's `ob` is.
+  its violet to pink square); on macOS the square sits on Apple's grid with Apple's continuous
+  corners and no shadow, since macOS 26 puts other icons in a gray box (the Mac app found this).
+  `ob` alone for macOS, Windows and Linux (x86_64 and arm64). The token dialog shows where this
+  app's `ob` is. `online/packaging/README.md` says how to build each one by hand.
 - **Release.** `.github/workflows/online-release.yml` on a tag `online-v<version>` (the version in
   `online/Cargo.toml`): the Online checks first, then the packages, the server image
-  (`ghcr.io/<owner>/openboard-online-server:<version>` and `latest`), and a GitHub release with
-  them. Run by hand (or when packaging files change) it builds everything and keeps it as the
-  run's artifacts, without a release.
+  (`ghcr.io/<owner>/openboard-online-server:<version>` and `latest`, for amd64 and arm64), and a
+  GitHub release with them and their SHA-256 checksums. Run by hand (or when packaging files
+  change) it builds and checks everything and keeps it as the run's artifacts, without a release
+  or an image pushed.
 
 | Step | What | Tests |
 |---|---|---|
@@ -405,5 +408,5 @@ with a test before the code that needs it:
 | 7.2 | `ob` and its MCP server | `ob-cli` unit tests (the Mac app's command-line and MCP tests, the sign-in file); `ob-cli/tests/agent.rs` (the Mac app's tool tests against a server, plus tokens, guests, assignees); `ob-cli/tests/command.rs` (the `ob` binary: login, errors, MCP over stdio) |
 | 7.3 | App: API Tokens on Account and the token dialog; Quit, Sign Out and closing the window save first | `tests/people_screens.rs`; `tests/docs_screens.rs`; unit tests in `ob-client` and `state::ui`; `tests/guest_flow.rs` (a token made in the app works as its person through the API until revoked; Quit and the close button save a page first, against a real server) |
 | 7.4 | Docker Compose, backups and restore | CI job `compose` (also run here) |
-| 7.5 | App icon, macOS and Windows packages, release workflow | CI job `packages` (dry run: each package is built and opened) |
+| 7.5 | App icon, macOS and Windows packages, release workflow | `packaging/macos/check.sh` and `packaging/windows/check.ps1` in `online-release.yml` (dry run: each package is built, installed and opened; the installer also uninstalled) |
 | 7.6 | Hand run (an agent through `ob mcp` on the demo); `docs/self-hosting.md`; `try.md` "What to try (M7)"; report | |

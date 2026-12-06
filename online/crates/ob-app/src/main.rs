@@ -1,3 +1,6 @@
+// A windowed program on Windows: no console window behind it (debug builds keep one for logs).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use gpui_kit::{AppContext, Bounds, QuitMode, WindowBounds, WindowOptions, px, size};
 use ob_app::app::OpenBoard;
 use ob_app::views::actions::{self, Quit};

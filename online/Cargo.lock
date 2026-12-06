@@ -5007,6 +5007,7 @@ name = "ob-app"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "embed-resource",
  "emojis",
  "futures-channel",
  "futures-util",

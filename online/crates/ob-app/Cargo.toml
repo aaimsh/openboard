@@ -25,6 +25,10 @@ serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
 
+# The icon and version in the Windows executable (build.rs); GPUI already builds it for its manifest.
+[build-dependencies]
+embed-resource = "=3.0.12"
+
 [dev-dependencies]
 ob-client = { workspace = true, features = ["fixtures"] }
 futures-util.workspace = true
