@@ -18,22 +18,10 @@ pub struct Prefs {
     pub workspace: Option<Uuid>,
 }
 
-/// The folder for the app's own files: `OB_APP_DIR` if set, else the platform's place.
+/// The folder for the app's own files: `OB_APP_DIR` if set, else the platform's place. The same
+/// folder `ob` keeps its sign-in in ([`ob_client::place::app_dir`]).
 pub fn dir() -> Option<PathBuf> {
-    if let Some(d) = std::env::var_os("OB_APP_DIR") {
-        return Some(d.into());
-    }
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    if cfg!(target_os = "macos") {
-        home.map(|h| h.join("Library/Application Support/OpenBoard Online"))
-    } else if cfg!(target_os = "windows") {
-        std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("OpenBoard Online"))
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| home.map(|h| h.join(".config")))
-            .map(|d| d.join("openboard-online"))
-    }
+    ob_client::place::app_dir()
 }
 
 impl Prefs {

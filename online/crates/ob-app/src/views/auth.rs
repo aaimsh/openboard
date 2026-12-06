@@ -66,11 +66,8 @@ pub fn message(e: &SdkError, server: &str) -> String {
     }
 }
 
-/// The server address as typed, with `https://` when no scheme was given.
-pub fn normalized_server(typed: &str) -> String {
-    let s = typed.trim().trim_end_matches('/');
-    if s.contains("://") { s.to_string() } else { format!("https://{s}") }
-}
+/// The server address as typed, with `https://` when no scheme was given (as `ob login` takes it).
+pub use ob_client::place::normalized_server;
 
 impl AuthView {
     pub fn new(server: String, email: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
