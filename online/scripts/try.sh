@@ -132,7 +132,8 @@ build() {
     (cd "$ONLINE" && rustup toolchain install) ||
       die "Couldn't install the Rust version online/rust-toolchain.toml names."
   fi
-  local what=(--bin ob-server --example demo) packages=(-p ob-server -p ob-sdk)
+  # `ob` too: the app's API token dialog shows where it is (beside the app).
+  local what=(--bin ob-server --example demo --bin ob) packages=(-p ob-server -p ob-sdk -p ob-cli)
   if [ "${OB_TRY_NO_APP:-}" != 1 ]; then
     what+=(--bin openboard-online)
     packages+=(-p ob-app)

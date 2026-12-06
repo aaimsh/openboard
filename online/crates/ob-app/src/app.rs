@@ -1,9 +1,14 @@
 //! The window's root: the sign-in screens until a session exists, then the shell. A saved token
 //! is tried first; if the server says it's no longer good, the sign-in screen comes back. So it
-//! does when the live session's token stops working (signed out elsewhere, deactivated).
+//! does when the live session's token stops working (signed out elsewhere, deactivated). Quit,
+//! Sign Out and the window's close button go through the shell, which saves what is being typed
+//! first and says when the app can go.
 use std::path::PathBuf;
 
-use gpui_kit::{AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Window, div};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext, Context, Entity, Global, IntoElement, ParentElement, Render, Styled,
+    Subscription, WeakEntity, Window, div,
+};
 use ob_client::store::Conn;
 use ob_sdk::auth::WorkspaceRef;
 use ob_sdk::{Client, SdkError};
@@ -12,10 +17,11 @@ use uuid::Uuid;
 use crate::net::{live, runtime};
 use crate::state::prefs::{self, Prefs};
 use crate::state::settings::Settings;
+use crate::state::ui::Leave;
 use crate::state::ui::Ui;
 use crate::text::label;
 use crate::views::auth::{AuthView, Authenticated};
-use crate::views::shell::{Shell, SignOutRequested};
+use crate::views::shell::Shell;
 use crate::views::style;
 
 pub enum Screen {
@@ -39,7 +45,36 @@ pub struct OpenBoard {
     _sub: Option<Subscription>,
     /// Watches the live session for a token that stopped working.
     _watch: Option<Subscription>,
+    /// The shell has saved everything after the close button: the window goes on its next frame.
+    closing: bool,
 }
+
+/// The app's windows, so Quit from the menu reaches each one even when none is active (the
+/// shell's own handler hears it only through the focused window).
+#[derive(Default)]
+struct Boards(Vec<(AnyWindowHandle, WeakEntity<OpenBoard>)>);
+
+impl Global for Boards {}
+
+/// Quit, from the menu or its shortcut when no window took it: a signed-in window saves first and
+/// quits the app once its last changes have reached the server (or the person says to go
+/// anyway); with none, the app quits now.
+pub fn quit(cx: &mut App) {
+    let boards = cx.try_global::<Boards>().map(|b| b.0.clone()).unwrap_or_default();
+    let mut saving = false;
+    for (handle, board) in boards {
+        saving |= handle
+            .update(cx, |_, window, cx| board.update(cx, |b, cx| b.quit_here(window, cx)).unwrap_or(false))
+            .unwrap_or(false);
+    }
+    if !saving {
+        cx.quit();
+    }
+}
+
+/// How long an app quitting without asking (the Dock's Quit, the computer shutting down) gives
+/// what was typed to leave for the server: GPUI waits at most 200 ms for it.
+const QUIT_GRACE: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// What the sign-in screen says when the server ended the session.
 pub const SIGNED_OUT: &str =
@@ -83,7 +118,29 @@ impl OpenBoard {
             notice: None,
             _sub: None,
             _watch: None,
+            closing: false,
         };
+        let me = cx.entity().downgrade();
+        cx.default_global::<Boards>().0.push((window.window_handle(), me.clone()));
+        // The close button saves first, like Quit: the shell says whether the window can go now.
+        window.on_window_should_close(cx, move |window, cx| {
+            me.update(cx, |this, cx| this.should_close(window, cx)).unwrap_or(true)
+        });
+        // Quitting without the app's own Quit (the Dock, logging out of the computer): what was
+        // typed is sent at once; there is no time to wait for its answer.
+        cx.on_app_quit(|this, cx| {
+            let saved = match &this.screen {
+                Screen::Shell(shell) => shell.update(cx, |sh, cx| sh.flush(cx)),
+                _ => true,
+            };
+            let grace = cx.background_executor().timer(QUIT_GRACE);
+            async move {
+                if !saved {
+                    grace.await;
+                }
+            }
+        })
+        .detach();
         match this.prefs.token.clone() {
             Some(token) if !this.prefs.server.is_empty() => {
                 let client = Client::new(this.prefs.server.clone()).with_token(token);
@@ -161,7 +218,14 @@ impl OpenBoard {
             }
         }));
         let shell = cx.new(|cx| Shell::new(ui, Some(client.clone()), cx));
-        self._sub = Some(cx.subscribe(&shell, |this, _, _: &SignOutRequested, cx| this.sign_out(cx)));
+        self._sub = Some(cx.subscribe(&shell, |this, _, why: &Leave, cx| match why {
+            Leave::Quit => cx.quit(),
+            Leave::SignOut => this.sign_out(cx),
+            Leave::Close => {
+                this.closing = true;
+                cx.notify();
+            }
+        }));
         self.client = Some(client);
         self.screen = Screen::Shell(shell);
         cx.notify();
@@ -173,6 +237,29 @@ impl OpenBoard {
             runtime::spawn(cx, async move { client.logout().await }, |_, _| {});
         }
         self.signed_out(cx);
+    }
+
+    /// Quit reached this window from the app: the signed-in shell takes it (it quits the app once
+    /// everything has reached the server). Returns whether it did.
+    fn quit_here(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match &self.screen {
+            Screen::Shell(shell) => {
+                shell.clone().update(cx, |sh, cx| sh.leave(Leave::Quit, window, cx));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The window's close button: the shell saves first and says whether the window can go now;
+    /// if not, it goes once everything has reached the server.
+    fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match &self.screen {
+            Screen::Shell(shell) if !self.closing => {
+                shell.clone().update(cx, |sh, cx| sh.leave(Leave::Close, window, cx))
+            }
+            _ => true,
+        }
     }
 
     fn signed_out(&mut self, cx: &mut Context<Self>) {
@@ -194,6 +281,9 @@ impl OpenBoard {
 
 impl Render for OpenBoard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.closing {
+            window.remove_window();
+        }
         if self.needs_auth {
             self.needs_auth = false;
             self.show_auth(window, cx);

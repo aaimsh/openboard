@@ -2,6 +2,7 @@
 mod chat_tests;
 mod docs_tests;
 mod m6_tests;
+mod m7_tests;
 mod members_tests;
 mod place_tests;
 mod query_tests;

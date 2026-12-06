@@ -190,6 +190,14 @@ impl Store {
         self.pending.len()
     }
 
+    /// Everything this person changed has reached the server: every change has its answer (one
+    /// the server took is saved even before its event comes; a refused one was taken back and the
+    /// person told), and no page has typed text waiting to be saved. Quit, Sign Out and closing
+    /// the window wait for this.
+    pub fn all_saved(&self) -> bool {
+        self.pending.iter().all(|p| p.acked_at.is_some()) && self.docs.editing.values().all(pages::Editing::saved)
+    }
+
     pub fn take_notices(&mut self) -> Vec<Notice> {
         std::mem::take(&mut self.notices)
     }

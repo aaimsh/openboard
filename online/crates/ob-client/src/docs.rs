@@ -230,6 +230,11 @@ impl Editing {
         self.text != self.saved
     }
 
+    /// Everything typed is saved: nothing new, and no save on its way.
+    pub fn saved(&self) -> bool {
+        !self.dirty() && self.saving.is_none()
+    }
+
     pub fn state(&self, live: bool) -> SaveState {
         if self.dirty() || self.saving.is_some() {
             if live { SaveState::Saving } else { SaveState::Waiting }
@@ -301,22 +306,24 @@ impl Store {
     pub fn start_editing(&mut self, doc: Uuid, now: DateTime<Utc>) -> bool {
         let Some(shown) = self.shown() else { return false };
         let Some(d) = shown.docs.get(&doc) else { return false };
-        if self.conn() != &Conn::Live
-            || level(shown, d) < Level::Edit
-            || editor(shown, doc, now).is_some_and(|u| u != shown.me)
-        {
+        if level(shown, d) < Level::Edit || editor(shown, doc, now).is_some_and(|u| u != shown.me) {
             return false;
         }
         let editing = Editing::new(d, self.docs.runs + 1);
-        match self.docs.editing.get_mut(&doc) {
-            // Back to a page being left: its typed text is still here.
-            Some(e) if !e.held => e.leaving = false,
-            Some(_) => {}
-            None => {
-                self.docs.runs += 1;
-                self.docs.editing.insert(doc, editing);
+        // Back to a page being left (offline too: the person stayed rather than quit): its typed
+        // text is still here.
+        if let Some(e) = self.docs.editing.get_mut(&doc) {
+            if !e.held {
+                e.leaving = false;
             }
+            self.revision += 1;
+            return true;
         }
+        if self.conn() != &Conn::Live {
+            return false;
+        }
+        self.docs.runs += 1;
+        self.docs.editing.insert(doc, editing);
         self.revision += 1;
         true
     }
@@ -342,6 +349,13 @@ impl Store {
         e.leaving = true;
         self.revision += 1;
         self.step_doc(doc, now)
+    }
+
+    /// Saves what is typed in every page now, without waiting for the pause, and lets each page
+    /// go once saved (quitting, signing out, closing the window).
+    pub fn save_all_now(&mut self, now: DateTime<Utc>) -> Vec<Cmd> {
+        let docs: Vec<Uuid> = self.docs.editing.keys().copied().collect();
+        docs.into_iter().flat_map(|doc| self.stop_editing(doc, now)).collect()
     }
 
     /// Settles a conflict the person was shown (see [`Notice::DocConflict`]).

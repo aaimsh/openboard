@@ -4,6 +4,9 @@
 //! second project and removes her again, and Noura's window follows each change at once.
 //! Deactivating Noura sends her window back to the sign-in screen; a reset link lets her back in.
 //!
+//! M7: an API token Maya makes in her window works as her through the API (what `ob` uses) and
+//! stops once she revokes it; closing her window while she types in a page saves the page first.
+//!
 //! Needs Postgres for the server (`DATABASE_URL`, from `eval "$(scripts/pg-dev.sh start)"`), so it
 //! is ignored by default: `cargo test -p ob-app --test guest_flow -- --ignored`. Linux only, where
 //! the server is a dev-dependency; CI runs it in the `e2e` job.
@@ -20,10 +23,11 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, ElementId, Entity, TestAppContext, Window, px, size, test::TestWindowExt,
 };
 use ob_app::app::{OpenBoard, Screen, device_label};
-use ob_app::state::overlay::Overlay;
+use ob_app::state::overlay::{Overlay, Secret};
 use ob_app::state::ui::Ui;
 use ob_app::views::actions;
 use ob_app::views::auth::{AuthView, Step};
+use ob_app::views::shell::Shell;
 use ob_client::calls::SessionRow;
 use ob_client::query;
 use ob_client::store::Conn;
@@ -66,7 +70,7 @@ fn eid(s: &str) -> ElementId {
 }
 
 fn computer(cx: &mut TestAppContext, name: &str) -> Computer {
-    let dir = std::env::temp_dir().join(format!("ob-guest-flow-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ob-e2e-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let prefs = dir.clone();
     let (window, app) = open_window(cx, size(px(1400.), px(900.)), move |window, cx| {
@@ -89,12 +93,18 @@ impl Desk {
         }
     }
 
-    /// Runs what is ready and draws a frame in each window.
+    /// Runs what is ready and draws a frame in each window still open.
     fn settle(&mut self) {
         self.cx.run_until_parked();
         for w in [self.maya.window, self.noura.window] {
-            self.cx.update_window(w, |_, w, cx| w.render_frame(cx)).unwrap();
+            let _ = self.cx.update_window(w, |_, w, cx| w.render_frame(cx));
         }
+    }
+
+    /// Whether the window is still open.
+    fn open(&mut self, who: Who) -> bool {
+        let window = self.computer(who).window;
+        self.cx.update_window(window, |_, _, _| ()).is_ok()
     }
 
     fn act(&mut self, who: Who, f: impl FnOnce(&mut Window, &mut App)) {
@@ -164,12 +174,17 @@ impl Desk {
         self.cx.read(|cx| auth.read(cx).reset.as_ref().map(|(_, info)| info.name.clone()))
     }
 
-    fn ui(&mut self, who: Who) -> Option<Entity<Ui>> {
+    fn shell(&mut self, who: Who) -> Option<Entity<Shell>> {
         let app = self.computer(who).app.clone();
         self.cx.read(|cx| match &app.read(cx).screen {
-            Screen::Shell(s) => Some(s.read(cx).ui.clone()),
+            Screen::Shell(s) => Some(s.clone()),
             _ => None,
         })
+    }
+
+    fn ui(&mut self, who: Who) -> Option<Entity<Ui>> {
+        let shell = self.shell(who)?;
+        Some(self.cx.read(|cx| shell.read(cx).ui.clone()))
     }
 
     /// What the window shows of the workspace, once its connection is live.
@@ -213,6 +228,31 @@ impl Desk {
     }
 }
 
+/// Both computers' app windows, on one test app with the app's runtime. `test` keeps each test's
+/// folders apart (tests run at the same time).
+fn desk(test: &str) -> Desk {
+    let mut cx = real_text_cx();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        actions::bind_keys(cx);
+        ob_app::net::runtime::init(cx);
+    });
+    let maya = computer(&mut cx, &format!("{test}-maya"));
+    let noura = computer(&mut cx, &format!("{test}-noura"));
+    Desk { cx, maya, noura }
+}
+
+/// Maya signs in on her computer.
+fn sign_in_maya(d: &mut Desk, base: &str) {
+    d.settle();
+    assert_eq!(d.step(Maya), Some(Step::SignIn), "a new app opens on the sign-in screen");
+    d.type_in(Maya, |a| a.server.clone(), base);
+    d.type_in(Maya, |a| a.email.clone(), "maya@acme.test");
+    d.type_in(Maya, |a| a.password.clone(), MAYA_PASSWORD);
+    d.click(Maya, "auth-submit");
+    d.until("Maya's workspace is live", |d| d.live(Maya).is_some());
+}
+
 async fn project(owner: &Client, ws: Uuid, name: &str, key: &str) -> Uuid {
     let p: Value =
         owner.post(&format!("/workspaces/{ws}/projects"), &json!({ "name": name, "key": key })).await.unwrap();
@@ -244,25 +284,8 @@ fn a_guest_joins_by_link_sees_only_her_projects_and_follows_every_access_change(
         (server, web, doc, task)
     });
     let base = server.base.clone();
-
-    let mut cx = real_text_cx();
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        actions::bind_keys(cx);
-        ob_app::net::runtime::init(cx);
-    });
-    let maya = computer(&mut cx, "maya");
-    let noura = computer(&mut cx, "noura");
-    let mut d = Desk { cx, maya, noura };
-
-    // Maya signs in on her computer.
-    d.settle();
-    assert_eq!(d.step(Maya), Some(Step::SignIn), "a new app opens on the sign-in screen");
-    d.type_in(Maya, |a| a.server.clone(), &base);
-    d.type_in(Maya, |a| a.email.clone(), "maya@acme.test");
-    d.type_in(Maya, |a| a.password.clone(), MAYA_PASSWORD);
-    d.click(Maya, "auth-submit");
-    d.until("Maya's workspace is live", |d| d.live(Maya).is_some());
+    let mut d = desk("guest");
+    sign_in_maya(&mut d, &base);
     assert_eq!(keys(&d.live(Maya).unwrap()), ["DOC", "WEB"]);
 
     // Her session is named after her computer and the app, as the prototype's Account screen shows.
@@ -378,6 +401,123 @@ fn a_guest_joins_by_link_sees_only_her_projects_and_follows_every_access_change(
     d.type_in(Noura, |a| a.password.clone(), "noura's new password");
     d.click(Noura, "auth-submit");
     d.until("Noura is back again", |d| d.live(Noura).is_some());
+
+    for dir in [&d.maya.dir, &d.noura.dir] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    drop(d);
+    drop(server);
+    drop(net);
+}
+
+#[test]
+#[ignore = "needs Postgres (DATABASE_URL); run with --ignored"]
+fn an_api_token_made_in_the_app_acts_as_its_person_and_closing_the_window_saves_the_page_first() {
+    // Maya's workspace: Website with a task, and a page.
+    let net = tokio::runtime::Runtime::new().unwrap();
+    let (server, owner, ws, task, page) = net.block_on(async {
+        let server = TestServer::start().await;
+        let signed = Client::new(&server.base)
+            .setup(&server.setup_token, "Acme", "Maya Owner", "maya@acme.test", MAYA_PASSWORD)
+            .await
+            .unwrap();
+        let owner = Client::new(&server.base).with_token(signed.token);
+        let ws = signed.workspaces[0].id;
+        let web = project(&owner, ws, "Website", "WEB").await;
+        let bundle: Value = owner.get(&format!("/projects/{web}/snapshot")).await.unwrap();
+        let todo = bundle["lanes"].as_array().unwrap().iter().find(|l| l["status"] == "todo").unwrap()["id"].clone();
+        let t: Value = owner
+            .post(&format!("/projects/{web}/tasks"), &json!({ "lane_id": todo, "title": "Fix the header" }))
+            .await
+            .unwrap();
+        let p: Value = owner
+            .post(&format!("/workspaces/{ws}/docs"), &json!({ "title": "Notes", "content": "# Notes" }))
+            .await
+            .unwrap();
+        let id = |v: &Value| -> Uuid { v["id"].as_str().unwrap().parse().unwrap() };
+        (server, owner, ws, id(&t), id(&p))
+    });
+    let base = server.base.clone();
+    let mut d = desk("token");
+    sign_in_maya(&mut d, &base);
+
+    // New API Token… (Ctrl-Alt-T here; Cmd-Option-T on a Mac) opens Account with the dialog.
+    d.press(Maya, "ctrl-alt-t");
+    assert_eq!(d.overlay(Maya), Some(Overlay::NewToken));
+    let shell = d.shell(Maya).unwrap();
+    d.act(Maya, move |w, cx| {
+        let name = shell.read(cx).new_token.as_ref().expect("the dialog").read(cx).name.clone();
+        name.update(cx, |i, cx| i.focus(w, cx));
+        w.input("Claude on my laptop", cx);
+    });
+    d.click(Maya, "token-expires-30");
+    d.click(Maya, "token-create");
+    d.until("the token is made", |d| matches!(d.overlay(Maya), Some(Overlay::TokenReady { .. })));
+    let Some(Overlay::TokenReady { secret: Secret(secret), .. }) = d.overlay(Maya) else { unreachable!() };
+    assert!(secret.starts_with("obo_") && secret.len() == 47, "{} characters", secret.len());
+    d.click(Maya, "token-done");
+    let listed = |d: &mut Desk| {
+        let ui = d.ui(Maya).unwrap();
+        d.cx.read(|cx| ui.read(cx).api_tokens.clone()).unwrap_or_default()
+    };
+    let tokens = listed(&mut d);
+    assert_eq!(tokens.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Claude on my laptop"]);
+    let token = tokens[0].id;
+
+    // An agent with it is Maya, by its name; what it changes shows in her window at once.
+    let agent = Client::new(&base).with_token(secret.clone());
+    let me: Value = net.block_on(agent.get("/me")).unwrap();
+    assert_eq!(
+        (me["user"]["email"].as_str(), me["token"]["name"].as_str()),
+        (Some("maya@acme.test"), Some("Claude on my laptop"))
+    );
+    let _: Value =
+        net.block_on(agent.patch(&format!("/tasks/{task}"), &json!({ "title": "Fix the header (agent)" }))).unwrap();
+    d.until("the agent's change shows in Maya's window", |d| {
+        d.live(Maya).is_some_and(|s| s.tasks.get(&task).is_some_and(|t| t.title == "Fix the header (agent)"))
+    });
+
+    // Revoked in the app, it stops at once.
+    d.click(Maya, &format!("token-revoke-{token}"));
+    d.until("the token is revoked", |d| listed(d).is_empty());
+    let refused = net.block_on(agent.get::<Value>("/me")).unwrap_err();
+    assert_eq!(refused.status(), Some(401), "{refused}");
+
+    // She types in the page and closes the window before the pause that saves it: the window
+    // waits for the save, then closes, and the page is let go.
+    d.click(Maya, &format!("nav-page-{page}"));
+    d.until("Maya edits the page", |d| {
+        let ui = d.ui(Maya).unwrap();
+        d.cx.read(|cx| ui.read(cx).store.doc_editing(page).is_some())
+    });
+    d.click(Maya, "page-editor");
+    d.press(Maya, "ctrl-end");
+    d.act(Maya, |w, cx| w.input(". Typed", cx));
+    // Quit from the menu while no window is active (the app's own handler, not the shell's)
+    // saves first too.
+    d.cx.update(ob_app::app::quit);
+    assert_eq!(d.overlay(Maya), Some(Overlay::Leaving), "Saving…");
+    d.until("the page is saved", |d| d.overlay(Maya).is_none());
+    let saved: Value = net.block_on(owner.get(&format!("/docs/{page}"))).unwrap();
+    assert_eq!(saved["content"], "# Notes. Typed");
+    d.click(Maya, "page-editor");
+    d.press(Maya, "ctrl-end");
+    d.act(Maya, |w, cx| w.input(" just before closing.", cx));
+    let window = d.maya.window;
+    let closed_at_once = gpui_kit::VisualTestContext::from_window(window, &d.cx).simulate_close();
+    assert!(!closed_at_once, "not while the page has text to save");
+    d.until("the window closes once the server has the text", |d| !d.open(Maya));
+    let saved: Value = net.block_on(owner.get(&format!("/docs/{page}"))).unwrap();
+    assert_eq!(saved["content"], "# Notes. Typed just before closing.");
+    let start = Instant::now();
+    loop {
+        let snap: Snapshot = net.block_on(owner.get(&format!("/workspaces/{ws}/snapshot"))).unwrap();
+        if snap.leases.is_empty() {
+            break;
+        }
+        assert!(start.elapsed() < WAIT, "the page is still held: {:?}", snap.leases);
+        std::thread::sleep(Duration::from_millis(50));
+    }
 
     for dir in [&d.maya.dir, &d.noura.dir] {
         let _ = std::fs::remove_dir_all(dir);

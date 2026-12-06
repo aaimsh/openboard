@@ -14,14 +14,14 @@ use ob_client::query::Filter;
 use ob_client::store::{Cmd, Notice, OpId, Store, Update, error_text};
 use ob_sdk::SdkError;
 use ob_shared::model::Visibility;
-use ob_shared::records::{MessageRecord, ProjectRecord, RevisionRecord, Theme};
+use ob_shared::records::{ApiTokenRecord, MadeApiToken, MessageRecord, ProjectRecord, RevisionRecord, Theme};
 use ob_shared::wire::ImportSummary;
 use serde::de::DeserializeOwned;
 use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
 use super::nav::{Tab, View};
-use super::overlay::{Overlay, Overlays};
+use super::overlay::{Overlay, Overlays, Secret};
 use super::settings::{Launch, Settings};
 
 /// How long a toast stays.
@@ -41,6 +41,85 @@ pub struct AuditLog {
     pub loading: bool,
     /// Older rows may exist.
     pub more: bool,
+}
+
+/// How long Quit, Sign Out and closing the window wait for the last changes to reach the server
+/// before asking whether to go anyway.
+pub const SAVE_WAIT: Duration = Duration::seconds(10);
+
+/// What the person asked for that ends their use of the window. It happens once everything they
+/// typed has reached the server, or they said to go anyway.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leave {
+    Quit,
+    SignOut,
+    /// The window's close button.
+    Close,
+}
+
+impl Leave {
+    /// What happens once the last changes have arrived, for "Saving…".
+    pub fn once_saved(self) -> &'static str {
+        match self {
+            Leave::Quit => "Your last changes are on their way to the server. OpenBoard Online quits once they arrive.",
+            Leave::SignOut => "Your last changes are on their way to the server. You are signed out once they arrive.",
+            Leave::Close => "Your last changes are on their way to the server. The window closes once they arrive.",
+        }
+    }
+
+    /// The question when they can't arrive now.
+    pub fn question(self) -> &'static str {
+        match self {
+            Leave::Quit => "Quit anyway?",
+            Leave::SignOut => "Sign out anyway?",
+            Leave::Close => "Close anyway?",
+        }
+    }
+
+    /// The button that goes anyway.
+    pub fn anyway(self) -> &'static str {
+        match self {
+            Leave::Quit => "Quit Anyway",
+            Leave::SignOut => "Sign Out Anyway",
+            Leave::Close => "Close Anyway",
+        }
+    }
+
+    /// Going now, in a sentence's first words: "Quit now".
+    pub fn now(self) -> &'static str {
+        match self {
+            Leave::Quit => "Quit now",
+            Leave::SignOut => "Sign out now",
+            Leave::Close => "Close the window now",
+        }
+    }
+}
+
+/// Leaving, while the last changes go to the server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Leaving {
+    pub why: Leave,
+    /// When the wait began (again, once the connection came back).
+    pub since: DateTime<Utc>,
+    /// Why waiting won't do, once it won't: the person is asked whether to go anyway.
+    pub stuck: Option<Stuck>,
+    /// What wasn't saved since leaving began, in the server's words (or the window's, for what
+    /// couldn't even be sent).
+    refused: Vec<String>,
+    /// The dialog that was open, showing words of the person's that weren't saved: back to it
+    /// if they stay.
+    back: Option<Overlay>,
+}
+
+/// Why the last changes can't reach the server now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stuck {
+    /// The connection is down. They are kept, and saved once it is back.
+    Offline,
+    /// The server hasn't answered in [`SAVE_WAIT`].
+    Slow,
+    /// They weren't saved, and why (the server refused them, or they couldn't be sent).
+    Refused(Vec<String>),
 }
 
 #[derive(Default)]
@@ -104,6 +183,14 @@ pub struct Ui {
     pub theme_preview: Option<(Uuid, Theme)>,
     /// The export file being imported (the Import sheet), until it is done or put away.
     pub import: Option<Import>,
+    /// The person's API tokens in this workspace, newest first, once read (Account).
+    pub api_tokens: Option<Vec<ApiTokenRecord>>,
+    /// Why the New API Token dialog's token wasn't made.
+    pub token_error: Option<String>,
+    /// Quit, Sign Out or closing the window, waiting for the last changes to reach the server.
+    pub leaving: Option<Leaving>,
+    /// Done waiting: what the app does now. Taken once ([`Ui::take_left`]).
+    left: Option<Leave>,
 }
 
 /// An export file being imported: what the person picked, and where the import is.
@@ -269,6 +356,7 @@ impl Ui {
         }
         self.open_at_launch(now);
         self.take_notices(now);
+        self.follow_leaving(now);
         self.follow_chat(now);
         self.follow_mentions();
         self.follow_doc(now);
@@ -280,7 +368,11 @@ impl Ui {
     fn take_notices(&mut self, now: DateTime<Utc>) {
         for notice in self.store.take_notices() {
             match notice {
-                Notice::Refused { message } => self.toast(message, now),
+                // While leaving, the person is asked about it before going.
+                Notice::Refused { message } => match self.leaving.as_mut() {
+                    Some(leaving) => leaving.refused.push(message),
+                    None => self.toast(message, now),
+                },
                 Notice::NotesConflict { task, mine, theirs, theirs_version } => {
                     self.overlays.open(Overlay::NotesConflict { task, mine, theirs, theirs_version })
                 }
@@ -309,7 +401,7 @@ impl Ui {
     /// and again once someone else stops editing it.
     fn follow_doc(&mut self, now: DateTime<Utc>) {
         let View::Doc(doc) = self.view() else { return };
-        if self.doc_reading || self.store.doc_editing(doc).is_some() {
+        if self.doc_reading || self.leaving_now() || self.store.doc_editing(doc).is_some() {
             return;
         }
         // Refused while someone else is editing or the person may only read; tried again later.
@@ -715,6 +807,7 @@ impl Ui {
             View::Account => {
                 self.password_error = None;
                 self.call(Call::Sessions);
+                self.call(Call::ApiTokens);
             }
             View::Channel(channel) => self.open_channel(channel, now),
             View::Doc(doc) => {
@@ -739,6 +832,126 @@ impl Ui {
     /// Whether a call of this kind is on its way (to show "Working…" and not ask twice).
     pub fn calling(&self, what: impl Fn(&Call) -> bool) -> bool {
         self.calls.values().any(what)
+    }
+
+    // --- Leaving: Quit, Sign Out and closing the window save first ---
+
+    /// The person quits, signs out or closes the window: what is typed in pages is saved now, not
+    /// after the pause. Returns whether everything has reached the server, so the window can go at
+    /// once. If not, "Saving…" shows until it has ([`Ui::take_left`]); if it can't (offline,
+    /// refused, no answer in [`SAVE_WAIT`]) the person is asked whether to go anyway.
+    pub fn leave(&mut self, why: Leave, now: DateTime<Utc>) -> bool {
+        self.leave_with(why, Vec::new(), now)
+    }
+
+    /// [`Ui::leave`], with what the window couldn't even send, in words (a due date that isn't
+    /// one): the person is asked about it before going.
+    pub fn leave_with(&mut self, why: Leave, mut unsent: Vec<String>, now: DateTime<Utc>) -> bool {
+        let saved = self.flush(now);
+        let open = self.overlays.current().cloned();
+        if open != Some(Overlay::Leaving) {
+            self.leaving = None;
+        }
+        // A dialog showing the person's words that weren't saved: they'd be lost.
+        let lost = match &open {
+            Some(Overlay::DocUnsaved { why, .. }) => Some(why.clone()),
+            Some(Overlay::NotesConflict { task, .. }) => {
+                let task = self.store.shown().and_then(|s| Some(ob_client::query::task_ref(s, s.tasks.get(task)?)));
+                Some(format!(
+                    "Someone else saved the notes of {} while yours were on their way.",
+                    task.as_deref().unwrap_or("a work item")
+                ))
+            }
+            _ => None,
+        };
+        let back = lost.and_then(|words| {
+            unsent.push(words);
+            open
+        });
+        if let Some(leaving) = self.leaving.as_mut() {
+            // Asked again while waiting: the last ask is what happens.
+            leaving.why = why;
+            leaving.refused.extend(unsent);
+        } else if saved && unsent.is_empty() {
+            return true;
+        } else {
+            self.leaving = Some(Leaving { why, since: now, stuck: None, refused: unsent, back });
+        }
+        self.overlays.open(Overlay::Leaving);
+        self.follow_leaving(now);
+        false
+    }
+
+    /// Sends what is typed in pages now. Returns whether everything has reached the server.
+    pub fn flush(&mut self, now: DateTime<Utc>) -> bool {
+        for cmd in self.store.save_all_now(now) {
+            self.send(cmd);
+        }
+        self.store.all_saved()
+    }
+
+    /// What the app does now that leaving is done, once.
+    pub fn take_left(&mut self) -> Option<Leave> {
+        self.left.take()
+    }
+
+    /// While leaving: goes once everything has reached the server, and asks once it can't (offline,
+    /// a change refused, no answer in [`SAVE_WAIT`]). Another dialog opened meanwhile (a page
+    /// conflict for the person to settle, or one they opened) is staying.
+    fn follow_leaving(&mut self, now: DateTime<Utc>) {
+        let Some(leaving) = self.leaving.as_mut() else { return };
+        if self.overlays.current() != Some(&Overlay::Leaving) {
+            self.leaving = None;
+            return;
+        }
+        if !leaving.refused.is_empty() {
+            leaving.stuck = Some(Stuck::Refused(leaving.refused.clone()));
+            return;
+        }
+        if self.store.all_saved() {
+            self.left = Some(leaving.why);
+            self.leaving = None;
+            self.overlays.close();
+            return;
+        }
+        let writable = self.store.writable();
+        match leaving.stuck {
+            // Back online: what waited is on its way now.
+            Some(Stuck::Offline) if writable => {
+                leaving.stuck = None;
+                leaving.since = now;
+            }
+            None if !writable => leaving.stuck = Some(Stuck::Offline),
+            None if now - leaving.since >= SAVE_WAIT => leaving.stuck = Some(Stuck::Slow),
+            _ => {}
+        }
+    }
+
+    /// Leaving is under way: the page in view isn't taken up again meanwhile.
+    fn leaving_now(&self) -> bool {
+        self.left.is_some() || (self.leaving.is_some() && self.overlays.current() == Some(&Overlay::Leaving))
+    }
+
+    /// The person stays (Cancel, Stay, Escape): nothing is lost, the dialog they were looking at
+    /// shows again, and the page in view is edited again.
+    pub fn stay(&mut self, now: DateTime<Utc>) {
+        let back = self.leaving.take().and_then(|l| l.back);
+        if self.overlays.current() == Some(&Overlay::Leaving) {
+            match back {
+                Some(dialog) => self.overlays.open(dialog),
+                None => self.overlays.close(),
+            }
+        }
+        self.follow_doc(now);
+    }
+
+    /// The person goes without waiting for the server.
+    pub fn leave_anyway(&mut self) {
+        let Some(leaving) = self.leaving.take() else { return };
+        self.left = Some(leaving.why);
+        if self.overlays.current() == Some(&Overlay::Leaving) {
+            self.overlays.close();
+        }
     }
 
     /// Opens the Import sheet for a picked export file.
@@ -882,6 +1095,48 @@ impl Ui {
                 }
                 self.follow_mentions();
             }
+            Call::ApiTokens => match result.and_then(decode::<Vec<ApiTokenRecord>>) {
+                Ok(list) => self.api_tokens = Some(list),
+                Err(e) => self.toast(error_text(&e), now),
+            },
+            // The secret shows once, in its own sheet, even if the dialog was put away meanwhile:
+            // the server keeps only its hash.
+            Call::MakeApiToken { .. } => match result.and_then(decode::<MadeApiToken>) {
+                Ok(MadeApiToken { token, secret }) => {
+                    self.token_error = None;
+                    if let Some(list) = &mut self.api_tokens {
+                        list.retain(|t| t.id != token.id);
+                        list.insert(0, token.clone());
+                    }
+                    self.overlays.open(Overlay::TokenReady {
+                        name: token.name,
+                        secret: Secret(secret),
+                        scope: token.scope,
+                        expires_at: token.expires_at,
+                    });
+                }
+                Err(e) if self.overlays.current() == Some(&Overlay::NewToken) => {
+                    self.token_error = Some(error_text(&e))
+                }
+                Err(e) => self.toast(error_text(&e), now),
+            },
+            Call::RevokeApiToken { id } => {
+                let gone = match &result {
+                    Ok(_) => {
+                        self.toast("API token revoked. Anything using it stops working now.".into(), now);
+                        true
+                    }
+                    // Revoked meanwhile (another window of this person's): gone here too.
+                    Err(e) if e.status() == Some(404) => true,
+                    Err(e) => {
+                        self.toast(error_text(e), now);
+                        false
+                    }
+                };
+                if gone && let Some(list) = &mut self.api_tokens {
+                    list.retain(|t| t.id != id);
+                }
+            }
             Call::ChangePassword { .. } => match result {
                 Ok(_) => {
                     self.password_error = None;
@@ -928,6 +1183,7 @@ impl Ui {
         }
         self.take_notices(now);
         self.follow_conflicts(now);
+        self.follow_leaving(now);
         self.follow_doc(now);
         self.follow_revisions();
         self.mark_read(now);
@@ -946,6 +1202,7 @@ struct SearchAnswer {
 mod tests {
     use ob_client::fixtures::{GUEST, MEMBER, OWNER, t0, uid, world};
     use ob_client::store::Conn;
+    use ob_shared::model::TokenScope;
     use serde_json::json;
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
@@ -1112,6 +1369,7 @@ mod tests {
         ui.go(View::Account);
         let (id, call) = sent_call(&mut rx);
         assert_eq!(call, Call::Sessions);
+        assert_eq!(sent_call(&mut rx).1, Call::ApiTokens, "and the API tokens");
         let session = json!({ "id": uid(70), "kind": "session", "label": "Mac · OpenBoard Online 0.1.0",
             "created_at": t0(), "last_used_at": null, "current": true });
         ui.receive(Update::Answer { id, result: Ok(json!([session])) }, t0());
@@ -1466,5 +1724,282 @@ mod tests {
         assert_eq!(ui.doc_mentions(doc), None, "not read yet");
         ui.go_at(View::Home, ms(100));
         assert_eq!(ui.doc_mentions(doc), None);
+    }
+    // --- API tokens ---
+
+    fn token(n: u128, name: &str, scope: TokenScope) -> serde_json::Value {
+        json!({ "id": uid(n), "name": name, "scope": scope.as_str(), "created_at": t0(),
+                "last_used_at": null, "expires_at": t0() + Duration::days(90) })
+    }
+
+    #[test]
+    fn api_tokens_are_read_with_the_account_and_a_new_ones_secret_is_shown_once() {
+        let (mut ui, mut rx) = ui(MEMBER);
+        ui.go(View::Account);
+        assert_eq!(sent_call(&mut rx).1, Call::Sessions);
+        let (id, call) = sent_call(&mut rx);
+        assert_eq!(call, Call::ApiTokens);
+        ui.receive(Update::Answer { id, result: Ok(json!([token(60, "Laptop", TokenScope::Read)])) }, t0());
+        assert_eq!(
+            ui.api_tokens.as_ref().map(|l| l.iter().map(|t| t.name.clone()).collect()),
+            Some(vec!["Laptop".to_string()])
+        );
+
+        // Made: the secret opens in its own sheet, and the token heads the list.
+        ui.overlays.open(Overlay::NewToken);
+        let make = Call::MakeApiToken { name: "Claude".into(), scope: TokenScope::Write, expires_in_days: Some(90) };
+        let id = ui.call(make.clone());
+        assert_eq!(sent_call(&mut rx), (id, make.clone()));
+        assert!(ui.calling(|c| matches!(c, Call::MakeApiToken { .. })));
+        let secret = format!("obo_{}", "a".repeat(43));
+        let made = json!({ "token": token(61, "Claude", TokenScope::Write), "secret": secret });
+        ui.receive(Update::Answer { id, result: Ok(made.clone()) }, t0());
+        assert_eq!(
+            ui.overlays.current(),
+            Some(&Overlay::TokenReady {
+                name: "Claude".into(),
+                secret: Secret(secret.clone()),
+                scope: TokenScope::Write,
+                expires_at: Some(t0() + Duration::days(90)),
+            })
+        );
+        let names: Vec<String> = ui.api_tokens.as_ref().unwrap().iter().map(|t| t.name.clone()).collect();
+        assert_eq!(names, ["Claude", "Laptop"], "newest first");
+        assert!(!format!("{:?}", ui.overlays.current()).contains(&secret), "the secret stays out of logs");
+
+        // Refused while the dialog is open: it says why there.
+        ui.overlays.open(Overlay::NewToken);
+        let id = ui.call(make.clone());
+        let refusal = SdkError::from_status(
+            422,
+            &json!({ "error": { "code": "invalid", "message": "A token's name is one line." } }).to_string(),
+        );
+        ui.receive(Update::Answer { id, result: Err(refusal) }, t0());
+        assert_eq!(ui.overlays.current(), Some(&Overlay::NewToken), "the dialog stays");
+        assert_eq!(ui.token_error.as_deref(), Some("A token's name is one line."));
+
+        // Made after its dialog was put away: the secret still shows, since it never will again.
+        let id = ui.call(make);
+        ui.overlays.close();
+        ui.receive(Update::Answer { id, result: Ok(made) }, t0());
+        assert!(matches!(ui.overlays.current(), Some(Overlay::TokenReady { .. })));
+        assert_eq!(ui.token_error, None);
+    }
+
+    #[test]
+    fn a_revoked_token_leaves_the_list_and_one_already_gone_does_too() {
+        let (mut ui, mut rx) = ui(MEMBER);
+        ui.go(View::Account);
+        sent_call(&mut rx);
+        let (id, _) = sent_call(&mut rx);
+        let list = json!([token(60, "Laptop", TokenScope::Read), token(61, "CI", TokenScope::Write)]);
+        ui.receive(Update::Answer { id, result: Ok(list) }, t0());
+        let id = ui.call(Call::RevokeApiToken { id: uid(60) });
+        ui.receive(Update::Answer { id, result: Ok(serde_json::Value::Null) }, t0());
+        let ids: Vec<Uuid> = ui.api_tokens.as_ref().unwrap().iter().map(|t| t.id).collect();
+        assert_eq!(ids, [uid(61)]);
+        assert_eq!(ui.toasts().last().unwrap().text, "API token revoked. Anything using it stops working now.");
+        // Revoked meanwhile in another window of this person's: gone here too.
+        let id = ui.call(Call::RevokeApiToken { id: uid(61) });
+        let gone = SdkError::from_status(
+            404,
+            &json!({ "error": { "code": "not_found", "message": "Not found." } }).to_string(),
+        );
+        ui.receive(Update::Answer { id, result: Err(gone) }, t0());
+        assert_eq!(ui.api_tokens.as_ref().map(Vec::len), Some(0));
+    }
+
+    // --- Quit, Sign Out and closing the window save first ---
+
+    fn sent_change(rx: &mut UnboundedReceiver<Cmd>) -> (OpId, Op) {
+        drain(rx)
+            .into_iter()
+            .find_map(|c| match c {
+                Cmd::Perform { op, change } => Some((op, change)),
+                _ => None,
+            })
+            .expect("a change was sent")
+    }
+
+    #[test]
+    fn with_nothing_on_its_way_the_window_goes_at_once() {
+        let (mut ui, _rx) = ui(MEMBER);
+        assert!(ui.leave(Leave::SignOut, t0()));
+        assert_eq!((ui.overlays.current().cloned(), ui.leaving.clone()), (None, None));
+        assert_eq!(ui.take_left(), None);
+    }
+
+    #[test]
+    fn leaving_waits_until_the_server_has_every_change_then_goes() {
+        use ob_client::ops::TaskPatch;
+        let (mut ui, mut rx) = ui(MEMBER);
+        let patch = TaskPatch { title: Some("Header v2".into()), ..Default::default() };
+        assert!(ui.change(Op::UpdateTask { id: uid(11), patch }, t0()));
+        let (op, _) = sent_change(&mut rx);
+        assert!(!ui.leave(Leave::Quit, t0()), "a change is on its way");
+        assert_eq!(ui.overlays.current(), Some(&Overlay::Leaving), "Saving… shows");
+        assert_eq!(ui.leaving.as_ref().map(|l| (l.why, l.stuck.clone())), Some((Leave::Quit, None)));
+        ui.tick(t0() + Duration::seconds(3));
+        assert_eq!(ui.take_left(), None, "still waiting");
+        ui.receive(Update::Done { op, result: Ok(Some(11)) }, t0() + Duration::seconds(3));
+        assert_eq!(ui.take_left(), Some(Leave::Quit), "the server has it: the app quits");
+        assert_eq!((ui.overlays.current(), ui.leaving.clone()), (None, None));
+        assert_eq!(ui.take_left(), None, "once");
+    }
+
+    #[test]
+    fn typed_page_text_is_saved_at_once_rather_than_after_the_pause() {
+        use ob_client::fixtures::HANDBOOK;
+        let (mut ui, mut rx) = docs_ui(MEMBER);
+        let doc = uid(HANDBOOK);
+        ui.go_at(View::Doc(doc), ms(0));
+        ui.type_doc(doc, "# Handbook\n\nBye.".into(), ms(0));
+        drain(&mut rx);
+        assert!(!ui.leave(Leave::Close, ms(100)));
+        let (op, save) = sent_change(&mut rx);
+        assert_eq!(save, Op::SaveDoc { id: doc, base_version: 1, content: "# Handbook\n\nBye.".into() });
+        ui.tick(ms(400));
+        assert!(ui.store.doc_editing(doc).is_none(), "not taken up again while leaving");
+        ui.receive(Update::Done { op, result: Ok(Some(11)) }, ms(500));
+        assert_eq!(ui.take_left(), Some(Leave::Close));
+    }
+
+    #[test]
+    fn offline_the_person_is_asked_and_staying_keeps_the_typed_text_to_save_once_back() {
+        use ob_client::fixtures::HANDBOOK;
+        let (mut ui, mut rx) = docs_ui(MEMBER);
+        let doc = uid(HANDBOOK);
+        ui.go_at(View::Doc(doc), ms(0));
+        ui.type_doc(doc, "# Handbook\n\nOffline.".into(), ms(0));
+        ui.receive(Update::Status(Conn::Offline { reason: "gone".into(), retry_in_secs: 2 }), ms(50));
+        drain(&mut rx);
+        assert!(!ui.leave(Leave::Quit, ms(100)));
+        assert_eq!(ui.leaving.as_ref().and_then(|l| l.stuck.clone()), Some(Stuck::Offline), "asked at once");
+        assert_eq!(ui.overlays.current(), Some(&Overlay::Leaving));
+        ui.stay(ms(200));
+        assert_eq!((ui.overlays.current().cloned(), ui.leaving.clone()), (None, None));
+        assert_eq!(ui.take_left(), None);
+        assert!(ui.store.doc_editing(doc).is_some_and(|e| e.dirty()), "still editing, the text kept");
+
+        // Asked again, and the connection comes back meanwhile: saved, then gone.
+        assert!(!ui.leave(Leave::Quit, ms(300)));
+        ui.receive(Update::Status(Conn::Live), ms(400));
+        assert_eq!(ui.leaving.as_ref().and_then(|l| l.stuck.clone()), None, "Saving… again");
+        let (op, _) = sent_change(&mut rx);
+        ui.receive(Update::Done { op, result: Ok(Some(11)) }, ms(500));
+        assert_eq!(ui.take_left(), Some(Leave::Quit));
+
+        // Or the person goes anyway.
+        let (mut ui, _rx) = docs_ui(MEMBER);
+        ui.go_at(View::Doc(doc), ms(0));
+        ui.type_doc(doc, "Lost.".into(), ms(0));
+        ui.receive(Update::Status(Conn::Offline { reason: "gone".into(), retry_in_secs: 2 }), ms(50));
+        assert!(!ui.leave(Leave::SignOut, ms(100)));
+        ui.leave_anyway();
+        assert_eq!(ui.take_left(), Some(Leave::SignOut));
+    }
+
+    #[test]
+    fn a_server_that_hasnt_answered_in_ten_seconds_is_asked_about() {
+        use ob_client::ops::TaskPatch;
+        let (mut ui, _rx) = ui(MEMBER);
+        ui.change(
+            Op::UpdateTask { id: uid(11), patch: TaskPatch { title: Some("H".into()), ..Default::default() } },
+            t0(),
+        );
+        assert!(!ui.leave(Leave::Quit, t0()));
+        ui.tick(t0() + Duration::milliseconds(9_900));
+        assert_eq!(ui.leaving.as_ref().and_then(|l| l.stuck.clone()), None);
+        ui.tick(t0() + SAVE_WAIT);
+        assert_eq!(ui.leaving.as_ref().and_then(|l| l.stuck.clone()), Some(Stuck::Slow));
+        assert_eq!(ui.take_left(), None, "only if the person says so");
+    }
+
+    #[test]
+    fn a_change_refused_while_leaving_is_shown_before_going() {
+        use ob_client::ops::TaskPatch;
+        let (mut ui, mut rx) = ui(MEMBER);
+        ui.change(
+            Op::UpdateTask { id: uid(11), patch: TaskPatch { title: Some("H".into()), ..Default::default() } },
+            t0(),
+        );
+        let (op, _) = sent_change(&mut rx);
+        assert!(!ui.leave(Leave::Quit, t0()));
+        let refusal = SdkError::from_status(
+            403,
+            &json!({ "error": { "code": "forbidden", "message": "You can view this project but not change it." } })
+                .to_string(),
+        );
+        ui.receive(Update::Done { op, result: Err(refusal) }, t0());
+        assert_eq!(
+            ui.leaving.as_ref().and_then(|l| l.stuck.clone()),
+            Some(Stuck::Refused(vec!["You can view this project but not change it.".into()]))
+        );
+        assert_eq!(ui.take_left(), None);
+        ui.leave_anyway();
+        assert_eq!(ui.take_left(), Some(Leave::Quit));
+    }
+
+    #[test]
+    fn a_page_conflict_or_another_dialog_stops_leaving_for_the_person() {
+        use ob_client::fixtures::HANDBOOK;
+        let (mut ui, mut rx) = docs_ui(MEMBER);
+        let doc = uid(HANDBOOK);
+        ui.go_at(View::Doc(doc), ms(0));
+        ui.type_doc(doc, "Mine.".into(), ms(0));
+        assert!(!ui.leave(Leave::Quit, ms(100)));
+        let (op, _) = sent_change(&mut rx);
+        let conflict = SdkError::from_status(
+            409,
+            &json!({ "error": { "code": "conflict", "message": "Someone saved this page first.",
+                     "details": { "version": 2, "content": "Theirs.", "user_id": uid(OWNER) } } })
+            .to_string(),
+        );
+        ui.receive(Update::Done { op, result: Err(conflict) }, ms(200));
+        assert!(matches!(ui.overlays.current(), Some(Overlay::DocConflict { .. })), "the person picks first");
+        assert_eq!((ui.leaving.clone(), ui.take_left()), (None, None));
+
+        // The person opens something else while Saving… shows: they're staying.
+        use ob_client::ops::TaskPatch;
+        let (mut ui, mut rx) = self::ui(MEMBER);
+        ui.change(
+            Op::UpdateTask { id: uid(11), patch: TaskPatch { title: Some("H".into()), ..Default::default() } },
+            t0(),
+        );
+        let (op, _) = sent_change(&mut rx);
+        assert!(!ui.leave(Leave::Quit, t0()));
+        ui.overlays.open(Overlay::Palette);
+        ui.receive(Update::Done { op, result: Ok(Some(11)) }, t0());
+        assert_eq!((ui.leaving.clone(), ui.take_left()), (None, None));
+        assert_eq!(ui.overlays.current(), Some(&Overlay::Palette));
+    }
+
+    #[test]
+    fn a_dialog_holding_words_that_werent_saved_is_asked_about_and_staying_brings_it_back() {
+        let (mut ui, _rx) = ui(MEMBER);
+        let why = "This page was archived before your change was saved.";
+        let unsaved = Overlay::DocUnsaved { doc: uid(400), mine: "Mine.".into(), why: why.into() };
+        ui.overlays.open(unsaved.clone());
+        assert!(!ui.leave(Leave::Quit, t0()), "what it shows would be lost");
+        assert_eq!(ui.overlays.current(), Some(&Overlay::Leaving));
+        assert_eq!(ui.leaving.as_ref().and_then(|l| l.stuck.clone()), Some(Stuck::Refused(vec![why.into()])));
+        ui.stay(t0());
+        assert_eq!(ui.overlays.current(), Some(&unsaved), "back to it, to copy the text");
+        assert_eq!(ui.leaving, None);
+        assert!(!ui.leave(Leave::Quit, t0()));
+        ui.leave_anyway();
+        assert_eq!(ui.take_left(), Some(Leave::Quit));
+
+        let (mut ui, _rx) = self::ui(MEMBER);
+        let conflict =
+            Overlay::NotesConflict { task: uid(11), mine: "Mine".into(), theirs: "Theirs".into(), theirs_version: 3 };
+        ui.overlays.open(conflict.clone());
+        assert!(!ui.leave(Leave::SignOut, t0()));
+        assert_eq!(
+            ui.leaving.as_ref().and_then(|l| l.stuck.clone()),
+            Some(Stuck::Refused(vec!["Someone else saved the notes of WEB-1 while yours were on their way.".into()]))
+        );
+        ui.stay(t0());
+        assert_eq!(ui.overlays.current(), Some(&conflict));
     }
 }

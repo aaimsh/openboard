@@ -1,7 +1,8 @@
 //! The page screens, driven like a person would on a real window: the sidebar's pages, a project's
 //! Docs tab, a page with its editor beside the formatted text, someone else editing it, New Page,
 //! History and Restore, a save that conflicted, Move, archive and restore, `@` offering pages, page
-//! chips, where a page is mentioned, and the command bar's pages and page commands.
+//! chips, where a page is mentioned, and the command bar's pages and page commands. Quit and closing
+//! the window save what is being typed first (M7).
 mod common;
 
 use chrono::{Duration, Utc};
@@ -10,6 +11,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, FontWeight, point, px, size};
 use ob_app::state::nav::{Tab, View};
 use ob_app::state::overlay::Overlay;
+use ob_app::state::ui::{Leave, Stuck};
 use ob_app::text::field::{FIELD_ROOM, text_width};
 use ob_app::views::actions::COMMANDS;
 use ob_app::views::chat::Picker;
@@ -18,7 +20,7 @@ use ob_client::calls::Call;
 use ob_client::chat::Suggestion;
 use ob_client::fixtures::*;
 use ob_client::ops::Op;
-use ob_client::store::Update;
+use ob_client::store::{Conn, Update};
 use ob_sdk::SdkError;
 use ob_shared::chat::doc_mention;
 use ob_shared::records::Snapshot;
@@ -470,4 +472,144 @@ fn leaving_a_page_saves_what_was_typed_and_lets_it_go() {
     s.done(op, Some(10));
     s.tick(Utc::now());
     assert!(s.lives().contains(&Live::DocEdit { doc_id: uid(HANDBOOK), editing: false }));
+}
+
+// --- Quit and closing the window save first (M7) ---
+
+#[test]
+fn quit_saves_the_page_being_typed_at_once_and_quits_once_the_server_has_it() {
+    let mut s = page_at(MEMBER, HANDBOOK);
+    type_in_editor(&mut s, " Bye.");
+    let _ = s.sent();
+    s.press(&format!("{SECONDARY}-q"));
+    // Saved now, not 700 ms after the last key.
+    let sent = s.sent_with_ids();
+    let [(op, Op::SaveDoc { id, base_version: 1, content })] = &sent[..] else { panic!("sent {sent:?}") };
+    assert_eq!((*id, content.as_str()), (uid(HANDBOOK), "# Handbook\n\nHow we work. Bye."));
+    assert_eq!(s.left(), vec![]);
+    assert_eq!(s.overlay(), Some(Overlay::Leaving));
+    assert!(s.shows("leaving-sheet"), "Saving… shows");
+    // The keys are the window's now: typing while it saves goes nowhere near the page.
+    s.type_text("zz");
+    assert!(!editor_text(&mut s).contains("zz"));
+    s.done(*op, Some(10));
+    assert_eq!(s.left(), vec![Leave::Quit]);
+
+    // Nothing typed: it quits at once.
+    let mut s = page_at(MEMBER, HANDBOOK);
+    s.press(&format!("{SECONDARY}-q"));
+    assert_eq!(s.left(), vec![Leave::Quit]);
+    assert_eq!(s.overlay(), None);
+}
+
+#[test]
+fn a_page_title_being_typed_is_saved_before_quitting() {
+    let mut s = page_at(MEMBER, HANDBOOK);
+    s.act(|w, cx, shell| {
+        let page = shell.read(cx).page.clone().expect("a page is open");
+        let title = page.read(cx).title.clone();
+        title.update(cx, |t, cx| {
+            t.focus(w, cx);
+            t.set_value("Team handbook", w, cx);
+        });
+    });
+    let _ = s.sent();
+    s.press(&format!("{SECONDARY}-q"));
+    let sent = s.sent_with_ids();
+    let [(op, Op::RenameDoc { id, title })] = &sent[..] else { panic!("sent {sent:?}") };
+    assert_eq!((*id, title.as_str()), (uid(HANDBOOK), "Team handbook"));
+    assert_eq!(s.left(), vec![], "not before the server has it");
+    s.done(*op, Some(10));
+    assert_eq!(s.left(), vec![Leave::Quit]);
+}
+
+#[test]
+fn a_work_items_typed_title_and_notes_go_out_before_quitting() {
+    let mut s = open(MEMBER, docs_world(MEMBER), View::Project { id: uid(WEB), tab: ob_app::state::nav::Tab::Board });
+    s.act(|_, cx, shell| shell.update(cx, |sh, cx| sh.open(Overlay::Task(uid(11)), cx)));
+    s.act(|w, cx, shell| {
+        let sheet = shell.read(cx).task_sheet.clone().expect("the sheet");
+        let title = sheet.read(cx).title.clone();
+        title.update(cx, |t, cx| {
+            t.focus(w, cx);
+            t.set_value("Header and nav", w, cx);
+        });
+    });
+    let _ = s.sent();
+    s.press(&format!("{SECONDARY}-q"));
+    let sent = s.sent_with_ids();
+    let [(op, Op::UpdateTask { id, patch })] = &sent[..] else { panic!("sent {sent:?}") };
+    assert_eq!((*id, patch.title.as_deref()), (uid(11), Some("Header and nav")));
+    assert_eq!(s.overlay(), Some(Overlay::Leaving));
+    s.done(*op, Some(10));
+    assert_eq!(s.left(), vec![Leave::Quit]);
+}
+
+#[test]
+fn quitting_offline_asks_first_and_staying_keeps_editing_the_page() {
+    let mut s = page_at(MEMBER, HANDBOOK);
+    type_in_editor(&mut s, " Offline.");
+    s.receive(Update::Status(Conn::Offline { reason: "gone".into(), retry_in_secs: 2 }));
+    s.press(&format!("{SECONDARY}-q"));
+    assert_eq!(s.ui.read_with(&s.cx, |ui, _| ui.leaving.as_ref().and_then(|l| l.stuck.clone())), Some(Stuck::Offline));
+    assert!(s.shows("leave-anyway") && s.shows("leave-cancel"));
+    s.click("leave-cancel");
+    assert_eq!((s.overlay(), s.left()), (None, vec![]));
+    s.tick(Utc::now());
+    let kept = s.ui.read_with(&s.cx, |ui, _| ui.store.doc_editing(uid(HANDBOOK)).map(|e| (e.text.clone(), e.dirty())));
+    assert_eq!(kept, Some(("# Handbook\n\nHow we work. Offline.".to_string(), true)), "still editing, the text kept");
+    // Escape is Stay too.
+    s.press(&format!("{SECONDARY}-q"));
+    s.press("escape");
+    assert_eq!((s.overlay(), s.left()), (None, vec![]));
+    // Back online: it is saved (after the typing pause, as always), and the editor shows again.
+    let _ = s.sent();
+    s.receive(Update::Status(Conn::Live));
+    s.tick(Utc::now() + Duration::seconds(1));
+    let sent = s.sent();
+    assert!(matches!(&sent[..], [Op::SaveDoc { content, .. }] if content.ends_with("Offline.")), "sent {sent:?}");
+    assert!(s.shows("page-editor"));
+    assert!(editor_text(&mut s).ends_with("How we work. Offline."));
+    // Offline again with more typed: Quit Anyway goes.
+    type_in_editor(&mut s, " More.");
+    s.receive(Update::Status(Conn::Offline { reason: "gone".into(), retry_in_secs: 2 }));
+    s.press(&format!("{SECONDARY}-q"));
+    s.click("leave-anyway");
+    assert_eq!(s.left(), vec![Leave::Quit]);
+}
+
+#[test]
+fn a_server_slower_than_ten_seconds_is_asked_about() {
+    let mut s = page_at(MEMBER, HANDBOOK);
+    type_in_editor(&mut s, " Slow.");
+    s.press(&format!("{SECONDARY}-q"));
+    s.tick(Utc::now() + Duration::seconds(5));
+    assert!(!s.shows("leave-anyway"), "still saving");
+    s.tick(Utc::now() + Duration::seconds(11));
+    assert_eq!(s.ui.read_with(&s.cx, |ui, _| ui.leaving.as_ref().and_then(|l| l.stuck.clone())), Some(Stuck::Slow));
+    assert!(s.shows("leave-anyway"));
+    assert_eq!(s.left(), vec![]);
+}
+
+#[test]
+fn closing_the_window_saves_first_and_closes_once_the_server_has_it() {
+    let mut s = page_at(MEMBER, HANDBOOK);
+    type_in_editor(&mut s, " Closed.");
+    let _ = s.sent();
+    // What the window's close button asks (the app's root passes it on to the shell).
+    let (window, shell) = (s.window, s.shell.clone());
+    let at_once = s.cx.update_window(window, |_, w, cx| shell.update(cx, |sh, cx| sh.leave(Leave::Close, w, cx)));
+    assert_eq!(at_once.ok(), Some(false), "not while the page has text to save");
+    s.cx.run_until_parked();
+    let sent = s.sent_with_ids();
+    let [(op, Op::SaveDoc { .. })] = &sent[..] else { panic!("sent {sent:?}") };
+    s.done(*op, Some(10));
+    assert_eq!(s.left(), vec![Leave::Close]);
+
+    // Nothing to save: it closes at once, and the app is told nothing more (the window just goes).
+    let mut s = page_at(MEMBER, HANDBOOK);
+    let (window, shell) = (s.window, s.shell.clone());
+    let at_once = s.cx.update_window(window, |_, w, cx| shell.update(cx, |sh, cx| sh.leave(Leave::Close, w, cx)));
+    assert_eq!(at_once.ok(), Some(true));
+    assert_eq!(s.left(), vec![]);
 }

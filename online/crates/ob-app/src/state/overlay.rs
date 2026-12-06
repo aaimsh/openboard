@@ -1,5 +1,7 @@
 //! One thing open over the window at a time: the command bar, a sheet or a dialog. Opening one
 //! closes the rest (the rule from the Mac app's `AppModel.opened`).
+use chrono::{DateTime, Utc};
+use ob_shared::model::TokenScope;
 use uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +75,30 @@ pub enum Overlay {
     },
     /// An export file being imported: Merge or Replace All, and then what came in.
     Import,
+    /// The New API Token dialog: a name, what it may do, when it expires.
+    NewToken,
+    /// A new API token, shown once (the server keeps only its hash), with how to sign in `ob`
+    /// with it.
+    TokenReady {
+        name: String,
+        secret: Secret,
+        scope: TokenScope,
+        /// `None`: never expires.
+        expires_at: Option<DateTime<Utc>>,
+    },
+    /// Quit, Sign Out or closing the window, waiting for the last changes to reach the server
+    /// ("Saving…"), or asking whether to go anyway.
+    Leaving,
+}
+
+/// A secret shown once, such as a new API token: kept out of logs and test output.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(…)")
+    }
 }
 
 impl Overlay {

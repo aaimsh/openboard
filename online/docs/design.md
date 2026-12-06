@@ -371,7 +371,11 @@ with a test before the code that needs it:
 - **Quit and Sign Out save first.** Quit, Sign Out and closing the window first save what is
   being typed (a page, a work item's title or notes) and wait, showing "Saving…", until unsaved
   changes reach the server (at most 10 seconds). Changes that can't reach it (offline, refused)
-  ask "Quit anyway?" before anything is lost.
+  ask "Quit anyway?" before anything is lost; so does a dialog showing words that weren't saved
+  (a page change refused, a notes conflict), and Stay brings it back. A page conflict arriving
+  meanwhile, or a dialog the person opens, is staying. Closing the window quits the app, as in
+  the Mac app. Quitting without the app's Quit (the Dock, the computer shutting down) sends what
+  is typed at once but can't wait for the answer (the system gives the app 0.2 seconds).
 - **The server in Docker.** `online/deploy/`: a Dockerfile (the server and `ob`, built from
   source; runs as a user without privileges), `compose.yaml` (Postgres 16 created with C.UTF-8,
   the server, nightly backups, and Caddy for HTTPS with `--profile https`), `.env.example`. A
@@ -399,7 +403,7 @@ with a test before the code that needs it:
 |---|---|---|
 | 7.1 | Server: API tokens; read-only and app-only rules; the setup token in the log; SIGTERM; `ob-server check` | `tests/tokens.rs`; `tests/auth.rs` (password change keeps tokens) |
 | 7.2 | `ob` and its MCP server | `ob-cli` unit tests (the Mac app's command-line and MCP tests, the sign-in file); `ob-cli/tests/agent.rs` (the Mac app's tool tests against a server, plus tokens, guests, assignees); `ob-cli/tests/command.rs` (the `ob` binary: login, errors, MCP over stdio) |
-| 7.3 | App: API Tokens on Account and the token dialog; Quit, Sign Out and closing the window save first | `tests/people_screens.rs`; `tests/docs_screens.rs`; unit tests in `ob-client` |
+| 7.3 | App: API Tokens on Account and the token dialog; Quit, Sign Out and closing the window save first | `tests/people_screens.rs`; `tests/docs_screens.rs`; unit tests in `ob-client` and `state::ui`; `tests/guest_flow.rs` (a token made in the app works as its person through the API until revoked; Quit and the close button save a page first, against a real server) |
 | 7.4 | Docker Compose, backups and restore | CI job `compose` (also run here) |
 | 7.5 | App icon, macOS and Windows packages, release workflow | CI job `packages` (dry run: each package is built and opened) |
 | 7.6 | Hand run (an agent through `ob mcp` on the demo); `docs/self-hosting.md`; `try.md` "What to try (M7)"; report | |

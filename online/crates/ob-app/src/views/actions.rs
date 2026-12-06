@@ -24,6 +24,7 @@ gpui_kit::actions!(
         GoInvites,
         GoAudit,
         ShowAccount,
+        NewApiToken,
         ShowSettings,
         ToggleLayout,
         ShowProjectSettings,
@@ -106,6 +107,7 @@ macro_rules! cmd {
 pub const COMMANDS: &[Command] = &[
     cmd!("Settings…", "secondary-,", App, ShowSettings, true),
     cmd!("Account…", "alt-secondary-u", App, ShowAccount, true),
+    cmd!("New API Token…", "alt-secondary-t", App, NewApiToken, true),
     cmd!("Sign Out", "secondary-shift-o", App, SignOut, true),
     cmd!("Quit OpenBoard Online", "secondary-q", App, Quit, false),
     cmd!("New Work Item…", "secondary-n", File, NewTask, true),

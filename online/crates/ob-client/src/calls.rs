@@ -1,6 +1,6 @@
-//! Requests whose answer the window needs, not only "accepted": a new invite link or reset link
-//! (shown once: the server keeps only its hash), the audit log, the person's sessions, a password
-//! change, an import. Nothing is shown before the answer, so they don't go through the store's optimistic
+//! Requests whose answer the window needs, not only "accepted": a new invite link, reset link or
+//! API token (shown once: the server keeps only its hash), the audit log, the person's sessions
+//! and tokens, a password change, an import. Nothing is shown before the answer, so they don't go through the store's optimistic
 //! changes; the live session sends them in the same queue as the changes, so an invite naming a
 //! project made a moment ago arrives after that project.
 use chrono::{DateTime, Utc};
@@ -66,6 +66,20 @@ pub enum Call {
         visibility: Visibility,
         file: Value,
     },
+    /// The person's API tokens in the workspace that aren't revoked, newest first (Account).
+    ApiTokens,
+    /// A new API token for the person, in the workspace. The answer, a `MadeApiToken`, carries
+    /// its secret this once.
+    MakeApiToken {
+        name: String,
+        scope: TokenScope,
+        /// Days until it expires; `None` never expires.
+        expires_in_days: Option<i64>,
+    },
+    /// Ends one of the person's API tokens at once.
+    RevokeApiToken {
+        id: Uuid,
+    },
 }
 
 /// What an import does with the workspace's projects.
@@ -111,6 +125,14 @@ impl std::fmt::Debug for Call {
             Call::Import { mode, visibility, .. } => {
                 f.debug_struct("Import").field("mode", mode).field("visibility", visibility).finish_non_exhaustive()
             }
+            Call::ApiTokens => f.write_str("ApiTokens"),
+            Call::MakeApiToken { name, scope, expires_in_days } => f
+                .debug_struct("MakeApiToken")
+                .field("name", name)
+                .field("scope", scope)
+                .field("expires_in_days", expires_in_days)
+                .finish(),
+            Call::RevokeApiToken { id } => f.debug_struct("RevokeApiToken").field("id", id).finish(),
         }
     }
 }
@@ -148,6 +170,14 @@ impl Call {
                 format!("/workspaces/{ws}/import?mode={}&visibility={}", mode.as_str(), visibility.as_str()),
                 Some(file.clone()),
             ),
+            Call::ApiTokens => (M::GET, format!("/workspaces/{ws}/api-tokens"), None),
+            // `null` is "never"; a missing one would be the server's default.
+            Call::MakeApiToken { name, scope, expires_in_days } => (
+                M::POST,
+                format!("/workspaces/{ws}/api-tokens"),
+                Some(json!({ "name": name, "scope": scope.as_str(), "expires_in_days": expires_in_days })),
+            ),
+            Call::RevokeApiToken { id } => (M::DELETE, format!("/workspaces/{ws}/api-tokens/{id}"), None),
         };
         Request { method, path, body }
     }

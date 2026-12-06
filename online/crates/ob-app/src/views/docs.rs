@@ -357,6 +357,25 @@ impl PagePane {
         cx.notify();
     }
 
+    /// For a page being left without the title field saying so (quitting, signing out): the title
+    /// typed and not saved yet, as a change, or why it can't be saved. An empty one goes back to
+    /// the page's, so nothing is lost.
+    pub fn unsaved_title(&self, cx: &gpui_kit::App) -> Result<Option<Op>, String> {
+        let typed = self.title.read(cx).value().to_string();
+        let Some(current) = self.ui.read(cx).store.shown().and_then(|s| s.docs.get(&self.doc)).map(|d| d.title.clone())
+        else {
+            return Ok(None);
+        };
+        if typed == current || typed.trim().is_empty() {
+            return Ok(None);
+        }
+        match ob_shared::docs::doc_title(&typed) {
+            Ok(title) if title == current => Ok(None),
+            Ok(title) => Ok(Some(Op::RenameDoc { id: self.doc, title })),
+            Err(e) => Err(format!("The page's title wasn't saved. {}", e.message)),
+        }
+    }
+
     /// Saves the title as typed: one line, not empty. An empty one goes back to the page's.
     fn save_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.title.read(cx).value().to_string();

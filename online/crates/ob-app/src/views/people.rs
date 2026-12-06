@@ -377,6 +377,13 @@ pub fn account(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) 
     let changing = ui.calling(|c| matches!(c, Call::ChangePassword { .. }));
     let error = local_error.or_else(|| ui.password_error.clone());
     let sessions = ui.sessions.clone();
+    let tokens = ui.api_tokens.clone();
+    let revoking: Vec<uuid::Uuid> = tokens
+        .iter()
+        .flatten()
+        .map(|t| t.id)
+        .filter(|id| ui.calling(|c| matches!(c, Call::RevokeApiToken { id: r } if r == id)))
+        .collect();
     let Some(me) = query::me(&snap).cloned() else { return div().into_any_element() };
     let now = Utc::now();
 
@@ -444,7 +451,10 @@ pub fn account(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) 
                 }),
             ),
         )
-        .child(style::note("Changing your password signs out your other sessions."))
+        .child(style::note(
+            "Changing your password signs out your other sessions. API tokens keep working until they \
+             expire or you revoke them below.",
+        ))
         .when_some(error, |d, e| {
             d.child(
                 div().id("account-error").test_support().text_size(px(12.)).text_color(style::red()).child(label(e)),
@@ -485,6 +495,7 @@ pub fn account(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) 
         }
     }
 
+    let token_rows = super::tokens::section(tokens, writable, &|id| revoking.contains(&id), now, cx);
     let section = |title: &'static str| style::heading(title).mt_4();
     let body = div()
         .max_w(px(620.))
@@ -498,6 +509,7 @@ pub fn account(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) 
         .child(password)
         .child(section("Sessions"))
         .children(session_rows)
+        .children(token_rows)
         .into_any_element();
     screen("account", "Account", None, None, vec![body])
 }

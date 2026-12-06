@@ -34,19 +34,17 @@ use super::reorder::{DraggedRow, Hint, List};
 use super::style::{self, Look, button};
 use super::task_sheet::TaskSheet;
 use super::theme_editor::ThemeEditor;
-use super::{chat_sheets, content, docs, import, look, manage_projects, people, project, settings, sidebar};
+use super::tokens::{self, NewTokenSheet};
+use super::{chat_sheets, content, docs, import, leaving, look, manage_projects, people, project, settings, sidebar};
 use crate::state::nav::{Tab, View};
 use crate::state::overlay::Overlay;
 use crate::state::settings::ProjectThemes;
-use crate::state::ui::{ImportStep, Ui};
+use crate::state::ui::{ImportStep, Leave, Ui};
 use crate::text::markdown_view::{markdown_view, markdown_view_in};
 use crate::text::wrapped;
 
 /// Why someone who doesn't manage a project can't archive or delete it.
 const ARCHIVE_OR_DELETE: &str = "Only the project's managers can archive or delete it.";
-
-/// Asks the app to sign out (the shell itself can't end its session).
-pub struct SignOutRequested;
 
 /// A dropdown opened from the content (a board filter or a select). Counts as the one overlay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +88,8 @@ pub struct Shell {
     invite: Option<Entity<InviteSheet>>,
     new_channel: Option<Entity<NewChannelSheet>>,
     edit_channel: Option<Entity<EditChannelSheet>>,
+    /// The New API Token dialog, while it is open.
+    pub new_token: Option<Entity<NewTokenSheet>>,
     pub project_settings: Option<Entity<ProjectSettingsSheet>>,
     /// Change Icon's picker and the project it is for; each pick is saved.
     pub icon_picker: Option<(Uuid, Entity<IconPicker>)>,
@@ -108,11 +108,20 @@ pub struct Shell {
     pub(crate) access_add: Option<AddChoice>,
 }
 
-impl EventEmitter<SignOutRequested> for Shell {}
+/// The shell asks the app to quit, sign out or close the window once everything typed has
+/// reached the server (the shell itself can't end its session or the app).
+impl EventEmitter<Leave> for Shell {}
 
 impl Shell {
     pub fn new(ui: Entity<Ui>, api: Option<Client>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&ui, |_, _, cx| cx.notify()).detach();
+        cx.observe(&ui, |_, ui, cx| {
+            // Done waiting for the server: the app quits, signs out or closes the window.
+            if let Some(why) = ui.update(cx, |ui, _| ui.take_left()) {
+                cx.emit(why);
+            }
+            cx.notify();
+        })
+        .detach();
         Self {
             ui,
             focus: cx.focus_handle(),
@@ -127,6 +136,7 @@ impl Shell {
             invite: None,
             new_channel: None,
             edit_channel: None,
+            new_token: None,
             project_settings: None,
             icon_picker: None,
             icon_picked: None,
@@ -186,6 +196,15 @@ impl Shell {
             // Asked from Manage Projects: back to it.
             Some(Overlay::DeleteProject { from_manage: true, .. }) => {
                 self.open(Overlay::ManageProjects, cx);
+                return;
+            }
+            // Closing "Saving…" or "Quit anyway?" is staying.
+            Some(Overlay::Leaving) => {
+                self.ui.update(cx, |ui, cx| {
+                    ui.stay(Utc::now());
+                    cx.notify();
+                });
+                window.focus(&self.focus, cx);
                 return;
             }
             _ => {}
@@ -565,8 +584,66 @@ impl Shell {
         self.change(op, cx);
     }
 
-    fn sign_out(&mut self, cx: &mut Context<Self>) {
-        cx.emit(SignOutRequested);
+    /// Quit, Sign Out or the window's close button: what is being typed is saved first (the open
+    /// work item's title, notes and due date, a page's title and text), and the app is told
+    /// ([`Leave`]) once everything has reached the server: at once if it has. Meanwhile "Saving…"
+    /// shows; changes that can't reach the server (offline, refused, no answer in 10 s) ask
+    /// whether to go anyway. Returns whether it went at once; for the close button the window
+    /// then simply closes, so the app isn't told.
+    pub fn leave(&mut self, why: Leave, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.dropdown = None;
+        let unsent = self.send_typed(cx);
+        let at_once = self.ui.update(cx, |ui, cx| {
+            let at_once = ui.leave_with(why, unsent, Utc::now());
+            cx.notify();
+            at_once
+        });
+        if at_once {
+            if why != Leave::Close {
+                cx.emit(why);
+            }
+        } else {
+            // The keys are the window's while it waits: nothing more is typed into the page.
+            window.focus(&self.focus, cx);
+        }
+        at_once
+    }
+
+    /// Sends what is being typed now, for an app quitting without asking (the Dock's Quit, the
+    /// computer shutting down): there's no time to wait. Returns whether everything has reached
+    /// the server.
+    pub fn flush(&mut self, cx: &mut Context<Self>) -> bool {
+        self.send_typed(cx);
+        self.ui.update(cx, |ui, _| ui.flush(Utc::now()))
+    }
+
+    /// Sends what the open work item's fields and the page's title hold that isn't saved (the
+    /// page's text goes with the Ui's own flush). Returns what couldn't even be sent, in words.
+    fn send_typed(&mut self, cx: &mut Context<Self>) -> Vec<String> {
+        let mut unsent: Vec<String> = self.leave_task_sheet(cx).into_iter().collect();
+        if let Some(page) = self.page.clone() {
+            match page.read(cx).unsaved_title(cx) {
+                Ok(Some(op)) => {
+                    self.change(op, cx);
+                }
+                Ok(None) => {}
+                Err(why) => unsent.push(why),
+            }
+        }
+        unsent
+    }
+
+    fn sign_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave(Leave::SignOut, window, cx);
+    }
+
+    /// New API Token… (Account): the dialog opens over the person's account.
+    pub fn new_api_token(&mut self, cx: &mut Context<Self>) {
+        if self.ui.read(cx).view() != View::Account {
+            self.go(View::Account, cx);
+        }
+        self.ui.update(cx, |ui, _| ui.token_error = None);
+        self.open(Overlay::NewToken, cx);
     }
 
     fn new_channel(&mut self, cx: &mut Context<Self>) {
@@ -817,18 +894,22 @@ impl Shell {
 
     /// Lets the work item sheet go, saving what its fields hold: they go with it, before they can
     /// say they were left.
-    fn leave_task_sheet(&mut self, cx: &mut Context<Self>) {
-        let Some(sheet) = self.task_sheet.take() else { return };
+    /// The work item's sheet goes: what its fields hold that isn't saved is sent. Returns why
+    /// a due date typed in it wasn't saved, if it wasn't (also said in a toast).
+    fn leave_task_sheet(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        let sheet = self.task_sheet.take()?;
         let (op, why) = sheet.read(cx).unsaved(cx);
         if let Some(op) = op {
             self.change(op, cx);
         }
-        if let Some(why) = why {
+        let why = why.map(|why| format!("The due date wasn't saved. {why}"));
+        if let Some(why) = &why {
             self.ui.update(cx, |ui, cx| {
-                ui.toast(format!("The due date wasn't saved. {why}"), Utc::now());
+                ui.toast(why.clone(), Utc::now());
                 cx.notify();
             });
         }
+        why
     }
 
     /// Builds the open overlay's view when it changes.
@@ -857,7 +938,9 @@ impl Shell {
                     self.task_sheet = Some(cx.new(|cx| TaskSheet::new(shell, ui, api, id, window, cx)));
                 }
             }
-            _ => self.leave_task_sheet(cx),
+            _ => {
+                self.leave_task_sheet(cx);
+            }
         }
         match &current {
             Some(Overlay::NewTask { project, lane }) => {
@@ -918,6 +1001,18 @@ impl Shell {
                 }
             }
             _ => self.edit_channel = None,
+        }
+        match &current {
+            Some(Overlay::NewToken) => {
+                if self.new_token.is_none() {
+                    let shell = cx.entity();
+                    let ui = self.ui.clone();
+                    let sheet = cx.new(|cx| NewTokenSheet::new(shell, ui, window, cx));
+                    sheet.update(cx, |s, cx| s.focus(window, cx));
+                    self.new_token = Some(sheet);
+                }
+            }
+            _ => self.new_token = None,
         }
         match &current {
             Some(Overlay::ProjectSettings(id)) => {
@@ -1036,6 +1131,15 @@ impl Shell {
                 let workspace = ui.store.shown()?.workspace.name.clone();
                 let state = ui.import.clone()?;
                 import::sheet(&state, &workspace, writable, cx)
+            }
+            Overlay::NewToken => self.new_token.clone()?.into_any_element(),
+            Overlay::TokenReady { name, secret, scope, expires_at } => {
+                let server = self.ui.read(cx).server.clone();
+                tokens::ready(name, secret.0, scope, expires_at, &server, tokens::ob_place(), cx)
+            }
+            Overlay::Leaving => {
+                let leaving = self.ui.read(cx).leaving.clone()?;
+                leaving::sheet(&leaving, cx)
             }
         };
         // The scrim takes every click outside the sheet: nothing under it is clicked as well.
@@ -1340,6 +1444,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &GoInvites, _, cx| this.go_staff(View::Invites, cx)))
             .on_action(cx.listener(|this, _: &GoAudit, _, cx| this.go_staff(View::Audit, cx)))
             .on_action(cx.listener(|this, _: &ShowAccount, _, cx| this.go(View::Account, cx)))
+            .on_action(cx.listener(|this, _: &NewApiToken, _, cx| this.new_api_token(cx)))
             .on_action(cx.listener(|this, _: &ShowSettings, _, cx| this.go(View::Settings, cx)))
             .on_action(cx.listener(|this, _: &ToggleLayout, _, cx| this.toggle_layout(cx)))
             .on_action(
@@ -1372,7 +1477,12 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &MovePage, _, cx| this.move_page(cx)))
             .on_action(cx.listener(|this, _: &ArchivePage, _, cx| this.archive_page(cx)))
             .on_action(cx.listener(|this, _: &CloseOverlay, window, cx| this.close_overlay(window, cx)))
-            .on_action(cx.listener(|this, _: &SignOut, _, cx| this.sign_out(cx)))
+            .on_action(cx.listener(|this, _: &SignOut, window, cx| this.sign_out(window, cx)))
+            // Quit saves first; on the sign-in screen, where there's nothing to save, the app's
+            // own handler quits at once.
+            .on_action(cx.listener(|this, _: &Quit, window, cx| {
+                this.leave(Leave::Quit, window, cx);
+            }))
             .child(side)
             .child(
                 div()

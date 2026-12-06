@@ -2,13 +2,15 @@
 //! a real window, with the workspace fed in the way the live session feeds it. What leaves the
 //! window is read from the command channel the session would read: changes and calls.
 #![allow(dead_code)]
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui_kit::{AnyWindowHandle, AppContext, ElementId, Entity, TestAppContext, px, size, test::TestWindowExt};
 use ob_app::state::nav::{Tab, View};
 use ob_app::state::overlay::Overlay;
 use ob_app::state::settings::Settings;
-use ob_app::state::ui::Ui;
+use ob_app::state::ui::{Leave, Ui};
 use ob_app::views::actions;
 use ob_app::views::shell::Shell;
 use ob_client::calls::{Call, CallId};
@@ -34,6 +36,9 @@ pub struct Screen {
     calls: Vec<(CallId, Call)>,
     fetches: Vec<(Uuid, Option<i64>)>,
     lives: Vec<Live>,
+    /// What the shell asked the app to do once everything reached the server: quit, sign out,
+    /// close the window.
+    left: Rc<RefCell<Vec<Leave>>>,
 }
 
 pub fn eid(s: &str) -> ElementId {
@@ -86,9 +91,13 @@ fn build(
     let u = ui.clone();
     let (window, shell) = open_window(&mut cx, window_size, move |_, cx| cx.new(|cx| Shell::new(u, None, cx)));
     let window: AnyWindowHandle = window.into();
+    let left = Rc::new(RefCell::new(Vec::new()));
+    let heard = left.clone();
+    cx.update(|cx| cx.subscribe(&shell, move |_, ev: &Leave, _| heard.borrow_mut().push(*ev)).detach());
     // Nothing is given focus here, as in the app after signing in: the shell takes it itself. The
     // window is the active one, as for a person using it (fields hear that they were left).
-    let mut s = Screen { cx, window, shell, ui, cmds, ops: vec![], calls: vec![], fetches: vec![], lives: vec![] };
+    let mut s =
+        Screen { cx, window, shell, ui, cmds, ops: vec![], calls: vec![], fetches: vec![], lives: vec![], left };
     s.act(|w, _, _| w.activate_window());
     s
 }
@@ -274,6 +283,12 @@ impl Screen {
     /// The server answers call `id`.
     pub fn answer(&mut self, id: CallId, value: serde_json::Value) {
         self.receive(Update::Answer { id, result: Ok(value) });
+    }
+
+    /// What the shell asked the app to do since the last look (quit, sign out, close), each once
+    /// everything typed had reached the server or the person said to go anyway.
+    pub fn left(&mut self) -> Vec<Leave> {
+        std::mem::take(&mut *self.left.borrow_mut())
     }
 
     /// What the clipboard holds.

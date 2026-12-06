@@ -10,9 +10,9 @@ use std::sync::Arc;
 
 use gpui_kit::{AppContext, Entity, HeadlessAppContext, base::Root, px, size};
 use ob_app::state::nav::{Tab, View};
-use ob_app::state::overlay::Overlay;
+use ob_app::state::overlay::{Overlay, Secret};
 use ob_app::state::settings::{Accent, Appearance, Layout};
-use ob_app::state::ui::Ui;
+use ob_app::state::ui::{Leave, Ui};
 use ob_app::views::auth::{AuthView, Step};
 use ob_app::views::shell::Shell;
 use ob_client::calls::Call;
@@ -358,13 +358,103 @@ fn audit_log() {
 #[test]
 #[ignore = "needs a GPU or software renderer; run with --ignored"]
 fn account() {
-    shoot_with("m3-account", View::Account, None, |ui| {
-        let sessions = serde_json::json!([
-            { "id": uid(70), "label": "Linux · OpenBoard Online 0.1", "created_at": t0(), "last_used_at": t0(), "current": true },
-            { "id": uid(71), "label": "Mac · OpenBoard Online 0.1", "created_at": t0(), "last_used_at": t0() - chrono::Duration::days(2), "current": false },
-        ]);
-        ui.receive(ob_client::store::Update::Answer { id: 1, result: Ok(sessions) }, t0());
-    });
+    shoot_answering(
+        "m3-account",
+        View::Account,
+        None,
+        |_| {},
+        |call| match call {
+            Call::Sessions => Some(sessions_json()),
+            Call::ApiTokens => Some(serde_json::json!([])),
+            _ => None,
+        },
+    );
+}
+
+fn sessions_json() -> serde_json::Value {
+    serde_json::json!([
+        { "id": uid(70), "label": "Linux · OpenBoard Online 0.1", "created_at": t0(), "last_used_at": t0(), "current": true },
+        { "id": uid(71), "label": "Mac · OpenBoard Online 0.1", "created_at": t0(), "last_used_at": t0() - chrono::Duration::days(2), "current": false },
+    ])
+}
+
+/// A token for agents, one for a report that only reads and never expires, and one expired.
+fn api_tokens_json() -> serde_json::Value {
+    use chrono::Duration;
+    serde_json::json!([
+        { "id": uid(80), "name": "Claude Code on my laptop", "scope": "write", "created_at": t0() - Duration::days(3),
+          "last_used_at": t0() - Duration::hours(1), "expires_at": t0() + Duration::days(87) },
+        { "id": uid(81), "name": "Weekly report", "scope": "read", "created_at": t0() - Duration::days(40),
+          "last_used_at": null, "expires_at": null },
+        { "id": uid(82), "name": "Old import script", "scope": "write", "created_at": t0() - Duration::days(120),
+          "last_used_at": t0() - Duration::days(95), "expires_at": t0() - Duration::days(30) },
+    ])
+}
+
+fn answer_account(call: &Call) -> Option<serde_json::Value> {
+    match call {
+        Call::Sessions => Some(sessions_json()),
+        Call::ApiTokens => Some(api_tokens_json()),
+        _ => None,
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn account_with_api_tokens() {
+    use gpui_kit::test::TestWindowExt as _;
+    let down = gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-600.)));
+    shoot_checking(
+        "m7-account-api-tokens",
+        View::Account,
+        None,
+        |_| {},
+        answer_account,
+        // Down to the tokens.
+        move |w, cx| w.scroll(gpui_kit::ElementId::Name("account".into()), down, cx),
+        |_| {},
+    );
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn new_api_token() {
+    shoot_answering("m7-new-api-token", View::Account, Some(Overlay::NewToken), |_| {}, answer_account);
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn api_token_ready() {
+    let ready = Overlay::TokenReady {
+        name: "Claude Code on my laptop".into(),
+        secret: Secret(format!("obo_{}", "Xq7r2VfK9mWc4LpZ8tYb3NdH6sJe1GuA5kRo0iEwTnB")),
+        scope: ob_shared::model::TokenScope::Write,
+        expires_at: Some(t0() + chrono::Duration::days(90)),
+    };
+    shoot_answering("m7-api-token-ready", View::Account, Some(ready), |_| {}, answer_account);
+}
+
+/// A work item renamed, its change on its way when the person quits (offline: not reaching the
+/// server).
+fn quitting(ui: &mut Ui, offline: bool) {
+    let patch = ob_client::ops::TaskPatch { title: Some("Header v2".into()), ..Default::default() };
+    ui.change(ob_client::ops::Op::UpdateTask { id: uid(11), patch }, t0());
+    if offline {
+        ui.receive(Update::Status(Conn::Offline { reason: "gone".into(), retry_in_secs: 4 }), t0());
+    }
+    ui.leave(Leave::Quit, t0());
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn quit_while_saving() {
+    shoot_with("m7-quit-saving", View::Project { id: uid(WEB), tab: Tab::Board }, None, |ui| quitting(ui, false));
+}
+
+#[test]
+#[ignore = "needs a GPU or software renderer; run with --ignored"]
+fn quit_while_offline() {
+    shoot_with("m7-quit-offline", View::Project { id: uid(WEB), tab: Tab::Board }, None, |ui| quitting(ui, true));
 }
 
 /// The sign-in window at one of its steps, as `prep` sets it.

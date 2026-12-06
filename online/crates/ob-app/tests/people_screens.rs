@@ -1,5 +1,6 @@
-//! The M3 screens: Members, Invites, the invite dialog, reset links, the Audit log, Account and a
-//! project's Members & access tab, driven like a person would on a real window. Changes and calls
+//! The M3 screens: Members, Invites, the invite dialog, reset links, the Audit log, Account (with
+//! M7's API tokens and Sign Out saving first) and a project's Members & access tab, driven like a
+//! person would on a real window. Changes and calls
 //! are read from the channel the live session reads; the server's answers are fed back in.
 mod common;
 
@@ -8,14 +9,15 @@ use common::screen::*;
 use gpui_kit::{AppContext as _, test::TestWindowExt};
 use ob_app::state::nav::{Tab, View};
 use ob_app::state::overlay::Overlay;
+use ob_app::state::ui::{Leave, Stuck};
 use ob_app::views::access::GUEST_NOT_MANAGER;
-use ob_app::views::actions::COMMANDS;
+use ob_app::views::actions::{COMMANDS, MenuName};
 use ob_app::views::invite::GUEST_NEEDS_A_PROJECT;
 use ob_app::views::palette::{self, Item};
 use ob_client::calls::{AUDIT_PAGE, Call};
 use ob_client::fixtures::*;
-use ob_client::ops::{Op, ProjectPatch};
-use ob_shared::model::{ProjectRole, Visibility, WorkspaceRole};
+use ob_client::ops::{Op, ProjectPatch, TaskPatch};
+use ob_shared::model::{ProjectRole, TokenScope, Visibility, WorkspaceRole};
 use ob_shared::records::{InviteProjectRecord, InviteRecord, Snapshot};
 use serde_json::json;
 
@@ -113,7 +115,8 @@ fn the_person_at_the_bottom_of_the_sidebar_opens_their_account() {
     let mut s = open(GUEST, world(GUEST), View::Home);
     s.click("nav-account");
     assert_eq!(s.view(), View::Account);
-    assert_eq!(call_of(&mut s).1, Call::Sessions);
+    let calls: Vec<Call> = s.calls().into_iter().map(|(_, c)| c).collect();
+    assert_eq!(calls, [Call::Sessions, Call::ApiTokens], "guests make tokens too: they act as their person");
     s.press(&format!("{SECONDARY}-1"));
     s.press(&format!("alt-{SECONDARY}-u"));
     assert_eq!(s.view(), View::Account, "Account… has a shortcut too");
@@ -336,8 +339,9 @@ fn a_long_audit_line_wraps_rather_than_being_cut() {
 fn the_account_screen_renames_changes_the_password_and_signs_out_sessions() {
     let mut s = open(MEMBER, world(MEMBER), View::Home);
     s.press(&format!("alt-{SECONDARY}-u"));
-    let (call, what) = call_of(&mut s);
-    assert_eq!(what, Call::Sessions);
+    let calls = s.calls();
+    assert_eq!(calls.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>(), [Call::Sessions, Call::ApiTokens]);
+    let call = calls[0].0;
     let (this, other) = (uid(70), uid(71));
     s.answer(
         call,
@@ -390,6 +394,180 @@ fn the_account_screen_renames_changes_the_password_and_signs_out_sessions() {
         (a.current.read(cx).value().to_string(), a.new.read(cx).value().to_string())
     });
     assert_eq!(cleared, (String::new(), String::new()), "the password fields clear");
+}
+
+// --- API tokens ---
+
+/// Account open, with its sessions and these tokens read.
+fn account_with_tokens(me: u128, tokens: serde_json::Value) -> Screen {
+    let mut s = open(me, world(me), View::Home);
+    s.press(&format!("alt-{SECONDARY}-u"));
+    let calls = s.calls();
+    s.answer(calls[0].0, json!([]));
+    assert_eq!(calls[1].1, Call::ApiTokens);
+    s.answer(calls[1].0, tokens);
+    s
+}
+
+fn token_json(id: uuid::Uuid, name: &str, scope: &str, expires_at: Option<chrono::DateTime<Utc>>) -> serde_json::Value {
+    json!({ "id": id, "name": name, "scope": scope, "created_at": t0(), "last_used_at": null, "expires_at": expires_at })
+}
+
+fn set_token_name(s: &mut Screen, name: &'static str) {
+    s.act(move |w, cx, shell| {
+        let sheet = shell.read(cx).new_token.clone().expect("the new token dialog");
+        let field = sheet.read(cx).name.clone();
+        field.update(cx, |f, cx| f.set_value(name, w, cx));
+    });
+}
+
+#[test]
+fn api_tokens_are_listed_made_shown_once_and_revoked() {
+    let (laptop, old) = (uid(60), uid(61));
+    let mut s = account_with_tokens(
+        MEMBER,
+        json!([
+            token_json(laptop, "Claude on my laptop", "write", Some(Utc::now() + Duration::days(80))),
+            token_json(old, "Old script", "read", Some(Utc::now() - Duration::days(2))),
+        ]),
+    );
+    assert!(s.shows(&format!("token-{laptop}")) && s.shows(&format!("token-{old}")));
+    assert!(s.shows(&format!("token-expired-{old}")), "an expired one says so");
+    assert!(!s.shows(&format!("token-expired-{laptop}")));
+
+    // New API Token…: a name, read only, never expires.
+    s.click("token-new");
+    assert_eq!(s.overlay(), Some(Overlay::NewToken));
+    assert!(s.shows("token-sheet"));
+    set_token_name(&mut s, "CI reports");
+    s.click("token-scope-read");
+    s.click("token-expires-never");
+    s.click("token-create");
+    let (call, what) = call_of(&mut s);
+    assert_eq!(what, Call::MakeApiToken { name: "CI reports".into(), scope: TokenScope::Read, expires_in_days: None });
+    s.click("token-create");
+    assert_eq!(s.calls(), vec![], "one at a time");
+    let secret = format!("obo_{}", "Zq9".repeat(14) + "x");
+    let made = uid(62);
+    s.answer(call, json!({ "token": token_json(made, "CI reports", "read", None), "secret": secret }));
+    assert!(matches!(s.overlay(), Some(Overlay::TokenReady { .. })));
+    assert!(s.shows("token-ready") && s.shows("token-secret") && s.shows("token-commands"));
+    s.click("token-copy");
+    assert_eq!(s.clipboard().as_deref(), Some(secret.as_str()));
+    assert_eq!(s.toasts().last().map(String::as_str), Some("Copied."));
+    s.click("token-copy-commands");
+    let commands = s.clipboard().unwrap_or_default();
+    assert!(commands.contains(" login https://board.acme.test"), "{commands}");
+    assert!(commands.contains("claude mcp add openboard-online -- "), "{commands}");
+    assert!(!commands.contains(&secret), "the commands don't carry the secret: `ob login` asks for it");
+    s.press("escape");
+    assert_eq!(s.overlay(), None);
+    assert!(
+        s.bounds(&format!("token-{made}")).origin.y < s.bounds(&format!("token-{laptop}")).origin.y,
+        "the new one is listed first"
+    );
+
+    // Revoke ends one at once.
+    s.click(&format!("token-revoke-{old}"));
+    let (call, what) = call_of(&mut s);
+    assert_eq!(what, Call::RevokeApiToken { id: old });
+    s.answer(call, serde_json::Value::Null);
+    assert!(!s.shows(&format!("token-{old}")));
+    assert_eq!(s.toasts().last().map(String::as_str), Some("API token revoked. Anything using it stops working now."));
+}
+
+#[test]
+fn a_token_is_named_before_it_is_asked_for_and_the_servers_refusal_shows_in_the_dialog() {
+    let mut s = account_with_tokens(MEMBER, json!([]));
+    assert!(s.shows("tokens-empty"));
+    s.click("token-new");
+    s.click("token-create");
+    assert_eq!(s.calls(), vec![], "a token needs a name");
+    assert!(s.shows("token-error"));
+    set_token_name(&mut s, "Claude");
+    s.click("token-create");
+    let (call, what) = call_of(&mut s);
+    assert_eq!(
+        what,
+        Call::MakeApiToken { name: "Claude".into(), scope: TokenScope::Write, expires_in_days: Some(90) },
+        "read and change, for 90 days, unless picked otherwise"
+    );
+    let refusal = ob_sdk::SdkError::from_status(
+        403,
+        &json!({ "error": { "code": "forbidden", "message": "Your account was deactivated." } }).to_string(),
+    );
+    s.receive(ob_client::store::Update::Answer { id: call, result: Err(refusal) });
+    assert_eq!(s.overlay(), Some(Overlay::NewToken), "the dialog stays");
+    assert!(s.shows("token-error"));
+}
+
+#[test]
+fn new_api_token_has_its_menu_item_shortcut_and_command() {
+    let mut s = open(GUEST, world(GUEST), View::Home);
+    s.press(&format!("alt-{SECONDARY}-t"));
+    assert_eq!(s.view(), View::Account, "the tokens are on Account");
+    assert_eq!(s.overlay(), Some(Overlay::NewToken));
+    let c = COMMANDS.iter().find(|c| c.name == "New API Token…").expect("a command");
+    assert_eq!((c.keys, c.menu, c.in_palette), ("alt-secondary-t", MenuName::App, true));
+    let offered: Vec<&str> = palette::items(&world(GUEST), View::Home, "token")
+        .into_iter()
+        .filter_map(|i| match i {
+            Item::Command(n) => Some(COMMANDS[n].name),
+            _ => None,
+        })
+        .collect();
+    assert!(offered.contains(&"New API Token…"), "{offered:?}");
+}
+
+// --- Sign Out saves first ---
+
+#[test]
+fn sign_out_waits_for_a_change_on_its_way_and_says_so() {
+    let mut s = board(MEMBER);
+    s.act(|_, cx, shell| {
+        shell.update(cx, |sh, cx| {
+            let patch = TaskPatch { title: Some("Header v2".into()), ..Default::default() };
+            sh.change(Op::UpdateTask { id: uid(11), patch }, cx);
+        })
+    });
+    let op = s.sent_with_ids()[0].0;
+    s.press(&format!("{SECONDARY}-shift-o"));
+    assert_eq!(s.left(), vec![], "not before the server has it");
+    assert_eq!(s.overlay(), Some(Overlay::Leaving));
+    assert!(s.shows("leaving-sheet") && s.shows("leave-cancel"));
+    assert!(!s.shows("leave-anyway"), "nothing to ask yet: it is saving");
+    s.done(op, Some(11));
+    assert_eq!(s.left(), vec![Leave::SignOut]);
+    assert_eq!(s.overlay(), None);
+
+    // Nothing on its way: signed out at once.
+    let mut s = board(MEMBER);
+    s.press(&format!("{SECONDARY}-shift-o"));
+    assert_eq!(s.left(), vec![Leave::SignOut]);
+    assert_eq!(s.overlay(), None);
+}
+
+#[test]
+fn signing_out_offline_with_a_change_unsaved_asks_first() {
+    let mut s = board(MEMBER);
+    s.act(|_, cx, shell| {
+        shell.update(cx, |sh, cx| {
+            let patch = TaskPatch { title: Some("Header v2".into()), ..Default::default() };
+            sh.change(Op::UpdateTask { id: uid(11), patch }, cx);
+        })
+    });
+    s.receive(ob_client::store::Update::Status(ob_client::store::Conn::Offline {
+        reason: "gone".into(),
+        retry_in_secs: 2,
+    }));
+    s.press(&format!("{SECONDARY}-shift-o"));
+    assert_eq!(s.ui.read_with(&s.cx, |ui, _| ui.leaving.as_ref().and_then(|l| l.stuck.clone())), Some(Stuck::Offline));
+    assert!(s.shows("leave-anyway"));
+    s.click("leave-cancel");
+    assert_eq!((s.overlay(), s.left()), (None, vec![]), "staying");
+    s.press(&format!("{SECONDARY}-shift-o"));
+    s.click("leave-anyway");
+    assert_eq!(s.left(), vec![Leave::SignOut]);
 }
 
 // --- A project's Members & access tab ---
