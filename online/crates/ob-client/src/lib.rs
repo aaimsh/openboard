@@ -5,6 +5,7 @@ pub mod calls;
 pub mod chat;
 pub mod docs;
 pub mod ops;
+pub mod place;
 pub mod query;
 pub mod session;
 pub mod store;

@@ -257,7 +257,17 @@ pub async fn me(State(state): State<AppState>, session: Session) -> ApiResult<Js
     if let Some(own) = session.workspace {
         workspaces.retain(|w| w.id == own);
     }
-    Ok(Json(json!({ "user": user, "workspaces": workspaces })))
+    let mut me = json!({ "user": user, "workspaces": workspaces });
+    // `ob whoami` names the token it uses.
+    if session.is_api() {
+        let (name, scope, expires_at): (String, String, Option<chrono::DateTime<chrono::Utc>>) =
+            sqlx::query_as("SELECT label, scope, expires_at FROM auth_token WHERE id = $1")
+                .bind(session.token_id)
+                .fetch_one(&mut *conn)
+                .await?;
+        me["token"] = json!({ "id": session.token_id, "name": name, "scope": scope, "expires_at": expires_at });
+    }
+    Ok(Json(me))
 }
 
 #[derive(Deserialize)]

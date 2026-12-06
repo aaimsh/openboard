@@ -5,8 +5,27 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# `ob`: read and change OpenBoard Online work items from a shell or an agent, as the person whose
+# API token it uses, and its MCP server (`ob mcp`).
+[lib]
+name = "ob_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "ob"
 path = "src/main.rs"
 
 [dependencies]
+ob-shared.workspace = true
+ob-sdk.workspace = true
+ob-client.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+tokio.workspace = true
+# Reads a typed token without showing it.
+rpassword = "7.5.5"
+
+[dev-dependencies]
+ob-server = { path = "../ob-server", features = ["testing"] }

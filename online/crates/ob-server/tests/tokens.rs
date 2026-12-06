@@ -69,6 +69,13 @@ async fn a_person_makes_lists_and_revokes_tokens_from_the_app_and_only_the_hash_
     let agent = w.anon().with_token(&secret);
     let me: Value = agent.get("/me").await.unwrap();
     assert_eq!(id(&me["user"]), w.owner_id);
+    // `ob whoami` names the token; the app's own session isn't one.
+    assert_eq!(me["token"]["name"], "Claude on my laptop");
+    assert_eq!(me["token"]["scope"], "write");
+    assert_eq!(days_from_now(&me["token"]["expires_at"]), 90);
+    assert_eq!(id(&me["token"]), id(token));
+    let app: Value = w.owner.get("/me").await.unwrap();
+    assert!(app.get("token").is_none(), "{app}");
     make(&w, &w.owner, json!({ "name": "Read only", "scope": "read", "expires_in_days": null })).await.unwrap();
     let tokens = list(&w, &w.owner).await.unwrap();
     let names: Vec<&str> = tokens.iter().filter_map(|t| t["name"].as_str()).collect();

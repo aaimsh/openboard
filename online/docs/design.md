@@ -359,8 +359,9 @@ with a test before the code that needs it:
   word, labels and modules by name; an unknown one is refused with the list of real ones, and
   nothing changes. New work items go to the bottom of the first To Do lane unless `--top` or
   `--status`. Online adds `--assignee NAME|EMAIL|me` (`--no-assignee`) to `add` and `edit`, an
-  `--assignee` filter to `tasks`, the assignee in the JSON, and who made each change in the
-  history. Output is JSON on stdout; errors go to stderr with exit code 1, in the server's words
+  `--assignee` filter to `tasks` (`--no-assignee` there: work nobody has), the assignee in the
+  JSON, who made each change in the history, and each project's access and the people who can be
+  assigned in `projects`; `--archived` keeps the other filters. Output is JSON on stdout; errors go to stderr with exit code 1, in the server's words
   where it refused ("You can view this project but not change it."). A revoked or expired token
   says to make a new one in the app and run `ob login`.
 - **The MCP server** (`ob mcp`, stdio) has the Mac app's eight tools (no delete) and sends the
@@ -397,7 +398,7 @@ with a test before the code that needs it:
 | Step | What | Tests |
 |---|---|---|
 | 7.1 | Server: API tokens; read-only and app-only rules; the setup token in the log; SIGTERM; `ob-server check` | `tests/tokens.rs`; `tests/auth.rs` (password change keeps tokens) |
-| 7.2 | `ob` and its MCP server | `ob-cli` unit tests (the Mac app's command-line and MCP tests); `ob-server/tests/agent.rs` (the Mac app's tool tests against a server, plus tokens, guests, assignees) |
+| 7.2 | `ob` and its MCP server | `ob-cli` unit tests (the Mac app's command-line and MCP tests, the sign-in file); `ob-cli/tests/agent.rs` (the Mac app's tool tests against a server, plus tokens, guests, assignees); `ob-cli/tests/command.rs` (the `ob` binary: login, errors, MCP over stdio) |
 | 7.3 | App: API Tokens on Account and the token dialog; Quit, Sign Out and closing the window save first | `tests/people_screens.rs`; `tests/docs_screens.rs`; unit tests in `ob-client` |
 | 7.4 | Docker Compose, backups and restore | CI job `compose` (also run here) |
 | 7.5 | App icon, macOS and Windows packages, release workflow | CI job `packages` (dry run: each package is built and opened) |
