@@ -166,7 +166,51 @@ As Maya:
 With a second window for Lina (`online/scripts/try.sh open lina`): Maya's project order, an import
 or a deleted project show in Lina's window within a second or two.
 
-Not in the app yet: the `ob` command and MCP server with API tokens (M7).
+## What to try (M7)
+
+Agents, as Maya:
+
+- Account (Cmd-Option-U) > API Tokens > New API Token… (Cmd-Option-T): name it, keep Read and
+  change, pick when it expires, Create Token. The next dialog shows the token once, the two lines
+  to use it with, and where `ob` is: `try.sh` builds it next to the app, in `online/target/try/`.
+- In Terminal, run the first line (`…/ob login http://127.0.0.1:8787`) and paste the token when it
+  asks (it isn't shown). Below, `ob` means that same path. Then `ob whoami`, `ob projects`,
+  `ob tasks WEB`, `ob show WEB-12`, `ob search icon`: each prints JSON. `ob help` explains them.
+- Change work from Terminal and watch the board: `ob add OB "Try ob" --assignee "Lina Saleh"`,
+  then, with the id it printed, `ob move OB-… doing`, `ob edit OB-… --append-notes "Checked."`,
+  `ob done OB-…` and `ob archive OB-…`. Each shows in the app within a second, and the item's
+  History says "by Maya Chen". Restore it from the Archive tab (Cmd-Option-4).
+- An agent: run the second line (`claude mcp add openboard-online -- …/ob mcp`) and ask Claude
+  Code something like "What's open in WEB? Add a work item to OB for checking the release notes,
+  assign it to Lina and move it to In Progress." It can archive but not delete.
+- A second token with Read only (run `ob login` again with it): `ob` and the agent still read, and
+  every change is refused with "This token can only read."
+- Revoke a token in Account: the next `ob` command, or the agent's next call, says the token no
+  longer works. Last used shows when each token was last used (it updates when Account opens).
+- Quit (Cmd-Q) right after typing in a page: the app quits once the words have reached the server
+  (it shows "Saving…" if that takes a moment); reopen the page to see them kept. If the connection
+  drops before they get there, Quit asks "Quit anyway?" instead, and Stay keeps them until it's
+  back. Sign Out and closing the window wait the same way.
+
+The server in Docker, as a team would run it (needs Docker Desktop), beside the demo:
+
+```sh
+cd online/deploy && cp .env.example .env
+# in .env: OB_DB_PASSWORD=<letters and digits>, OB_PUBLISH=127.0.0.1:8788
+docker compose up -d --build                     # the first build takes several minutes
+docker compose logs server | grep "setup token"
+```
+
+Then open the app (`online/target/try/openboard-online`), choose First-time setup, and give
+`http://127.0.0.1:8788`, that token and a new workspace. [self-hosting.md](self-hosting.md) is the
+whole guide: HTTPS, invites, backups, updates. `docker compose down -v` removes it all again.
+
+The Mac app as people will get it: `online/packaging/macos/package.sh` (two full release builds,
+Apple silicon and Intel: it takes a while) leaves `OpenBoard-Online-0.1.0-macOS.dmg` in
+`online/target/package/`. Open it, drag the app to Applications and open it from there: the dock
+shows its icon, and the token dialog says `ob` is at
+`/Applications/OpenBoard Online.app/Contents/Helpers/ob`. `online/packaging/macos/check.sh` checks
+the DMG the way the release will.
 
 ## Settings
 

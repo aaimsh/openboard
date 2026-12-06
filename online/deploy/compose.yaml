@@ -1,9 +1,11 @@
 # OpenBoard Online on one machine: Postgres 16, the server, nightly backups, and (with
 # `--profile https`) Caddy for HTTPS. How to run it: ../docs/self-hosting.md.
 #
-#   cp .env.example .env                    # then set OB_DB_PASSWORD (and OB_DOMAIN for HTTPS)
-#   docker compose up -d                    # the server on port 8787
-#   docker compose --profile https up -d    # https://OB_DOMAIN through Caddy
+#   cp .env.example .env                            # then set OB_DB_PASSWORD (and OB_DOMAIN)
+#   docker compose up -d --build                    # the server on port 8787, built from source
+#   docker compose --profile https up -d --build    # also https://OB_DOMAIN through Caddy
+#
+# With OB_IMAGE naming a released image, leave out --build: Compose pulls the image.
 name: openboard-online
 
 services:
