@@ -205,6 +205,8 @@ async fn serve(
                         }
                         continue;
                     }
+                    // A read-only token can't take a page, send its text, or say it is typing.
+                    Ok(ClientFrame::Live { .. }) if !me.session.can_write => continue,
                     Ok(ClientFrame::Live { kind, data }) => {
                         let ok = match Live::parse(&kind, &data) {
                             Live::Typing { channel_id, .. } => {
@@ -441,7 +443,8 @@ async fn pass_on(
 /// Sends everything after `*after` that the person may receive and moves the cursor past it.
 async fn deliver_from(state: &AppState, me: &Member, tx: &mpsc::Sender<Message>, after: &mut i64) -> ApiResult<bool> {
     loop {
-        let events = deliver::visible_events(&state.pool, me.ws, me.user_id, *after, PAGE).await?;
+        let events =
+            deliver::visible_events(&state.pool, me.ws, me.user_id, !me.session.is_api(), *after, PAGE).await?;
         let full_page = events.len() as i64 == PAGE;
         for event in events {
             *after = event.seq;
@@ -502,7 +505,7 @@ pub async fn events(
         .with_details(serde_json::json!({ "head_seq": head })));
     }
     let limit = q.limit.unwrap_or(PAGE).clamp(1, PAGE);
-    let events = deliver::visible_events(&state.pool, ws, me.user_id, q.after, limit).await?;
+    let events = deliver::visible_events(&state.pool, ws, me.user_id, !me.session.is_api(), q.after, limit).await?;
     Ok(axum::Json(EventsPage { head_seq: head, events }))
 }
 

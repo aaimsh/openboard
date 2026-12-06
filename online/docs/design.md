@@ -327,3 +327,78 @@ header's tint, Pinned). Rules, each with a test before the code that needs it:
 | 6.4 | App: Overview tab, Project Settings with the icon picker, the theme editor, themes on screen | `tests/project_screens.rs` |
 | 6.5 | App: Pinned by project with drag and Unpin, module pins, Manage Projects, Import | `tests/project_screens.rs` |
 | 6.6 | Hand run (the demo's icons, themes and pins come from the sample file already); screenshots; report | `tests/demo.rs` checks the icons and themes |
+
+### M7 steps (agents and shipping)
+
+The Mac app's `openboard` command (`core/src/agent.rs`) is the reference for `ob`: the same
+commands, flags, JSON and MCP tools, against the server, with Online's assignee added. Rules, each
+with a test before the code that needs it:
+
+- **API tokens.** A person makes tokens for themselves, in one workspace, in the app: Account >
+  API Tokens > New API Token… (⌥⌘T). A token has a name (one line, at most 60 characters), what
+  it may do (Read and change, or Read only) and when it expires (in 30 days, 90 days, the default,
+  a year, or never). Its secret (`obo_` and 43 characters) is shown once; only its SHA-256 is
+  kept. The list shows the person's tokens in the workspace that aren't revoked, newest first,
+  with when each was made, last used and expires (an expired one says so); Revoke ends one at
+  once. The audit log records making and revoking one (name and access, never the secret).
+- **A token acts as its person**, with their access at each request, in its workspace only
+  (another workspace answers 404). A read-only token can only read: any other method answers 403
+  "This token can only read.", and over the WebSocket it can't take a page or send its text or
+  typing. Tokens can't manage credentials (the password, sessions, tokens) or do what needs the
+  owner or an admin (invites, reset links, roles, deactivation, ownership, the audit log,
+  import): those answer 403 and stay in the app. Deactivating someone revokes their tokens (M3);
+  changing or resetting a password signs out sessions but keeps tokens, which are revoked on
+  their own (Account says so).
+- **`ob`** reads `OB_SERVER` and `OB_TOKEN`, or what `ob login <SERVER>` saved: it asks for the
+  token (typed or piped), checks it, and keeps the server and token in `ob.json`, readable only
+  by the person (in `~/Library/Application Support/OpenBoard Online` on macOS, `%APPDATA%\OpenBoard
+  Online` on Windows, `$XDG_CONFIG_HOME/openboard-online` elsewhere). `ob logout` forgets them;
+  `ob whoami` says who and where. Commands: `projects`, `tasks`, `show`, `search`, `add`, `edit`,
+  `move`, `done`, `archive`, `restore`, `delete --yes`, `mcp`, `help`, as in the Mac app. Names
+  are what people see: projects by key or name, work items by `KEY-N`, lanes by name or status
+  word, labels and modules by name; an unknown one is refused with the list of real ones, and
+  nothing changes. New work items go to the bottom of the first To Do lane unless `--top` or
+  `--status`. Online adds `--assignee NAME|EMAIL|me` (`--no-assignee`) to `add` and `edit`, an
+  `--assignee` filter to `tasks`, the assignee in the JSON, and who made each change in the
+  history. Output is JSON on stdout; errors go to stderr with exit code 1, in the server's words
+  where it refused ("You can view this project but not change it."). A revoked or expired token
+  says to make a new one in the app and run `ob login`.
+- **The MCP server** (`ob mcp`, stdio) has the Mac app's eight tools (no delete) and sends the
+  guide as its instructions. The guide is the first part of `online/AGENTS.md`, up to its marker
+  line, also printed by `ob help`. Every change an agent makes is its person's, in the work
+  item's history and live in every app.
+- **Quit and Sign Out save first.** Quit, Sign Out and closing the window first save what is
+  being typed (a page, a work item's title or notes) and wait, showing "Saving…", until unsaved
+  changes reach the server (at most 10 seconds). Changes that can't reach it (offline, refused)
+  ask "Quit anyway?" before anything is lost.
+- **The server in Docker.** `online/deploy/`: a Dockerfile (the server and `ob`, built from
+  source; runs as a user without privileges), `compose.yaml` (Postgres 16 created with C.UTF-8,
+  the server, nightly backups, and Caddy for HTTPS with `--profile https`), `.env.example`. A
+  server that isn't set up and has no `OB_SETUP_TOKEN` makes a setup token and prints it in its
+  log (a new one each start until set up). The server stops cleanly on SIGTERM and has a health
+  check (`ob-server check`).
+- **Backups.** `pg_dump --format=custom` every night (`OB_BACKUP_AT`, default 03:00 in
+  `OB_BACKUP_TZ`, default UTC), kept `OB_BACKUP_KEEP_DAYS` (14) days, in `./backups`;
+  `deploy/backup.sh` makes one now, `deploy/restore.sh FILE` puts one back (stops the server,
+  recreates the database, restores, starts it). A backup that was restored gives back the same
+  workspace (CI job `compose`: set up through the API, add work, back up, wipe, restore, find it).
+- **Packages.** macOS: `OpenBoard Online.app` (Apple silicon and Intel in one, macOS 12 or newer),
+  with `ob` inside (`Contents/Helpers/ob`), in a DMG; signed ad hoc (no Apple Developer ID here).
+  Windows: an installer for one person (no administrator; Start menu entry, `ob` on the person's
+  PATH, uninstall) and a zip; not signed. Both have the app icon: the prototype's mark (an "O" on
+  its violet to pink square). `ob` alone for macOS, Windows and Linux. The token dialog shows
+  where this app's `ob` is.
+- **Release.** `.github/workflows/online-release.yml` on a tag `online-v<version>` (the version in
+  `online/Cargo.toml`): the Online checks first, then the packages, the server image
+  (`ghcr.io/<owner>/openboard-online-server:<version>` and `latest`), and a GitHub release with
+  them. Run by hand (or when packaging files change) it builds everything and keeps it as the
+  run's artifacts, without a release.
+
+| Step | What | Tests |
+|---|---|---|
+| 7.1 | Server: API tokens; read-only and app-only rules; the setup token in the log; SIGTERM; `ob-server check` | `tests/tokens.rs`; `tests/auth.rs` (password change keeps tokens) |
+| 7.2 | `ob` and its MCP server | `ob-cli` unit tests (the Mac app's command-line and MCP tests); `ob-server/tests/agent.rs` (the Mac app's tool tests against a server, plus tokens, guests, assignees) |
+| 7.3 | App: API Tokens on Account and the token dialog; Quit, Sign Out and closing the window save first | `tests/people_screens.rs`; `tests/docs_screens.rs`; unit tests in `ob-client` |
+| 7.4 | Docker Compose, backups and restore | CI job `compose` (also run here) |
+| 7.5 | App icon, macOS and Windows packages, release workflow | CI job `packages` (dry run: each package is built and opened) |
+| 7.6 | Hand run (an agent through `ob mcp` on the demo); `docs/self-hosting.md`; `try.md` "What to try (M7)"; report | |

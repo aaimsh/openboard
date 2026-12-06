@@ -335,6 +335,7 @@ pub async fn transfer_ownership(
     if me.role != WorkspaceRole::Owner {
         return Err(ApiError::forbidden("Only the owner can transfer ownership."));
     }
+    me.session.in_app()?;
     let mut tx = state.pool.begin().await?;
     let (role, deactivated): (String, bool) = sqlx::query_as(
         "SELECT role, deactivated_at IS NOT NULL FROM workspace_member WHERE workspace_id = $1 AND user_id = $2 FOR UPDATE",

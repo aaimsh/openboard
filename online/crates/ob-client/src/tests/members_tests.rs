@@ -414,6 +414,18 @@ fn audit_rows_read_like_the_prototypes() {
             row("member.role", OWNER, &uid(555).to_string(), json!({ "role": "guest", "from": "member" })),
             "Changed someone from member to guest",
         ),
+        (
+            row("api_token.created", OWNER, "x", json!({ "name": "Claude on my laptop", "scope": "write" })),
+            "Created the API token “Claude on my laptop” (read and change)",
+        ),
+        (
+            row("api_token.created", OWNER, "x", json!({ "name": "Reports", "scope": "read" })),
+            "Created the API token “Reports” (read only)",
+        ),
+        (
+            row("api_token.revoked", OWNER, "x", json!({ "name": "Reports", "scope": "read" })),
+            "Revoked the API token “Reports”",
+        ),
         (row("something.new", OWNER, "", json!({})), "something.new"),
     ];
     for (r, text) in cases {

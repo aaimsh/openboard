@@ -9,6 +9,7 @@ pub mod projects;
 pub mod search;
 pub mod structure;
 pub mod tasks;
+pub mod tokens;
 pub mod workspace;
 
 use axum::Router;
@@ -16,7 +17,7 @@ use axum::routing::{delete, get, post};
 
 use crate::state::AppState;
 
-/// Project, lane, label, module, task, pin, chat and page routes.
+/// Project, lane, label, module, task, pin, chat, page and API token routes.
 pub fn routes(api: Router<AppState>) -> Router<AppState> {
     api.route("/workspaces/{ws}/projects", get(projects::list).post(projects::create))
         .route("/workspaces/{ws}/projects/suggest-key", get(projects::suggest_key))
@@ -75,4 +76,6 @@ pub fn routes(api: Router<AppState>) -> Router<AppState> {
         .route("/docs/{id}/revisions", get(docs::revisions))
         .route("/docs/{id}/revisions/{revision}/restore", post(docs::restore_revision))
         .route("/docs/{id}/mentions", get(docs::mentions))
+        .route("/workspaces/{ws}/api-tokens", get(tokens::list).post(tokens::create))
+        .route("/workspaces/{ws}/api-tokens/{id}", delete(tokens::revoke))
 }

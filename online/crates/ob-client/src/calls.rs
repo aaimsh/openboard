@@ -4,7 +4,7 @@
 //! changes; the live session sends them in the same queue as the changes, so an invite naming a
 //! project made a moment ago arrives after that project.
 use chrono::{DateTime, Utc};
-use ob_shared::model::{Visibility, WorkspaceRole};
+use ob_shared::model::{TokenScope, Visibility, WorkspaceRole};
 use ob_shared::records::{InviteProjectRecord, Snapshot};
 use ob_shared::wire::ImportSummary;
 use serde::Deserialize;
@@ -241,6 +241,11 @@ impl AuditRow {
             },
             "project.member_removed" => format!("Removed {user} from {}", project()),
             "project.deleted" => format!("Deleted the project {} ({})", s("name"), s("key")),
+            "api_token.created" => {
+                let scope = TokenScope::parse(&s("scope")).unwrap_or(TokenScope::Read);
+                format!("Created the API token “{}” ({})", s("name"), scope.display().to_lowercase())
+            }
+            "api_token.revoked" => format!("Revoked the API token “{}”", s("name")),
             other => other.to_string(),
         }
     }

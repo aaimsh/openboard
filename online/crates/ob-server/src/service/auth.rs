@@ -252,7 +252,11 @@ pub async fn logout(State(state): State<AppState>, session: Session) -> ApiResul
 pub async fn me(State(state): State<AppState>, session: Session) -> ApiResult<Json<serde_json::Value>> {
     let mut conn = state.pool.acquire().await?;
     let user = user(&mut conn, session.user_id).await?;
-    let workspaces = workspaces(&mut conn, session.user_id).await?;
+    let mut workspaces = workspaces(&mut conn, session.user_id).await?;
+    // An API token belongs to one workspace.
+    if let Some(own) = session.workspace {
+        workspaces.retain(|w| w.id == own);
+    }
     Ok(Json(json!({ "user": user, "workspaces": workspaces })))
 }
 
@@ -306,7 +310,8 @@ pub struct PasswordBody {
     pub new_password: String,
 }
 
-/// Changes the password and signs out every other session.
+/// Changes the password and signs out every other session. API tokens stay: they are listed
+/// and revoked on their own.
 pub async fn change_password(
     State(state): State<AppState>,
     session: Session,
@@ -330,11 +335,14 @@ pub async fn change_password(
         .bind(new_hash)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("UPDATE auth_token SET revoked_at = now() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL")
-        .bind(session.user_id)
-        .bind(session.token_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE auth_token SET revoked_at = now()
+         WHERE user_id = $1 AND id <> $2 AND kind = 'session' AND revoked_at IS NULL",
+    )
+    .bind(session.user_id)
+    .bind(session.token_id)
+    .execute(&mut *tx)
+    .await?;
     audit::write(&mut tx, None, Some(session.user_id), "password.changed", &session.user_id.to_string(), json!({}))
         .await?;
     tx.commit().await?;
@@ -353,6 +361,7 @@ pub struct SessionInfo {
 }
 
 pub async fn sessions(State(state): State<AppState>, session: Session) -> ApiResult<Json<Vec<SessionInfo>>> {
+    session.in_app()?;
     Ok(Json(
         sqlx::query_as(
             "SELECT id, kind, label, created_at, last_used_at, id = $2 AS current FROM auth_token
@@ -371,8 +380,10 @@ pub async fn delete_session(
     session: Session,
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
-    let n =
-        sqlx::query("UPDATE auth_token SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL")
+    session.in_app()?;
+    let n = sqlx::query(
+        "UPDATE auth_token SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND kind = 'session' AND revoked_at IS NULL",
+    )
             .bind(id)
             .bind(session.user_id)
             .execute(&state.pool)

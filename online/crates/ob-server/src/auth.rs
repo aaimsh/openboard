@@ -38,12 +38,39 @@ pub async fn session_for_token(state: &AppState, token: &str) -> ApiResult<Sessi
     Ok(Session { token_id, user_id, kind, can_write: scope == "write", workspace })
 }
 
+impl Session {
+    /// An API token rather than a signed-in app.
+    pub fn is_api(&self) -> bool {
+        self.kind == "api"
+    }
+
+    /// What only a signed-in app may do: manage credentials, and what needs the owner or an
+    /// admin. API tokens are for agents working on the work, not on people and access.
+    pub fn in_app(&self) -> ApiResult<&Self> {
+        if self.is_api() { Err(ApiError::forbidden("API tokens can't do this. Use the app.")) } else { Ok(self) }
+    }
+}
+
+/// Whether a request changes something. Reading is GET and HEAD; logging out ends the token
+/// itself, which a read-only token may do.
+fn changes(parts: &Parts) -> bool {
+    use axum::http::Method;
+    // Inside the nested `/api/v1` router the URI has lost its prefix; the original keeps it.
+    let path = parts.extensions.get::<axum::extract::OriginalUri>().map_or(parts.uri.path(), |u| u.path());
+    !(parts.method == Method::GET || parts.method == Method::HEAD || path == "/api/v1/auth/logout")
+}
+
 impl FromRequestParts<AppState> for Session {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
         let token = bearer(parts).ok_or_else(ApiError::unauthorized)?;
-        session_for_token(state, token).await
+        let session = session_for_token(state, token).await?;
+        // One rule for every route: a read-only token reads.
+        if !session.can_write && changes(parts) {
+            return Err(ApiError::forbidden("This token can only read."));
+        }
+        Ok(session)
     }
 }
 
@@ -76,8 +103,13 @@ impl Member {
         if self.session.can_write { Ok(self) } else { Err(ApiError::forbidden("This token can only read.")) }
     }
 
+    /// The owner and admins, in the app: what needs them stays out of API tokens' reach.
     pub fn staff(&self) -> ApiResult<&Self> {
-        if self.role.is_staff() { Ok(self) } else { Err(ApiError::forbidden("Only the owner and admins can do this.")) }
+        if !self.role.is_staff() {
+            return Err(ApiError::forbidden("Only the owner and admins can do this."));
+        }
+        self.session.in_app()?;
+        Ok(self)
     }
 
     pub fn not_guest(&self) -> ApiResult<&Self> {

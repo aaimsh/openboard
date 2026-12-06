@@ -81,6 +81,11 @@ text_enum! {
     ChannelKind { Public = "public" / "Public", Private = "private" / "Private", Project = "project" / "Project", Dm = "dm" / "Direct message" }
 }
 
+text_enum! {
+    /// What an API token may do: read only, or read and change what its person could.
+    TokenScope { Read = "read" / "Read only", Write = "write" / "Read and change" }
+}
+
 impl WorkspaceRole {
     /// Owner and admin: invites, reset links, audit, import, and manage on every project.
     pub fn is_staff(self) -> bool {

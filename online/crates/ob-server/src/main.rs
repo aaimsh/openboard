@@ -2,14 +2,25 @@
 //!
 //! - `DATABASE_URL` (required): Postgres 16 with a C.UTF-8 or other UTF-8 collation.
 //! - `OB_BIND` (default `0.0.0.0:8787`).
-//! - `OB_SETUP_TOKEN`: needed once, to create the owner and the workspace.
+//! - `OB_SETUP_TOKEN`: needed once, to create the owner and the workspace. Without it, a server
+//!   that isn't set up makes one and prints it in its log.
 //! - `OB_DB_POOL` (default 20): database connections.
+//!
+//! `ob-server check` asks the server at `OB_BIND` whether it is ready (for Docker's health
+//! check): exit code 0 when it is.
+use std::future::IntoFuture;
 use std::time::Duration;
 
 use ob_server::state::{AppState, Config};
 
+const DEFAULT_BIND: &str = "0.0.0.0:8787";
+
 #[tokio::main]
 async fn main() {
+    if std::env::args().nth(1).as_deref() == Some("check") {
+        let bind = std::env::var("OB_BIND").unwrap_or_else(|_| DEFAULT_BIND.into());
+        std::process::exit(if ob_server::health::ready(&bind, Duration::from_secs(5)) { 0 } else { 1 });
+    }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
@@ -21,17 +32,35 @@ async fn main() {
 
 async fn run() -> Result<(), String> {
     let url = std::env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is not set.".to_string())?;
-    let bind = std::env::var("OB_BIND").unwrap_or_else(|_| "0.0.0.0:8787".into());
+    let bind = std::env::var("OB_BIND").unwrap_or_else(|_| DEFAULT_BIND.into());
     let pool_size = match std::env::var("OB_DB_POOL") {
         Ok(v) => v.parse().map_err(|_| format!("OB_DB_POOL is not a number: {v}"))?,
         Err(_) => 20,
     };
-    let config = Config {
-        setup_token: std::env::var("OB_SETUP_TOKEN").ok().filter(|t| !t.trim().is_empty()),
-        ..Config::default()
-    };
     let pool = ob_server::db::connect(&url, pool_size).await.map_err(|e| e.to_string())?;
     ob_server::db::migrate(&pool).await.map_err(|e| e.to_string())?;
+    let configured = std::env::var("OB_SETUP_TOKEN").ok().filter(|t| !t.trim().is_empty());
+    let set_up: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM workspace)")
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    let setup_token = match (set_up, configured) {
+        (true, configured) => configured,
+        (false, Some(configured)) => {
+            tracing::info!(
+                "not set up yet: open OpenBoard Online, choose First-time setup, and give the setup token in OB_SETUP_TOKEN"
+            );
+            Some(configured)
+        }
+        (false, None) => {
+            let token = ob_server::security::new_token();
+            tracing::info!(
+                "not set up yet: open OpenBoard Online, choose First-time setup, and give this setup token: {token} (a new one at each start until set up)"
+            );
+            Some(token)
+        }
+    };
+    let config = Config { setup_token, ..Config::default() };
     let state = AppState::new(pool.clone(), config);
 
     // Events older than the retention go once an hour; a cursor before them gets `resync`.
@@ -50,10 +79,40 @@ async fn run() -> Result<(), String> {
 
     let listener = tokio::net::TcpListener::bind(&bind).await.map_err(|e| format!("cannot listen on {bind}: {e}"))?;
     tracing::info!(%bind, "serving");
-    axum::serve(listener, ob_server::http::router(state))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await
-        .map_err(|e| e.to_string())
+    let (stop, stopping) = tokio::sync::oneshot::channel::<()>();
+    let mut serving = tokio::spawn(
+        axum::serve(listener, ob_server::http::router(state))
+            .with_graceful_shutdown(async {
+                let _ = stopping.await;
+            })
+            .into_future(),
+    );
+    tokio::select! {
+        ended = &mut serving => return ended.map_err(|e| e.to_string())?.map_err(|e| e.to_string()),
+        _ = stopped() => {}
+    }
+    // Requests under way finish; live connections (which never do) get a few seconds.
+    let _ = stop.send(());
+    if tokio::time::timeout(Duration::from_secs(5), serving).await.is_err() {
+        tracing::info!("live connections still open; closing them");
+    }
+    tracing::info!("stopped");
+    Ok(())
+}
+
+/// Ctrl-C, or SIGTERM (how Docker and service managers stop a program).
+async fn stopped() {
+    #[cfg(unix)]
+    {
+        let mut term =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM can be watched");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }

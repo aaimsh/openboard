@@ -18,11 +18,13 @@ pub const PAGE: i64 = 500;
 
 type EventRow = (i64, DateTime<Utc>, Option<Uuid>, String, Option<Uuid>, String, serde_json::Value);
 
-/// Events after `after` (at most `limit`) that `user` may receive, in seq order.
+/// Events after `after` (at most `limit`) that `user` may receive, in seq order. `in_app` is
+/// false for an API token, which gets none of the owner's and admins' own events (invites).
 pub async fn visible_events(
     pool: &PgPool,
     ws: Uuid,
     user: Uuid,
+    in_app: bool,
     after: i64,
     limit: i64,
 ) -> ApiResult<Vec<EventEnvelope>> {
@@ -40,7 +42,7 @@ pub async fn visible_events(
                    OR e.kind NOT LIKE 'member.%'
                    OR (e.data ->> 'user_id')::uuid IN (SELECT ob_visible_people($1, $2))
                WHEN 'staff' THEN me.role <> 'guest'
-               WHEN 'admins' THEN me.role IN ('owner', 'admin')
+               WHEN 'admins' THEN me.role IN ('owner', 'admin') AND $5
                WHEN 'project' THEN e.scope_id IN (SELECT project_id FROM ob_visible_projects($1, $2))
                WHEN 'channel' THEN e.scope_id IN (SELECT channel_id FROM ob_visible_channels($1, $2))
                WHEN 'user' THEN e.scope_id = $2
@@ -53,6 +55,7 @@ pub async fn visible_events(
     .bind(user)
     .bind(after)
     .bind(limit)
+    .bind(in_app)
     .fetch_all(pool)
     .await?;
     Ok(rows

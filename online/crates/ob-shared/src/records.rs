@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::model::{
-    ChannelKind, PinKind, Priority, ProjectRole, TaskKind, TaskStatus, ThemeMode, Visibility, WorkspaceRole,
+    ChannelKind, PinKind, Priority, ProjectRole, TaskKind, TaskStatus, ThemeMode, TokenScope, Visibility, WorkspaceRole,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -389,4 +389,24 @@ pub struct UserRef {
 pub struct MemberChange {
     pub user_id: Uuid,
     pub person: PersonRecord,
+}
+
+/// One of a person's API tokens, as their Account lists it. The secret is never in it: it is
+/// shown once, in [`MadeApiToken`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApiTokenRecord {
+    pub id: Uuid,
+    pub name: String,
+    pub scope: TokenScope,
+    pub created_at: DateTime<Utc>,
+    pub last_used_at: Option<DateTime<Utc>>,
+    /// `None`: never expires.
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+/// What making a token answers: the token, and its secret, this once.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MadeApiToken {
+    pub token: ApiTokenRecord,
+    pub secret: String,
 }

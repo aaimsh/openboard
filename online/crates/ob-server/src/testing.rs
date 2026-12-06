@@ -10,7 +10,8 @@ pub fn admin_url() -> String {
         .expect("DATABASE_URL is not set. Run `eval \"$(scripts/pg-dev.sh start)\"` in online/ first.")
 }
 
-fn url_for(db: &str) -> String {
+/// The address of database `db` on the server `DATABASE_URL` names.
+pub fn url_for(db: &str) -> String {
     let base = admin_url();
     let (head, _) = base.rsplit_once('/').expect("DATABASE_URL has no database name");
     format!("{head}/{db}")
