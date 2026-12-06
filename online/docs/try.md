@@ -76,14 +76,14 @@ As Maya (or Omar, the admin):
   Open a window for the new person, `online/scripts/try.sh open sara@client.test` (any new
   email), choose "I have an invite or reset link", paste, Continue, and join. The join screen
   says who invited them and to which projects; they see only those.
-- A project's Members & Access tab (Cmd-Option-5 on it): add the guest to another project or
+- A project's Members & Access tab (Cmd-Option-6 on it): add the guest to another project or
   change their role; their window follows within a second or two.
 - Assign them a work item: it shows under Assigned to me (Cmd-2) in their window.
 - Deactivate them: their window goes back to sign-in and says why; their open work items are
   unassigned. Reactivate them, make a reset link, and paste it in their window: it says whose
   password it sets.
 - Invites (Cmd-5) and the Audit Log (Cmd-6): every change of access, with who made it.
-- Account (Cmd-, or your name at the bottom of the sidebar): rename yourself, change your
+- Account (Cmd-Option-U, or your name at the bottom of the sidebar): rename yourself, change your
   password, sign out your other sessions.
 
 ## What to try (M4)
@@ -116,7 +116,7 @@ As Maya:
 
 - The sidebar's Docs lists the workspace's pages as a tree: Team handbook with Onboarding and How
   we use OpenBoard under it, and the Arabic writing guide. A project's pages are on its Docs tab
-  (Cmd-Option-2).
+  (Cmd-Option-3).
 - Open Team handbook: the editor is on the left, the page as it reads on the right. Type: it
   saves 0.7 s after you stop ("Saving…", then "Saved · v3"). View (Cmd-Shift-E) shows only the
   page.
@@ -139,8 +139,34 @@ With a second window for Lina (`online/scripts/try.sh open lina`):
 In a window for Rami, the guest (`online/scripts/try.sh open rami`): no workspace pages, and
 Personal Website's Docs tab has its two pages.
 
-Not in the app yet: the Mac app extras such as the list view and themes (M6), and the `ob`
-command (M7).
+## What to try (M6)
+
+As Maya:
+
+- Open OpenBoard App: its theme (violet to pink, with grain) tints the sidebar and, faintly, the
+  window. Each demo project has the sample file's icon and theme; Old Blog's is dark.
+- The Overview tab (Cmd-Option-2): open, in progress, overdue and done; progress; due soon;
+  recently completed; each lane; each person's open work; labels and modules.
+- The board's Display menu: Kanban or List (also Cmd-Option-L), what cards show, density, and how
+  much of the Done lane shows (try Last 7 days).
+- Settings (Cmd-,, or Settings at the top of the sidebar): Light, Dark or System, the accent,
+  where new work items go (the bottom of their lane, unless you pick the top), how far project
+  themes reach.
+- The Project menu on a project you manage: Project Settings (Cmd-Option-E), Change Icon
+  (Cmd-Option-I: emoji with search, or symbols), Edit Theme (Cmd-Shift-T: colors, Light or Dark,
+  intensity and grain; you see each change at once, and it saves when it closes).
+- Pinned (Cmd-3): Maya's pins under their project; drag one to move it, Unpin to remove it. Pin a
+  module from Labels and modules or from the Overview.
+- Manage Projects (Cmd-Option-P): drag a project to change everyone's order; archive, restore, and
+  delete (it asks first: try it on a project you imported, not the demo's).
+- Import (Cmd-O, or Settings > Data): pick an export file from the Mac app (File > Export… there),
+  then Merge. Replace All deletes every project first and asks again; `try.sh reset` brings the
+  demo back.
+
+With a second window for Lina (`online/scripts/try.sh open lina`): Maya's project order, an import
+or a deleted project show in Lina's window within a second or two.
+
+Not in the app yet: the `ob` command and MCP server with API tokens (M7).
 
 ## Settings
 
