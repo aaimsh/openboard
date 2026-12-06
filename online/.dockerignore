@@ -1,0 +1,7 @@
+# The server image's build context (deploy/Dockerfile): the workspace without its build output,
+# docs or local deploy files.
+target
+docs
+deploy/.env
+deploy/backups
+**/*.dump

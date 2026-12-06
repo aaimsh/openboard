@@ -5,10 +5,12 @@
 //! - `OB_SETUP_TOKEN`: needed once, to create the owner and the workspace. Without it, a server
 //!   that isn't set up makes one and prints it in its log.
 //! - `OB_DB_POOL` (default 20): database connections.
+//! - `RUST_LOG` (default `info`) and `NO_COLOR`: the log, which has colors only on a terminal.
 //!
 //! `ob-server check` asks the server at `OB_BIND` whether it is ready (for Docker's health
 //! check): exit code 0 when it is.
 use std::future::IntoFuture;
+use std::io::IsTerminal;
 use std::time::Duration;
 
 use ob_server::state::{AppState, Config};
@@ -21,8 +23,11 @@ async fn main() {
         let bind = std::env::var("OB_BIND").unwrap_or_else(|_| DEFAULT_BIND.into());
         std::process::exit(if ob_server::health::ready(&bind, Duration::from_secs(5)) { 0 } else { 1 });
     }
+    // Colors only on a terminal (and not with NO_COLOR): Docker and log files get plain text.
+    let colors = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty());
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with_ansi(colors)
         .init();
     if let Err(message) = run().await {
         eprintln!("ob-server: {message}");

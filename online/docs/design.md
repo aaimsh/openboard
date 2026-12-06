@@ -380,8 +380,8 @@ with a test before the code that needs it:
   source; runs as a user without privileges), `compose.yaml` (Postgres 16 created with C.UTF-8,
   the server, nightly backups, and Caddy for HTTPS with `--profile https`), `.env.example`. A
   server that isn't set up and has no `OB_SETUP_TOKEN` makes a setup token and prints it in its
-  log (a new one each start until set up). The server stops cleanly on SIGTERM and has a health
-  check (`ob-server check`).
+  log (a new one each start until set up). The log is plain text (colors only on a terminal).
+  The server stops cleanly on SIGTERM and has a health check (`ob-server check`).
 - **Backups.** `pg_dump --format=custom` every night (`OB_BACKUP_AT`, default 03:00 in
   `OB_BACKUP_TZ`, default UTC), kept `OB_BACKUP_KEEP_DAYS` (14) days, in `./backups`;
   `deploy/backup.sh` makes one now, `deploy/restore.sh FILE` puts one back (stops the server,

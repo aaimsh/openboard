@@ -1,6 +1,7 @@
 //! M7: the `ob-server` program as Docker runs it. Not set up and given no `OB_SETUP_TOKEN`, it
 //! makes a setup token and prints it in its log; `ob-server check` says whether it is ready; it
-//! stops cleanly on SIGTERM.
+//! stops cleanly on SIGTERM. Its log has no color codes when it goes to a file or a pipe, as under
+//! Docker.
 #![cfg(unix)]
 
 use std::io::{BufRead, BufReader};
@@ -136,4 +137,5 @@ async fn a_server_given_a_setup_token_says_where_it_is_and_never_prints_it() {
     let log = stop(server);
     assert!(log.iter().all(|l| !l.contains("chosen-by-me-0123456789")), "{log:?}");
     assert!(log.iter().any(|l| l.contains("OB_SETUP_TOKEN")), "{log:?}");
+    assert!(log.iter().all(|l| !l.contains('\u{1b}')), "color codes in a log that is not a terminal: {log:?}");
 }

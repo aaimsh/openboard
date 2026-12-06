@@ -115,6 +115,16 @@ jobs:
       - name: The guest flow through two app windows
         run: cargo test --locked -p ob-app --test guest_flow -- --ignored
 
+  # Docker Compose end to end (scripts/compose-check.sh): the server image builds and runs without
+  # privileges, setup through the API, `ob` in the image with an API token, a backup made, the
+  # database wiped and the backup restored, HTTPS through Caddy, and a clean stop.
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compose, backups and restore
+        run: scripts/compose-check.sh
+
   # scripts/try.sh on a Mac, as someone trying the app runs it: Postgres 16 from Homebrew, a build
   # with the Command Line Tools only (no Xcode), the demo workspace, the app opened, then the API
   # as the demo people, a restart that keeps the data, and a reset.
