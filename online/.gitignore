@@ -2,3 +2,4 @@ target/
 # Docker Compose: the settings (a password) and the backups stay on the server.
 deploy/.env
 deploy/backups/
+__pycache__/
