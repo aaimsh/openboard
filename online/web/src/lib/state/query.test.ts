@@ -32,6 +32,7 @@ import {
   pinned,
   pinnedByProject,
   projects,
+  refFor,
   search,
   searchIsEmpty,
   taskRef,
@@ -123,6 +124,7 @@ describe('what the screens show', () => {
   it('makes ids and initials', () => {
     const s = world(OWNER)
     expect(taskRef(s, s.tasks[uid(12)]!)).toBe('WEB-2')
+    expect(refFor('WEB', 0), 'before the server numbers it').toBe('WEB-…')
     expect(initials('Maya Owner')).toBe('MO')
     expect(initials('مريم')).toBe('م')
     expect(initials('  ')).toBe('')

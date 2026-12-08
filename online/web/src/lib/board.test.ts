@@ -1,0 +1,312 @@
+import { describe, expect, it } from 'vitest'
+import {
+  anchors,
+  assigneeChoices,
+  assigneeOf,
+  assigneeValue,
+  defaultLane,
+  EDGE,
+  edgeStep,
+  indexAt,
+  keepLanes,
+  labelChoices,
+  laneAt,
+  laneItems,
+  MAX_STEP,
+  moduleChoices,
+  moveFor,
+  newTask,
+  PRIORITY_CHOICES,
+  REACH,
+  shownFilter,
+  showsStatus,
+  SLOT,
+  type NewTaskFields,
+} from './board'
+import { DOING, label, lane, MEMBER, module, OWNER, SECRET, TODO, uid, VIEWER, WEB, world } from './state/fixtures'
+import { board, type LaneView } from './state/query'
+
+describe('where a dropped card goes', () => {
+  const others = ['a', 'b', 'c']
+
+  it('tells the server the cards on either side of the slot, as the lane shows them', () => {
+    expect(anchors(others, 0)).toEqual({ after: null, before: 'a' })
+    expect(anchors(others, 1)).toEqual({ after: 'a', before: 'b' })
+    expect(anchors(others, 2)).toEqual({ after: 'b', before: 'c' })
+    expect(anchors(others, 3)).toEqual({ after: 'c', before: null })
+    expect(anchors([], 0), 'an empty lane').toEqual({ after: null, before: null })
+  })
+
+  it('keeps a slot outside the lane at its ends', () => {
+    expect(anchors(others, 7)).toEqual({ after: 'c', before: null })
+    expect(anchors(others, -1)).toEqual({ after: null, before: 'a' })
+  })
+
+  it('moves the card to the slot’s lane, or not at all when it is where the card was', () => {
+    const from = { lane: 'todo', index: 1 }
+    expect(moveFor('x', from, { lane: 'todo', index: 1 }, others), 'dropped where it was').toBeNull()
+    expect(moveFor('x', from, null, others), 'dropped away from the board').toBeNull()
+    expect(moveFor('x', from, { lane: 'todo', index: 2 }, others)).toEqual({
+      type: 'MoveTask',
+      id: 'x',
+      lane_id: 'todo',
+      after: 'b',
+      before: 'c',
+    })
+    expect(moveFor('x', from, { lane: 'doing', index: 0 }, [])).toEqual({
+      type: 'MoveTask',
+      id: 'x',
+      lane_id: 'doing',
+      after: null,
+      before: null,
+    })
+    expect(
+      moveFor('x', from, { lane: 'doing', index: 1 }, others),
+      'the same place in another lane is a move',
+    ).toEqual({
+      type: 'MoveTask',
+      id: 'x',
+      lane_id: 'doing',
+      after: 'a',
+      before: 'b',
+    })
+  })
+})
+
+describe('the slot under the pointer', () => {
+  const boardBox = { left: 250, top: 120, right: 1250, bottom: 800 }
+  // Three lanes of 280 with 12 between them, from 270.
+  const lanes = [
+    { left: 270, right: 550 },
+    { left: 562, right: 842 },
+    { left: 854, right: 1134 },
+  ]
+
+  it('is in the lane the pointer is over', () => {
+    expect(laneAt(300, 400, boardBox, lanes)).toBe(0)
+    expect(laneAt(700, 400, boardBox, lanes)).toBe(1)
+    expect(laneAt(1134, 400, boardBox, lanes)).toBe(2)
+  })
+
+  it('is in the nearest lane between lanes and a little past the last one', () => {
+    expect(laneAt(553, 400, boardBox, lanes)).toBe(0)
+    expect(laneAt(559, 400, boardBox, lanes)).toBe(1)
+    expect(laneAt(556, 400, boardBox, lanes), 'halfway goes to the first').toBe(0)
+    expect(laneAt(1134 + REACH, 400, boardBox, lanes)).toBe(2)
+    expect(laneAt(1134 + REACH + 1, 400, boardBox, lanes), 'too far past the last lane').toBeNull()
+  })
+
+  it('takes a pointer a little above or below the board, but not one beside it', () => {
+    expect(laneAt(300, 120 - REACH, boardBox, lanes)).toBe(0)
+    expect(laneAt(300, 120 - REACH - 1, boardBox, lanes)).toBeNull()
+    expect(laneAt(300, 800 + REACH, boardBox, lanes)).toBe(0)
+    expect(laneAt(249, 400, boardBox, lanes), 'over the sidebar').toBeNull()
+    expect(laneAt(300, 400, boardBox, []), 'a board without lanes').toBeNull()
+  })
+
+  it('is before the first card whose middle is below the pointer', () => {
+    const middles = [30, 100, 170]
+    expect(indexAt(middles, 0)).toBe(0)
+    expect(indexAt(middles, 30), 'on a middle goes before that card').toBe(0)
+    expect(indexAt(middles, 31)).toBe(1)
+    expect(indexAt(middles, 120)).toBe(2)
+    expect(indexAt(middles, 500)).toBe(3)
+    expect(indexAt([], 50)).toBe(0)
+  })
+})
+
+describe('scrolling while dragging', () => {
+  it('scrolls toward the edge the pointer is near, faster nearer, and not in between', () => {
+    expect(edgeStep(300, 0, 600)).toBe(0)
+    expect(edgeStep(EDGE, 0, 600), 'just outside the edge zone').toBe(0)
+    expect(edgeStep(0, 0, 600)).toBe(-MAX_STEP)
+    expect(edgeStep(EDGE / 2, 0, 600)).toBe(-MAX_STEP / 2)
+    expect(edgeStep(600, 0, 600)).toBe(MAX_STEP)
+    expect(edgeStep(600 - EDGE / 2, 0, 600)).toBe(MAX_STEP / 2)
+    expect(edgeStep(600 - EDGE + 1, 0, 600), 'starts slowly').toBe(1)
+  })
+
+  it('keeps its top speed past the edges', () => {
+    expect(edgeStep(-200, 0, 600)).toBe(-MAX_STEP)
+    expect(edgeStep(900, 0, 600)).toBe(MAX_STEP)
+  })
+
+  it('splits a short list between its two ends', () => {
+    expect(edgeStep(30, 0, 60), 'the exact middle doesn’t scroll').toBe(0)
+    expect(edgeStep(10, 0, 60)).toBeLessThan(0)
+    expect(edgeStep(50, 0, 60)).toBeGreaterThan(0)
+    expect(edgeStep(5, 0, 0), 'no room at all').toBe(0)
+  })
+})
+
+describe('a lane while a card is dragged', () => {
+  const cards = [{ id: 'a' }, { id: 'x' }, { id: 'b' }]
+  const keys = (items: ReturnType<typeof laneItems>) =>
+    items.map((i) => (i.task === null ? 'slot' : i.away ? `(${i.key})` : i.key))
+
+  it('shows its cards when nothing is dragged', () => {
+    expect(keys(laneItems(cards, null, null))).toEqual(['a', 'x', 'b'])
+  })
+
+  it('keeps the dragged card, out of sight, and opens the slot before the card it counts', () => {
+    expect(keys(laneItems(cards, 'x', 0))).toEqual(['slot', 'a', '(x)', 'b'])
+    expect(keys(laneItems(cards, 'x', 1))).toEqual(['a', '(x)', 'slot', 'b'])
+    expect(keys(laneItems(cards, 'x', 2))).toEqual(['a', '(x)', 'b', 'slot'])
+    expect(keys(laneItems(cards, 'x', null)), 'the slot is in another lane').toEqual(['a', '(x)', 'b'])
+  })
+
+  it('opens the slot in a lane the card came from elsewhere, and in an empty one', () => {
+    expect(keys(laneItems(cards, null, 3))).toEqual(['a', 'x', 'b', 'slot'])
+    expect(keys(laneItems(cards, null, 1))).toEqual(['a', 'slot', 'x', 'b'])
+    expect(keys(laneItems([], null, 0))).toEqual(['slot'])
+    expect(laneItems([], null, 0)[0]!.key).toBe(SLOT)
+  })
+})
+
+describe('the board’s lanes', () => {
+  it('show their status only when the name doesn’t say it', () => {
+    expect(showsStatus(lane(1, WEB, 'To Do', 'todo', 'a'))).toBe(false)
+    expect(showsStatus(lane(1, WEB, ' Done ', 'done', 'a'))).toBe(false)
+    expect(showsStatus(lane(1, WEB, 'Review', 'doing', 'a'))).toBe(true)
+    expect(showsStatus(lane(1, WEB, 'to do', 'todo', 'a')), 'as M2: the exact name').toBe(true)
+  })
+
+  it('take a new work item in the first To Do lane, else the first lane', () => {
+    const backlog = lane(1, WEB, 'Backlog', 'backlog', 'a')
+    const ready = lane(2, WEB, 'Ready', 'todo', 'b')
+    const next = lane(3, WEB, 'Next', 'todo', 'c')
+    expect(defaultLane([backlog, ready, next])).toBe(ready)
+    expect(defaultLane([backlog])).toBe(backlog)
+    expect(defaultLane([])).toBeUndefined()
+  })
+
+  it('keep what didn’t change, so the page redraws only the lanes that did', () => {
+    const s = world(OWNER)
+    const before = board(s, uid(WEB), {}, null)
+    const same = board(s, uid(WEB), {}, null)
+    expect(same).not.toBe(before)
+    expect(keepLanes(before, same), 'nothing changed').toBe(before)
+
+    // As the store makes it: only what changed is new.
+    const moved = { ...s, tasks: { ...s.tasks, [uid(12)]: { ...s.tasks[uid(12)]!, lane_id: uid(DOING) } } }
+    const now = board(moved, uid(WEB), {}, null)
+    const kept = keepLanes(before, now)
+    expect(kept).not.toBe(before)
+    const byName = (views: LaneView[], name: string) => views.find((v) => v.lane.name === name)!
+    expect(byName(kept, 'Backlog'), 'an untouched lane').toBe(byName(before, 'Backlog'))
+    expect(byName(kept, 'Done')).toBe(byName(before, 'Done'))
+    expect(byName(kept, 'To Do')).toBe(byName(now, 'To Do'))
+    expect(byName(kept, 'In Progress')).toBe(byName(now, 'In Progress'))
+    expect(keepLanes(before, now.slice(1)).length, 'a lane went').toBe(3)
+  })
+})
+
+describe('the board’s filters', () => {
+  it('name each assignee choice in a value a select can hold', () => {
+    for (const a of ['anyone', 'me', 'unassigned', { person: uid(MEMBER) }] as const) {
+      expect(assigneeOf(assigneeValue(a))).toEqual(a)
+    }
+    expect(assigneeOf('nonsense')).toBe('anyone')
+  })
+
+  it('offer anyone, me, unassigned, then the people who can be assigned', () => {
+    const s = world(OWNER)
+    expect(assigneeChoices(s, uid(WEB), 'anyone').map((c) => c.text)).toEqual([
+      'Anyone',
+      'Me',
+      'Unassigned',
+      'Gus Guest',
+      'Maya Owner',
+      'Omar Member',
+    ])
+  })
+
+  it('keep a chosen person who can no longer be assigned, so the filter still says who it is', () => {
+    const s = world(OWNER)
+    const choices = assigneeChoices(s, uid(WEB), { person: uid(VIEWER) })
+    expect(choices.at(-1)).toEqual({ value: assigneeValue({ person: uid(VIEWER) }), text: 'Vera Viewer' })
+    expect(assigneeChoices(s, uid(WEB), { person: uid(999) }).at(-1)!.text).toBe('Someone')
+  })
+
+  it('offer the project’s labels and modules in order, and every priority from the most urgent', () => {
+    const s = world(OWNER)
+    s.labels = {
+      [uid(51)]: label(51, WEB, 'Design', 'b'),
+      [uid(52)]: label(52, WEB, 'Bug', 'a'),
+      [uid(53)]: label(53, SECRET, 'Elsewhere', 'a'),
+    }
+    s.modules = { [uid(61)]: module(61, WEB, 'Launch', 'a') }
+    expect(labelChoices(s, uid(WEB))).toEqual([
+      { value: '', text: 'Any label' },
+      { value: uid(52), text: 'Bug' },
+      { value: uid(51), text: 'Design' },
+    ])
+    expect(moduleChoices(s, uid(WEB))).toEqual([
+      { value: '', text: 'Any module' },
+      { value: uid(61), text: 'Launch' },
+    ])
+    expect(PRIORITY_CHOICES.map((c) => c.text)).toEqual([
+      'Any priority',
+      'Urgent',
+      'High',
+      'Medium',
+      'Low',
+      'No priority',
+    ])
+  })
+
+  it('drop a label or module that is gone, instead of hiding every card', () => {
+    const s = world(OWNER)
+    s.labels = { [uid(51)]: label(51, WEB, 'Design', 'a'), [uid(53)]: label(53, SECRET, 'Elsewhere', 'a') }
+    s.modules = { [uid(61)]: module(61, WEB, 'Launch', 'a') }
+    const f = { assignee: 'me' as const, label: uid(51), module: uid(61), priority: 'high' as const }
+    expect(shownFilter(s, uid(WEB), f)).toEqual(f)
+    expect(shownFilter(s, uid(WEB), { label: uid(52), module: uid(62) })).toEqual({ label: null, module: null })
+    expect(shownFilter(s, uid(WEB), { label: uid(53) }), 'another project’s label').toEqual({ label: null })
+  })
+})
+
+describe('a new work item', () => {
+  const fields: NewTaskFields = {
+    title: '  Header  ',
+    notes: 'Some **notes**',
+    lane: uid(TODO),
+    kind: 'bug',
+    priority: 'high',
+    assignee: uid(MEMBER),
+    due: '2026-12-24',
+    dueComplete: true,
+  }
+
+  it('carries what the form says, with the id made here, at the bottom of its lane', () => {
+    expect(newTask(fields, uid(WEB), 'made-here')).toEqual({
+      id: 'made-here',
+      project_id: uid(WEB),
+      lane_id: uid(TODO),
+      // Trimmed, as the server keeps it.
+      title: 'Header',
+      notes: 'Some **notes**',
+      kind: 'bug',
+      priority: 'high',
+      due_date: '2026-12-24',
+      module_id: null,
+      label_ids: [],
+      assignee_id: uid(MEMBER),
+      on_top: false,
+    })
+  })
+
+  it('leaves out the assignee and the due date when they are empty', () => {
+    const made = newTask({ ...fields, assignee: '', due: '' }, uid(WEB), 'id')
+    expect(made).toMatchObject({ assignee_id: null, due_date: null })
+  })
+
+  it('needs a title and a whole due date', () => {
+    expect(newTask({ ...fields, title: ' \n ' }, uid(WEB), 'id')).toBe('A work item needs a title.')
+    expect(newTask({ ...fields, due: '', dueComplete: false }, uid(WEB), 'id')).toBe(
+      'Finish the due date, or clear it.',
+    )
+    expect(newTask({ ...fields, due: '275760-09-13' }, uid(WEB), 'id')).toBe('Due dates are YYYY-MM-DD.')
+    expect(newTask({ ...fields, due: '2026-02-30' }, uid(WEB), 'id')).toBe('Due dates are YYYY-MM-DD.')
+  })
+})

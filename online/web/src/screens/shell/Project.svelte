@@ -1,23 +1,34 @@
 <script lang="ts">
   import { glyphColors } from '../../lib/colors'
   import { workspacePath } from '../../lib/route'
-  import { levelName } from '../../lib/state/access'
+  import { shellContext } from '../../lib/shell-context'
+  import { Level, levelName } from '../../lib/state/access'
   import { level } from '../../lib/state/query'
+  import { REFUSALS } from '../../lib/state/store'
   import type { ProjectRecord } from '../../lib/types/ProjectRecord'
   import type { Snapshot } from '../../lib/types/Snapshot'
   import { pathOf, type Tab } from '../../lib/view'
   import Icon from '../../parts/Icon.svelte'
   import ProjectGlyph from '../../parts/ProjectGlyph.svelte'
+  import Board from './project/Board.svelte'
 
   interface Props {
     snap: Snapshot
     project: ProjectRecord
     tab: Tab
     slug: string
+    today: string
+    /** Changes can be made: the page is live. */
+    live: boolean
+    /** A work item just made, which its card shows. */
+    reveal: string | null
   }
 
-  let { snap, project, tab, slug }: Props = $props()
-  const mine = $derived(levelName(level(snap, project.id)))
+  let { snap, project, tab, slug, today, live, reveal }: Props = $props()
+  const shell = shellContext()
+  const mine = $derived(level(snap, project.id))
+  const canEdit = $derived(mine >= Level.Edit)
+  const editable = $derived(canEdit && live)
   const TABS: [Tab, string][] = [
     ['board', 'Board'],
     ['archive', 'Archive'],
@@ -35,7 +46,7 @@
     <span class="chip">Open to all members</span>
   {/if}
   {#if project.archived_at !== null}<span class="chip">Archived: read-only</span>{/if}
-  <span class={['role', mine]} title="Your access">You can {mine}</span>
+  <span class={['role', levelName(mine)]} title="Your access">You can {levelName(mine)}</span>
   <span class="sp"></span>
   <nav class="tabs" aria-label="Project">
     {#each TABS as [to, title] (to)}
@@ -46,7 +57,19 @@
       >
     {/each}
   </nav>
+  <button
+    type="button"
+    class="btn p"
+    disabled={!editable}
+    title={!canEdit ? 'You can view this project, not edit it' : !live ? REFUSALS.offline : undefined}
+    onclick={() => shell.open({ kind: 'new-task', project: project.id, lane: null })}
+    ><Icon name="plus" /> New work item</button
+  >
 </div>
-<div class="body">
-  <div class="pad"><p class="note">The board, the archive and the labels and modules come in the next steps.</p></div>
-</div>
+{#if tab === 'board'}
+  <Board {snap} {project} {today} {canEdit} {editable} {reveal} />
+{:else}
+  <div class="body">
+    <div class="pad"><p class="note">The archive and the labels and modules come in the next step.</p></div>
+  </div>
+{/if}

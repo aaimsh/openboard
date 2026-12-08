@@ -3,28 +3,11 @@
 import { expect, test, type Page } from '@playwright/test'
 import { shortDate } from '../../src/lib/shell.ts'
 import { addDays, localDate } from '../../src/lib/state/time.ts'
-import type { ProjectBundle } from '../../src/lib/types/ProjectBundle.ts'
-import type { TaskStatus } from '../../src/lib/types/TaskStatus.ts'
-import { call, owner, type Owner } from './owner.ts'
+import { call, owner } from './owner.ts'
 import { OWNER } from './people.ts'
+import { lanes, project, task } from './projects.ts'
 import { connection, greeting, join, signIn, signedIn } from './team.ts'
 import { watch } from './watch.ts'
-
-type Made = { id: string; key: string }
-
-async function project(o: Owner, name: string, key: string, visibility = 'open'): Promise<Made> {
-  return call<Made>(o, 'POST', `/workspaces/${o.ws}/projects`, { name, key, visibility })
-}
-
-/** A project's lane of each status. */
-async function lanes(o: Owner, p: Made): Promise<Record<TaskStatus, string>> {
-  const bundle = await call<ProjectBundle>(o, 'GET', `/projects/${p.id}/snapshot`)
-  return Object.fromEntries(bundle.lanes.map((l) => [l.status, l.id])) as Record<TaskStatus, string>
-}
-
-async function task(o: Owner, p: Made, body: object): Promise<{ id: string }> {
-  return call(o, 'POST', `/projects/${p.id}/tasks`, body)
-}
 
 const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Workspace' })
 

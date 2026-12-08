@@ -63,7 +63,7 @@
   {@const invite = checked.preview}
   <AuthCard {back}>
     <div class="row">
-      <Avatar name={invite.invited_by} color={invite.invited_by_color} large />
+      <Avatar name={invite.invited_by} color={invite.invited_by_color} large beside />
       <span class="muted"><bdi>{invite.invited_by}</bdi> invited you to <b><bdi>{invite.workspace_name}</bdi></b></span>
     </div>
     <h1>{joinTitle(invite.role)}</h1>

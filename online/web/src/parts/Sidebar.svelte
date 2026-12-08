@@ -20,10 +20,12 @@
     view: View
     /** The project on screen. */
     project: string | null
+    /** Something is open over the page: the sidebar can't be used meanwhile. */
+    inert?: boolean
     onSignOut: () => void
   }
 
-  let { snap, user, workspace, conn, view, project, onSignOut }: Props = $props()
+  let { snap, user, workspace, conn, view, project, inert = false, onSignOut }: Props = $props()
   // What the snapshot says wins: names and roles change while the page is open.
   const person = $derived((snap && meIn(snap)) ?? { ...user, role: workspace.role })
   const name = $derived(snap?.workspace.name ?? workspace.name)
@@ -33,7 +35,7 @@
   const current = (on: boolean) => (on ? 'page' : undefined)
 </script>
 
-<nav class="side" aria-label="Workspace">
+<nav class="side" aria-label="Workspace" {inert}>
   <div class="ws"><span class="logo" aria-hidden="true">{[...name.trim()][0]?.toUpperCase()}</span><b dir="auto">{name}</b></div>
   <div class="nav">
     {#if snap !== null}
@@ -70,7 +72,7 @@
     {/if}
   </div>
   <div class="me">
-    <Avatar name={person.name} color={person.color} />
+    <Avatar name={person.name} color={person.color} beside />
     <span class="t">
       <bdi>{person.name}</bdi>
       <small><span class={['pres', conn === 'live' && 'on']}></span> {connection(conn)} · {person.role}</small>

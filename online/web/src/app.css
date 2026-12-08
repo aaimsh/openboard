@@ -1,6 +1,6 @@
 /* The prototype's look (prototype/app.css): tokens, base, and the parts the screens so far use.
    Each milestone brings over the parts its screens need. Additions for the web: links styled as
-   the prototype's buttons and rows (a.it, a.li, a.card2, the tabs), and plain lists. */
+   the prototype's buttons and rows (a.it, a.li, a.card2, the tabs), plain lists, and dragging. */
 :root{color-scheme:light dark;
 --bg:light-dark(#ffffff,#1c1c1f);--side:light-dark(#f3f3f5,#232327);--panel:light-dark(#fafafb,#26262a);
 --ink:light-dark(#18181b,#ececf1);--mute:light-dark(#6b6b76,#9d9da8);--faint:light-dark(#a1a1aa,#6b6b74);
@@ -82,6 +82,55 @@ label.f{display:block;font-size:12px;font-weight:600;color:var(--mute);margin:12
 /* A name or title in the other script sits next to what comes before it (M2): it reads in its own
    direction, but lines up as the page does. */
 .it .t,.li .t{text-align:match-parent}
+
+/* Board (the prototype's), and what dragging adds: the slot a lane opens, the dragged card out of
+   sight in its lane, the lifted card under the pointer, and the card waiting for it to land. */
+.filters{padding:8px 20px 0;font-size:13px}
+.filters label{display:flex;align-items:center;gap:6px;color:var(--mute)}
+.filters select.in{width:auto;padding:3px 8px;font-size:13px;color:var(--ink)}
+.board{display:flex;gap:12px;padding:16px 20px;height:100%;overflow-x:auto;align-items:flex-start}
+.lane{width:280px;flex:none;background:var(--panel);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;max-height:100%}
+.lane h3{margin:0;padding:10px 12px 6px;font-size:13px;display:flex;align-items:center;gap:6px}
+.lane h3 .st{font-size:10px;font-weight:600;color:var(--faint);border:1px solid var(--line);border-radius:4px;padding:0 4px;white-space:nowrap}
+.lane h3 .cnt{margin-inline-start:auto}
+.cards{list-style:none;margin:0;padding:4px 8px 8px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;min-height:40px;position:relative}
+.card{background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:8px 10px;box-shadow:0 1px 1px rgb(0 0 0/.04);position:relative;flex:none}
+.card:hover{border-color:var(--faint)}
+.card[data-drag]{cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.card.flash{animation:flash 1.6s}
+@keyframes flash{0%,40%{box-shadow:0 0 0 3px var(--acc)}100%{box-shadow:0 0 0 0 transparent}}
+@media(prefers-reduced-motion:reduce){.card.flash{animation:none;box-shadow:0 0 0 3px var(--acc)}}
+.card .top{display:flex;align-items:center;gap:6px;margin-bottom:3px}
+.card .top .sp{flex:1}
+.card .ttl{font-size:13px;line-height:1.4;unicode-bidi:plaintext;text-align:start;overflow-wrap:anywhere}
+.card .props{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;align-items:center}
+.chip .dot{width:7px;height:7px}.chip.late{color:var(--red)}
+.pri{font-size:11px;font-weight:700}
+.addc{border:0;background:none;color:var(--mute);text-align:start;padding:4px 10px 10px;display:flex;gap:6px;align-items:center}
+.addc:hover{color:var(--ink)}.addc:disabled{opacity:.45;cursor:not-allowed}
+.card.away{display:none}
+.card.landing{visibility:hidden}
+.slot{border:1.5px dashed var(--faint);border-radius:9px;background:var(--hover);flex:none}
+.lifted{position:fixed;left:0;top:0;z-index:40;pointer-events:none;will-change:transform}
+.lifted .card{box-shadow:var(--shadow);border-color:var(--faint)}
+html.dragging{user-select:none;-webkit-user-select:none}
+html.dragging,html.dragging *{cursor:grabbing!important}
+
+/* Overlays: one at a time */
+.scrim{position:absolute;inset:0;background:rgb(0 0 0/.25);display:flex;z-index:20}
+.sheet{background:var(--bg);box-shadow:var(--shadow);border-radius:14px;margin:auto;width:min(560px,94%);max-height:88%;display:flex;flex-direction:column;overflow:hidden}
+.sheet:focus{outline:none}
+.sheet.wide{width:min(860px,96%)}
+.sheet .sh{display:flex;align-items:center;gap:8px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.sheet .sh h2{font-size:16px;margin:0;flex:1}
+.sheet .sb{padding:16px 18px;overflow:auto}
+.sheet .sf{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid var(--line)}
+textarea.in{resize:vertical;min-height:80px;line-height:1.6;unicode-bidi:plaintext}
+.ttlin{font-size:20px;font-weight:600;border:0;background:none;width:100%;padding:4px 0;unicode-bidi:plaintext}
+.ttlin:focus{outline:none;border-bottom:1px solid var(--acc)}
+.new-task .fields{margin-top:10px}
+.new-task .fields label{display:flex;align-items:center;gap:6px}
+.new-task .fields .in{width:auto}
 
 /* Toasts */
 #toasts{position:fixed;bottom:16px;inset-inline-end:16px;display:flex;flex-direction:column;gap:8px;z-index:50;max-width:min(420px,90vw)}

@@ -132,8 +132,8 @@ rules are ported from `crates/ob-client` and `crates/ob-shared`, with their test
 | 1.2 | The live session: snapshot, live connection, resume from the last seq or reload, retries after 1 to 30 s, signed out on 4401 or 401, changes sent in order | unit tests with a fake server; two browsers stay in sync |
 | 1.3 | Addresses and sign-in screens: sign in, first-time setup, invite link, reset link; `/w/<workspace>/…` addresses, back and forward | browser tests against the server |
 | 1.4 | The shell: sidebar, Home, Assigned to me, Pinned, not found, the offline banner (read-only), toasts; IBM Plex Sans Arabic | browser tests |
-| 1.5 | The board: lanes and cards, filters, dragging with the pointer (within and between lanes; the server gets anchors; the card glides into place), Add work item; viewers can't drag | unit tests for anchors; browser tests that drag |
-| 1.6 | The work item sheet (fields, notes in Markdown, history, pin, archive), New work item, New project, labels and modules, the archive; one overlay at a time, which comes with the first one | browser tests |
+| 1.5 | The board: lanes and cards, filters, dragging with the pointer (mouse, pen or a finger held still; within and between lanes; the server gets anchors; the card glides into place; lists scroll near their edges), New work item and Add work item; viewers can't drag; one overlay at a time, which comes with New work item | unit tests for anchors, slots and edge scrolling; browser tests that drag with a mouse and a finger, add, filter and refuse, and planted faults they must catch |
+| 1.6 | The work item sheet (fields, notes in Markdown, history, pin, archive) at `?item=KEY-N`, cards that open it, New project, labels and modules, the archive | browser tests |
 | 1.7 | Cmd-K: search and commands; one table of actions gives each its menu item, shortcut and place in Cmd-K | a test that every action has all three; browser tests |
 | 1.8 | Arabic on every screen, the speed checks (a remote change on screen within 50 ms, a board of 1,000 work items within 150 ms), screenshots, the W1 report | browser tests and the hand run |
 

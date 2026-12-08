@@ -91,8 +91,12 @@ export function status(snap: Snapshot, task: TaskRecord): TaskStatus {
 
 /** `WEB-12`; a work item the server has not numbered yet shows `WEB-…`. */
 export function taskRef(snap: Snapshot, task: TaskRecord): string {
-  const key = snap.projects[task.project_id]?.key ?? '?'
-  return task.number > 0 ? `${key}-${task.number}` : `${key}-…`
+  return refFor(snap.projects[task.project_id]?.key ?? '?', task.number)
+}
+
+/** A work item's id from its project's key and its number (0 until the server numbers it). */
+export function refFor(key: string, number: number): string {
+  return number > 0 ? `${key}-${number}` : `${key}-…`
 }
 
 export function isOpen(snap: Snapshot, task: TaskRecord): boolean {

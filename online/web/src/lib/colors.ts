@@ -1,5 +1,6 @@
 // The colors the server stores by name (people, projects, labels), as M2's app drew them. A theme
 // color is stored as `#RRGGBB` and kept as it is; anything else is gray.
+import type { Priority } from './types/Priority'
 import type { ProjectRecord } from './types/ProjectRecord'
 import type { TaskKind } from './types/TaskKind'
 
@@ -36,4 +37,13 @@ export const KIND_COLORS: Readonly<Record<TaskKind, string>> = {
   feature: '#5f3dc4',
   improvement: '#2f9e44',
   bug: '#e03131',
+}
+
+/** A priority's mark on a card and its color (the prototype's PRI); cards show none for none. */
+export const PRIORITY_MARKS: Readonly<Record<Priority, readonly [string, string]>> = {
+  urgent: ['!!', '#e03131'],
+  high: ['▮▮▮', '#e8590c'],
+  medium: ['▮▮', '#f08c00'],
+  low: ['▮', '#1c7ed6'],
+  none: ['–', '#adb5bd'],
 }

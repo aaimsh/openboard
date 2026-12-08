@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { glyphColors, named } from './colors'
+import { glyphColors, named, PRIORITY_MARKS } from './colors'
 import { project } from './state/fixtures'
 
 describe('colors', () => {
@@ -23,5 +23,15 @@ describe('colors', () => {
     expect(glyphColors(p)).toEqual(['#6E5BF0', '#6E5BF0'])
     p.theme.colors = ['#6E5BF0', '#C45BD8', '#2F9E44']
     expect(glyphColors(p)).toEqual(['#6E5BF0', '#C45BD8'])
+  })
+
+  it('mark each priority as the prototype does', () => {
+    expect(PRIORITY_MARKS).toEqual({
+      urgent: ['!!', '#e03131'],
+      high: ['▮▮▮', '#e8590c'],
+      medium: ['▮▮', '#f08c00'],
+      low: ['▮', '#1c7ed6'],
+      none: ['–', '#adb5bd'],
+    })
   })
 })
