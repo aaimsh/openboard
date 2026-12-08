@@ -114,10 +114,13 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   keep it in step with the tools. `tests/` run the tools and the binary against a real server.
 - `web/` the web app: Svelte 5 and TypeScript, built by Vite into `web/dist/`, which the server
   sends (`OB_WEB_DIR`, `crates/ob-server/src/http/web.rs`). `src/lib/` the code without screens
-  (`api.ts` requests, `live.ts` the live connection), `src/lib/types/` generated from the Rust
-  types (never edit: `scripts/web-types.sh`), `src/screens/` the screens. `scripts/` compresses
-  the build and checks its size budget. `tests/e2e/` the browser tests (Playwright), run against
-  a real ob-server on a database of their own (`tests/e2e/server.mjs`).
+  (`api.ts` requests, `live.ts` the live connection), `src/lib/state/` the client's state, ported
+  from `ob-client` and `ob-shared` with their tests (the replica, changes shown at once, queries,
+  the access rule, Arabic folding, positions), `src/lib/types/` generated from the Rust types
+  (never edit: `scripts/web-types.sh`), `src/screens/` the screens. `tests/spec/` the cases the
+  Rust rules answer (`crates/ob-shared/tests/web_spec.rs`), which the ports must answer alike.
+  `scripts/` compresses the build and checks its size budget. `tests/e2e/` the browser tests
+  (Playwright), run against a real ob-server on a database of their own (`tests/e2e/server.mjs`).
 
 ## Build and check
 
@@ -140,8 +143,9 @@ npm run dev              # Vite with instant reloads; /api goes to the server on
 ```
 
 Chromium runs here; CI adds Firefox and WebKit (`OB_E2E_EVERY_BROWSER=1`). After changing a Rust
-type the web app uses, run `scripts/web-types.sh` and commit `web/src/lib/types/`: CI fails when
-they differ.
+type the web app uses, or a rule in `ob-shared` the web app ports, run `scripts/web-types.sh` and
+commit `web/src/lib/types/` and `web/tests/spec/`: CI fails when they differ. A rule changed in
+`ob-client` or `ob-shared` changes in `web/src/lib/state/` too, test first, as on the server.
 
 To try it by hand: `scripts/try.sh` starts a database and server of its own with the prototype's
 demo workspace and opens the web app (`docs/try.md`). The demo is made through the API by

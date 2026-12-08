@@ -74,13 +74,13 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: online/web/package-lock.json
-      - name: The web app's types are the server's
+      - name: The web app's types and rule cases are the server's
         run: |
           scripts/web-types.sh
-          if [ -n "$(git status --porcelain -- web/src/lib/types)" ]; then
-            git status --short -- web/src/lib/types
-            git diff -- web/src/lib/types
-            echo "::error::web/src/lib/types is out of date: run online/scripts/web-types.sh and commit it."
+          if [ -n "$(git status --porcelain -- web/src/lib/types web/tests/spec)" ]; then
+            git status --short -- web/src/lib/types web/tests/spec
+            git diff -- web/src/lib/types web/tests/spec
+            echo "::error::web/src/lib/types or web/tests/spec is out of date: run online/scripts/web-types.sh and commit them."
             exit 1
           fi
       - name: Install

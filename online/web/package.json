@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && node scripts/compress.mjs dist && node scripts/budget.mjs dist",
-    "check": "svelte-check --tsconfig ./tsconfig.app.json --fail-on-warnings && tsc -p tsconfig.node.json",
+    "check": "svelte-check --tsconfig ./tsconfig.app.json --fail-on-warnings && tsc -p tsconfig.node.json && tsc -p tsconfig.e2e.json",
     "test": "vitest run",
     "e2e": "playwright test"
   },

@@ -119,6 +119,22 @@ one fails.
 Each milestone ends with a report, as before: a test first for every rule, the hand run, and what
 couldn't be checked.
 
+### W1 steps
+
+The screens of M2 on the web, with the prototype's markup, styles and wording. The client's
+rules are ported from `crates/ob-client` and `crates/ob-shared`, with their tests as the spec.
+
+| Step | What | Checked by |
+|---|---|---|
+| 1.1 | Client state in TypeScript (`web/src/lib/state/`): the access rule, Arabic folding, positions, the replica and its events, the changes (work items, lanes, labels, modules, projects, pins) shown at once and settled by the `x-ob-seq` of their own event, refusals taken back, and the queries (board, Home, Assigned to me, Pinned, archive, search, filters) | the Rust tests, ported to Vitest; a check against a real server that a snapshot plus the later events equals the later snapshot |
+| 1.2 | The live session: snapshot, live connection, resume from the last seq or reload, retries after 1 to 30 s, signed out on 4401 or 401, changes sent in order | unit tests with a fake server; two browsers stay in sync |
+| 1.3 | Addresses and sign-in screens: sign in, first-time setup, invite link, reset link; `/w/<workspace>/…` addresses, back and forward | browser tests against the server |
+| 1.4 | The shell: sidebar, Home, Assigned to me, Pinned, not found, the offline banner (read-only), toasts, one overlay at a time; IBM Plex Sans Arabic | browser tests |
+| 1.5 | The board: lanes and cards, filters, dragging with the pointer (within and between lanes; the server gets anchors; the card glides into place), Add work item; viewers can't drag | unit tests for anchors; browser tests that drag |
+| 1.6 | The work item sheet (fields, notes in Markdown, history, pin, archive), New work item, New project, labels and modules, the archive | browser tests |
+| 1.7 | Cmd-K: search and commands; one table of actions gives each its menu item, shortcut and place in Cmd-K | a test that every action has all three; browser tests |
+| 1.8 | Arabic on every screen, the speed checks (a remote change on screen within 50 ms, a board of 1,000 work items within 150 ms), screenshots, the W1 report | browser tests and the hand run |
+
 ## Risks
 
 - The screens are rebuilt from M2 to M7. The server, the rules and their tests don't change, so

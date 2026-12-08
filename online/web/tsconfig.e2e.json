@@ -1,0 +1,10 @@
+// The browser tests: run by Playwright, which resolves imports as Vite does, so they can use the
+// app's own code (src/lib/state) as it is written.
+{
+  "extends": "./tsconfig.node.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.e2e.tsbuildinfo",
+    "module": "preserve"
+  },
+  "include": ["tests/**/*.ts"]
+}

@@ -3,17 +3,21 @@
 
 export const APP_VERSION = __APP_VERSION__
 
-/** What the server says went wrong: `{"error": {"code", "message", "field"?}}`. */
+/** What the server says went wrong: `{"error": {"code", "message", "field"?, "details"?}}`. A
+ * request that never reached the server has status 0. */
 export class ApiError extends Error {
   readonly status: number
   readonly code: string
   readonly field: string | undefined
+  /** More about it, for the code that handles it (a notes conflict carries the saved notes). */
+  readonly details: unknown
 
-  constructor(status: number, code: string, message: string, field?: string) {
+  constructor(status: number, code: string, message: string, field?: string, details: unknown = null) {
     super(message)
     this.status = status
     this.code = code
     this.field = field
+    this.details = details
   }
 
   /** Nobody is signed in in this browser (or the session ended). */
@@ -23,6 +27,7 @@ export class ApiError extends Error {
 }
 
 type Fetch = (input: string, init: RequestInit) => Promise<Response>
+type ErrorBody = { error?: { code?: unknown; message?: unknown; field?: unknown; details?: unknown } }
 
 export async function api<T>(method: string, path: string, body?: unknown, fetcher: Fetch = fetch): Promise<T> {
   const headers: Record<string, string> = { 'x-ob-client': APP_VERSION }
@@ -46,11 +51,12 @@ export async function api<T>(method: string, path: string, body?: unknown, fetch
     data = undefined
   }
   if (!response.ok) {
-    const error = (data as { error?: { code?: unknown; message?: unknown; field?: unknown } } | undefined)?.error
+    const error = (data as ErrorBody | undefined)?.error
     const code = typeof error?.code === 'string' ? error.code : `http_${response.status}`
     const message =
       typeof error?.message === 'string' ? error.message : `The server answered ${response.status}. Try again.`
-    throw new ApiError(response.status, code, message, typeof error?.field === 'string' ? error.field : undefined)
+    const field = typeof error?.field === 'string' ? error.field : undefined
+    throw new ApiError(response.status, code, message, field, error?.details ?? null)
   }
   return data as T
 }

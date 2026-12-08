@@ -1,0 +1,315 @@
+//! The rules the web app ports to TypeScript, written out as cases for its tests
+//! (`web/tests/spec/`), so they check that it answers as this crate does: the access rule, search
+//! folding and scoring, order keys and project keys. `scripts/web-types.sh` runs this with
+//! `OB_SPEC_DIR` set; without it, it does nothing.
+use std::path::Path;
+
+use ob_shared::access::{
+    ChannelFacts, DocFacts, all_channel_combinations, all_combinations, all_doc_combinations, can_post,
+    channel_visible, doc_level, project_level,
+};
+use ob_shared::fold::fold;
+use ob_shared::position::{key_between, spread};
+use ob_shared::rules::keys::{normalized_key, parse_ref, suggested_key, unique_key};
+use ob_shared::search::score::{TaskText, module_matches, project_matches, query_words, score_task};
+use serde_json::{Value, json};
+
+#[test]
+fn export_spec() {
+    let Some(dir) = std::env::var_os("OB_SPEC_DIR") else { return };
+    let dir = Path::new(&dir);
+    std::fs::create_dir_all(dir).unwrap();
+    for (name, cases) in [
+        ("access.json", access()),
+        ("fold.json", folding()),
+        ("position.json", positions()),
+        ("keys.json", keys()),
+        ("search.json", search()),
+    ] {
+        std::fs::write(dir.join(name), one_case_a_line(&cases) + "\n").unwrap();
+    }
+}
+
+/// JSON with each case on a line of its own, so a change to a rule shows as the lines it changes.
+fn one_case_a_line(value: &Value) -> String {
+    match value {
+        Value::Array(cases) => {
+            let lines: Vec<String> = cases.iter().map(|case| serde_json::to_string(case).unwrap()).collect();
+            format!("[\n{}\n]", lines.join(",\n"))
+        }
+        Value::Object(parts) => {
+            let parts: Vec<String> =
+                parts.iter().map(|(name, cases)| format!("{}: {}", json!(name), one_case_a_line(cases))).collect();
+            format!("{{\n{}\n}}", parts.join(",\n"))
+        }
+        other => serde_json::to_string(other).unwrap(),
+    }
+}
+
+/// Every combination of the access matrices with its answer.
+fn access() -> Value {
+    let projects: Vec<Value> = all_combinations()
+        .into_iter()
+        .map(|(person, project)| {
+            json!({
+                "role": person.role,
+                "deactivated": person.deactivated,
+                "project_role": person.project_role,
+                "visibility": project.visibility,
+                "archived": project.archived,
+                "level": project_level(person, project),
+            })
+        })
+        .collect();
+    let channels: Vec<Value> = all_channel_combinations()
+        .into_iter()
+        .map(|(role, deactivated, c): (_, _, ChannelFacts)| {
+            let visible = channel_visible(role, deactivated, c);
+            json!({
+                "role": role,
+                "deactivated": deactivated,
+                "kind": c.kind,
+                "member": c.member,
+                "project_level": c.project_level,
+                "visible": visible,
+                "can_post": can_post(visible, c.kind, false),
+                "can_post_archived": can_post(visible, c.kind, true),
+            })
+        })
+        .collect();
+    let docs: Vec<Value> = all_doc_combinations()
+        .into_iter()
+        .map(|(role, deactivated, d): (_, _, DocFacts)| {
+            json!({
+                "role": role,
+                "deactivated": deactivated,
+                "project": d.project,
+                "project_archived": d.project_archived,
+                "archived": d.archived,
+                "level": doc_level(role, deactivated, d),
+            })
+        })
+        .collect();
+    json!({ "projects": projects, "channels": channels, "docs": docs })
+}
+
+/// Each character of the scripts people write in (and the forms NFKC folds into them) on its
+/// own, then words and sentences.
+fn folding() -> Value {
+    let ranges = [
+        (0x20, 0x24F),      // Latin, with its supplements and extensions
+        (0x370, 0x3FF),     // Greek
+        (0x400, 0x4FF),     // Cyrillic
+        (0x600, 0x6FF),     // Arabic
+        (0x750, 0x77F),     // Arabic Supplement
+        (0x8A0, 0x8FF),     // Arabic Extended-A
+        (0x1E00, 0x1EFF),   // Latin Extended Additional
+        (0x2000, 0x206F),   // punctuation and spaces
+        (0x2100, 0x218F),   // letterlike symbols and number forms
+        (0x2460, 0x24FF),   // enclosed alphanumerics
+        (0xFB00, 0xFB4F),   // ligatures
+        (0xFB50, 0xFDFF),   // Arabic Presentation Forms-A
+        (0xFE70, 0xFEFF),   // Arabic Presentation Forms-B
+        (0xFF00, 0xFFEF),   // full and half width forms
+        (0x1D400, 0x1D4FF), // mathematical letters
+        (0x1EE00, 0x1EEFF), // Arabic mathematical letters
+    ];
+    let mut inputs: Vec<String> =
+        ranges.iter().flat_map(|&(from, to)| (from..=to).filter_map(char::from_u32).map(String::from)).collect();
+    for text in [
+        "مُحَمَّد",
+        "عـــربي",
+        "أحمد إلى آخر ٱلكتاب",
+        "مدرسة",
+        "مستشفى",
+        "٢٠٢٦ و ۱۲",
+        "WEB-12 Ünïcode",
+        "ﻻ",
+        "تَصميم الصفحة الرئيسية",
+        "ΟΔΥΣΣΕΥΣ ΣΑΣ Σ",
+        "İstanbul ǅemal ẞtraße",
+        "ﬁnal ﬀ Ａｂｃ １２３",
+        "e\u{301}cole café",
+        "👍🏽 🇸🇦 ❤️ 👩‍💻",
+        "Fix the header\u{a0}and\u{2003}footer\u{85}now",
+    ] {
+        inputs.push(text.to_string());
+    }
+    let cases: Vec<Value> = inputs.into_iter().map(|text| json!([text, fold(&text)])).collect();
+    Value::Array(cases)
+}
+
+/// The keys `key_between` makes, as people insert anywhere, at the top and at the bottom, and
+/// `spread`'s.
+fn positions() -> Value {
+    struct XorShift(u64);
+    impl XorShift {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % n as u64) as usize
+        }
+    }
+    let mut between = Vec::new();
+    for seed in 1..=4u64 {
+        let mut rng = XorShift(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut keys: Vec<String> = Vec::new();
+        for _ in 0..150 {
+            let at = rng.below(keys.len() + 1);
+            let lower = at.checked_sub(1).map(|i| keys[i].clone());
+            let upper = keys.get(at).cloned();
+            let key = key_between(lower.as_deref(), upper.as_deref()).unwrap();
+            between.push(json!([lower, upper, key]));
+            keys.insert(at, key);
+        }
+    }
+    let mut first = key_between(None, None).unwrap();
+    let mut last = first.clone();
+    for _ in 0..100 {
+        let top = key_between(None, Some(&first)).unwrap();
+        between.push(json!([null, first, top]));
+        first = top;
+        let bottom = key_between(Some(&last), None).unwrap();
+        between.push(json!([last, null, bottom]));
+        last = bottom;
+    }
+    for (lower, upper) in
+        [("a", "b"), ("a", "a1"), ("az", "b"), ("Zz", "a"), ("0001", "0002"), ("y", "z1"), ("zzzz", "zzzzz")]
+    {
+        between.push(json!([lower, upper, key_between(Some(lower), Some(upper)).unwrap()]));
+    }
+    let refused: Vec<Value> = [
+        (Some("b"), Some("a")),
+        (Some("a"), Some("a")),
+        (Some("a0"), None),
+        (Some("a-"), None),
+        (None, Some("")),
+        (Some(""), None),
+        (None, Some("é")),
+    ]
+    .into_iter()
+    .filter(|(lower, upper)| key_between(*lower, *upper).is_err())
+    .map(|(lower, upper)| json!([lower, upper]))
+    .collect();
+    let spreads: Vec<Value> = [0, 1, 2, 3, 61, 62, 63, 500].into_iter().map(|n| json!([n, spread(n)])).collect();
+    json!({ "between": between, "refused": refused, "spread": spreads })
+}
+
+fn keys() -> Value {
+    let suggested: Vec<Value> = [
+        "Personal Website",
+        "website",
+        "A b c d e f g",
+        "Ремонт",
+        "2026 plans",
+        "",
+        "   ",
+        "x",
+        "Mobile App 2",
+        "the-big_plan",
+        "مشروع Web",
+        "ab",
+        "Q4 roadmap review",
+    ]
+    .into_iter()
+    .map(|name| json!([name, suggested_key(name)]))
+    .collect();
+    let normalized: Vec<Value> = [" web2 ", "", "TOOLONG", "2WEB", "WE-B", "a", "abcde", "abcdef", "Ab1", " x ", "É"]
+        .into_iter()
+        .map(|key| json!([key, normalized_key(key).ok()]))
+        .collect();
+    let taken = ["WEB", "WEB2", "ABCDE", "ABCD2", "ABCD3", "A", "A2"];
+    let unique: Vec<Value> = ["APP", "WEB", "ABCDE", "A", "WEB2"]
+        .into_iter()
+        .map(|wanted| json!([wanted, unique_key(wanted, &|k: &str| taken.contains(&k))]))
+        .collect();
+    let refs: Vec<Value> = [
+        "web-12",
+        "WEB-0",
+        "WEB12",
+        " web-3 ",
+        "A-B-4",
+        "WEB--1",
+        "WEB-1x",
+        "WEB-01",
+        "-5",
+        "TOOLONG-2",
+        "WEB-+5",
+        "WEB-",
+        "WEB-99999999999999999999",
+        "WEB-9223372036854775807",
+    ]
+    .into_iter()
+    .map(|text| json!([text, parse_ref(text)]))
+    .collect();
+    json!({ "taken": taken, "suggested": suggested, "normalized": normalized, "unique": unique, "refs": refs })
+}
+
+/// A work item as search sees it: (id, title, notes, labels, module, done).
+type Task = (&'static str, &'static str, &'static str, Vec<&'static str>, Option<&'static str>, bool);
+
+fn search() -> Value {
+    let words: Vec<Value> = ["header bug", "  WEB-12 ", "", "الدُّخول\u{a0}تسجيل", "a\u{85}b\u{feff}c", "ﬁx"]
+        .into_iter()
+        .map(|q| json!([q, query_words(q)]))
+        .collect();
+    // Already folded, as the app passes them.
+    let tasks: Vec<Task> = vec![
+        ("web-1", "fix the header", "", vec!["bug"], None, false),
+        ("web-2", "fix the header", "", vec![], None, false),
+        ("web-12", "planning", "the plan", vec![], Some("plans"), false),
+        ("web-3", "trip planning", "", vec!["planning"], None, true),
+        ("web-4", "anything", "", vec![], None, false),
+        ("web-5", "تسجيل الدخول", "", vec![], None, false),
+        ("web-6", "re-design (v2): the home page", "notes about launch", vec!["design"], Some("launch"), false),
+    ];
+    let queries = [
+        "header bug",
+        "header",
+        "bug",
+        "website",
+        "website anything",
+        "WEB-12",
+        "web-1",
+        "web",
+        "plan",
+        "lan",
+        "الدُّخول",
+        "v2",
+        "home",
+        "design launch",
+        "launch",
+        "zzz",
+    ];
+    let mut scores = Vec::new();
+    for q in queries {
+        let words = query_words(q);
+        for (id, title, notes, labels, module, done) in &tasks {
+            let text = TaskText {
+                id,
+                title,
+                notes,
+                labels: labels.clone(),
+                module: *module,
+                project_name: "website",
+                project_key: "web",
+                done: *done,
+            };
+            scores.push(json!({
+                "query": q,
+                "task": { "id": id, "title": title, "notes": notes, "labels": labels, "module": module, "done": done },
+                "score": score_task(&words, &text),
+            }));
+        }
+    }
+    let projects: Vec<Value> = ["web", "website", "site notes", "launch", "web launch", ""]
+        .into_iter()
+        .map(|q| json!([q, project_matches(&query_words(q), "website", "web", "our site notes")]))
+        .collect();
+    let modules: Vec<Value> = ["launch web", "web", "launch", "launch zzz", "later", ""]
+        .into_iter()
+        .map(|q| json!([q, module_matches(&query_words(q), "launch\nthe first release", "website", "web")]))
+        .collect();
+    json!({ "words": words, "scores": scores, "projects": projects, "modules": modules })
+}

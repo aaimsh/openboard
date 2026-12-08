@@ -1,0 +1,501 @@
+// The changes a person can make (ob_client::ops), each with the request that asks the server
+// for it and its effect, shown at once on a copy of the replica the way the server will make it.
+// The effect is shown only until the server's own event arrives; the request carries the id this
+// client made for a new record (so a retry can't make two) and anchors for moves.
+//
+// The changes of W1: work items, projects, labels, modules and pins. People, chat and pages come
+// with their screens.
+import type { PinKind } from '../types/PinKind'
+import type { Priority } from '../types/Priority'
+import type { Snapshot } from '../types/Snapshot'
+import type { TaskKind } from '../types/TaskKind'
+import type { Theme } from '../types/Theme'
+import type { Visibility } from '../types/Visibility'
+import { DEFAULT_PROJECT_ICON, DEFAULT_THEME_INTENSITY } from './model'
+import { keyBetween, place } from './position'
+import { deleteLabel, deleteModule, deleteTask, removeProject } from './replica'
+import { normalizedIcon, normalizedKey, normalizedThemeColors, suggestedKey } from './rules'
+import { own } from './snapshot'
+import { compareAscii, trim } from './text'
+
+/** A new work item, with the id made here. */
+export interface NewTask {
+  id: string
+  /** Where it goes; not sent (the path says it). */
+  project_id: string
+  lane_id: string
+  title: string
+  notes: string
+  kind: TaskKind
+  priority: Priority
+  due_date: string | null
+  module_id: string | null
+  label_ids: string[]
+  assignee_id: string | null
+  /** On top of its lane, or at the bottom (Settings, Board). */
+  on_top: boolean
+}
+
+/** Fields to change on a work item: a field left out stays as it is; null clears the ones that
+ * can be cleared. */
+export interface TaskPatch {
+  title?: string
+  notes?: string
+  /** Sent with `notes`: the version the edit started from, so a stale save conflicts. */
+  notes_version?: number
+  kind?: TaskKind
+  priority?: Priority
+  due_date?: string | null
+  module_id?: string | null
+  assignee_id?: string | null
+  label_ids?: string[]
+}
+
+export interface NewProject {
+  id: string
+  name: string
+  /** Empty: the server suggests one from the name. */
+  key: string
+  visibility: Visibility
+  color: string
+}
+
+/** Fields to change on a project; a field left out stays as it is. */
+export interface ProjectPatch {
+  name?: string
+  /** Old `KEY-N` mentions in messages keep the old key. */
+  key?: string
+  notes?: string
+  /** One emoji, a symbol name, or empty for no icon. */
+  icon?: string
+  color?: string
+  theme?: Theme
+  visibility?: Visibility
+}
+
+export type Op =
+  | { type: 'CreateTask'; task: NewTask }
+  | { type: 'UpdateTask'; id: string; patch: TaskPatch }
+  /** To `lane_id`, right after `after` or right before `before`; neither means the top. */
+  | { type: 'MoveTask'; id: string; lane_id: string; after: string | null; before: string | null }
+  | { type: 'ArchiveTask'; id: string }
+  | { type: 'RestoreTask'; id: string }
+  | { type: 'DeleteTask'; id: string }
+  | { type: 'CreateProject'; project: NewProject }
+  | { type: 'UpdateProject'; id: string; patch: ProjectPatch }
+  | { type: 'ArchiveProject'; id: string }
+  | { type: 'UnarchiveProject'; id: string }
+  /** Among the workspace's projects, right after `after` or right before `before`; neither means
+   * the top. Not guests; an archived project keeps its place. */
+  | { type: 'MoveProject'; id: string; after: string | null; before: string | null }
+  /** The project with everything in it, for everyone (its managers). */
+  | { type: 'DeleteProject'; id: string }
+  | { type: 'CreateLabel'; id: string; project_id: string; name: string; color: string }
+  | { type: 'UpdateLabel'; id: string; name: string; color: string }
+  | { type: 'DeleteLabel'; id: string }
+  | { type: 'CreateModule'; id: string; project_id: string; name: string; description: string }
+  | { type: 'UpdateModule'; id: string; name: string; description: string }
+  | { type: 'DeleteModule'; id: string }
+  | { type: 'Pin'; project_id: string; kind: PinKind; item_id: string }
+  | { type: 'Unpin'; pin_id: string }
+  /** Among this person's pins in its project, right after `after` or right before `before`;
+   * neither means the top. */
+  | { type: 'MovePin'; pin_id: string; after: string | null; before: string | null }
+
+/** An HTTP request, relative to `/api/v1`. */
+export interface Request {
+  method: 'POST' | 'PATCH' | 'PUT' | 'DELETE'
+  path: string
+  body?: unknown
+}
+
+/** The record a change is about: the server's event for it carries the same id. */
+export function entity(op: Op): string {
+  switch (op.type) {
+    case 'CreateTask':
+      return op.task.id
+    case 'CreateProject':
+      return op.project.id
+    case 'Pin':
+      return op.item_id
+    case 'Unpin':
+    case 'MovePin':
+      return op.pin_id
+    default:
+      return op.id
+  }
+}
+
+/** The project a change happens in, for the access check before it is sent; null for a new
+ * project (a change to the workspace) or one about something no longer here. */
+export function projectOf(op: Op, snap: Snapshot): string | null {
+  switch (op.type) {
+    case 'CreateTask':
+      return op.task.project_id
+    case 'UpdateTask':
+    case 'MoveTask':
+    case 'ArchiveTask':
+    case 'RestoreTask':
+    case 'DeleteTask':
+      return snap.tasks[op.id]?.project_id ?? null
+    case 'CreateProject':
+      return null
+    case 'UpdateProject':
+    case 'ArchiveProject':
+    case 'UnarchiveProject':
+    case 'MoveProject':
+    case 'DeleteProject':
+      return op.id
+    case 'CreateLabel':
+    case 'CreateModule':
+    case 'Pin':
+      return op.project_id
+    case 'UpdateLabel':
+    case 'DeleteLabel':
+      return snap.labels[op.id]?.project_id ?? null
+    case 'UpdateModule':
+    case 'DeleteModule':
+      return snap.modules[op.id]?.project_id ?? null
+    case 'Unpin':
+    case 'MovePin':
+      return snap.pins[op.pin_id]?.project_id ?? null
+  }
+}
+
+/** A body without the fields left out, as serde skips them. */
+function present<T extends object>(fields: T): Partial<T> {
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Partial<T>
+}
+
+/** The request that asks the server for `op` in workspace `ws`. */
+export function request(op: Op, ws: string): Request {
+  switch (op.type) {
+    case 'CreateTask': {
+      const t = op.task
+      return {
+        method: 'POST',
+        path: `/projects/${t.project_id}/tasks`,
+        body: {
+          id: t.id,
+          lane_id: t.lane_id,
+          title: t.title,
+          notes: t.notes,
+          kind: t.kind,
+          priority: t.priority,
+          due_date: t.due_date,
+          module_id: t.module_id,
+          label_ids: t.label_ids,
+          assignee_id: t.assignee_id,
+          on_top: t.on_top,
+        },
+      }
+    }
+    case 'UpdateTask':
+      return { method: 'PATCH', path: `/tasks/${op.id}`, body: present(op.patch) }
+    case 'MoveTask':
+      return {
+        method: 'POST',
+        path: `/tasks/${op.id}/move`,
+        body: { lane_id: op.lane_id, after: op.after, before: op.before },
+      }
+    case 'ArchiveTask':
+      return { method: 'POST', path: `/tasks/${op.id}/archive` }
+    case 'RestoreTask':
+      return { method: 'POST', path: `/tasks/${op.id}/restore` }
+    case 'DeleteTask':
+      return { method: 'DELETE', path: `/tasks/${op.id}` }
+    case 'CreateProject': {
+      const p = op.project
+      return {
+        method: 'POST',
+        path: `/workspaces/${ws}/projects`,
+        body: { id: p.id, name: p.name, key: p.key, visibility: p.visibility, color: p.color },
+      }
+    }
+    case 'UpdateProject':
+      return { method: 'PATCH', path: `/projects/${op.id}`, body: present(op.patch) }
+    case 'ArchiveProject':
+      return { method: 'POST', path: `/projects/${op.id}/archive` }
+    case 'UnarchiveProject':
+      return { method: 'POST', path: `/projects/${op.id}/unarchive` }
+    case 'MoveProject':
+      return { method: 'POST', path: `/projects/${op.id}/move`, body: { after: op.after, before: op.before } }
+    case 'DeleteProject':
+      return { method: 'DELETE', path: `/projects/${op.id}` }
+    case 'CreateLabel':
+      return {
+        method: 'POST',
+        path: `/projects/${op.project_id}/labels`,
+        body: { id: op.id, name: op.name, color: op.color },
+      }
+    case 'UpdateLabel':
+      return { method: 'PATCH', path: `/labels/${op.id}`, body: { name: op.name, color: op.color } }
+    case 'DeleteLabel':
+      return { method: 'DELETE', path: `/labels/${op.id}` }
+    case 'CreateModule':
+      return {
+        method: 'POST',
+        path: `/projects/${op.project_id}/modules`,
+        body: { id: op.id, name: op.name, description: op.description },
+      }
+    case 'UpdateModule':
+      return { method: 'PATCH', path: `/modules/${op.id}`, body: { name: op.name, description: op.description } }
+    case 'DeleteModule':
+      return { method: 'DELETE', path: `/modules/${op.id}` }
+    case 'Pin':
+      return { method: 'POST', path: `/workspaces/${ws}/pins`, body: { kind: op.kind, item_id: op.item_id } }
+    case 'Unpin':
+      return { method: 'DELETE', path: `/pins/${op.pin_id}` }
+    case 'MovePin':
+      return { method: 'POST', path: `/pins/${op.pin_id}/move`, body: { after: op.after, before: op.before } }
+  }
+}
+
+/** The id a pin shows with until its event brings the server's. */
+export function standInPinId(itemId: string): string {
+  return `pin-${itemId}`
+}
+
+/** The key after the last of `positions`: where a new label, module, project or pin goes. */
+function last(positions: Iterable<string>): string {
+  let max: string | null = null
+  for (const p of positions) if (max === null || p > max) max = p
+  try {
+    return keyBetween(max, null)
+  } catch {
+    return '~'
+  }
+}
+
+/** Shows `op` on `snap` the way the server will make it, at time `now`. */
+export function applyOp(op: Op, snap: Snapshot, now: string): void {
+  switch (op.type) {
+    case 'CreateTask': {
+      const t = op.task
+      const position = placeInLane(snap, t.lane_id, t.id, null, null, t.on_top)
+      own(snap, 'tasks')[t.id] = {
+        id: t.id,
+        project_id: t.project_id,
+        lane_id: t.lane_id,
+        number: 0,
+        title: trim(t.title),
+        notes: t.notes,
+        notes_version: 0,
+        kind: t.kind,
+        priority: t.priority,
+        due_date: t.due_date,
+        position,
+        module_id: t.module_id,
+        assignee_id: t.assignee_id,
+        label_ids: [...t.label_ids],
+        created_by: snap.me,
+        created_at: now,
+        updated_at: now,
+        completed_at: null,
+        archived_at: null,
+      }
+      return
+    }
+    case 'UpdateTask': {
+      const t = snap.tasks[op.id]
+      if (t === undefined) return
+      const p = op.patch
+      own(snap, 'tasks')[op.id] = {
+        ...t,
+        title: p.title !== undefined ? trim(p.title) : t.title,
+        notes: p.notes ?? t.notes,
+        kind: p.kind ?? t.kind,
+        priority: p.priority ?? t.priority,
+        due_date: p.due_date !== undefined ? p.due_date : t.due_date,
+        module_id: p.module_id !== undefined ? p.module_id : t.module_id,
+        assignee_id: p.assignee_id !== undefined ? p.assignee_id : t.assignee_id,
+        label_ids: p.label_ids !== undefined ? [...p.label_ids] : t.label_ids,
+        updated_at: now,
+      }
+      return
+    }
+    case 'MoveTask': {
+      const t = snap.tasks[op.id]
+      if (t === undefined || !(op.lane_id in snap.lanes)) return
+      const position = placeInLane(snap, op.lane_id, op.id, op.after, op.before, true)
+      own(snap, 'tasks')[op.id] = { ...t, lane_id: op.lane_id, position, updated_at: now }
+      return
+    }
+    case 'ArchiveTask':
+    case 'RestoreTask': {
+      const t = snap.tasks[op.id]
+      if (t !== undefined) own(snap, 'tasks')[op.id] = { ...t, archived_at: op.type === 'ArchiveTask' ? now : null }
+      return
+    }
+    case 'DeleteTask':
+      deleteTask(snap, op.id)
+      return
+    case 'CreateProject': {
+      const p = op.project
+      own(snap, 'projects')[p.id] = {
+        id: p.id,
+        key: trim(p.key) === '' ? suggestedKey(p.name) : trim(p.key).toUpperCase(),
+        name: trim(p.name),
+        notes: '',
+        icon: DEFAULT_PROJECT_ICON,
+        color: p.color,
+        // The server's: no colors, Auto, the default intensity.
+        theme: { colors: [], mode: 'auto', intensity: DEFAULT_THEME_INTENSITY, grain: 0 },
+        visibility: p.visibility,
+        position: last(Object.values(snap.projects).map((x) => x.position)),
+        created_at: now,
+        archived_at: null,
+      }
+      return
+    }
+    case 'UpdateProject': {
+      const p = snap.projects[op.id]
+      if (p === undefined) return
+      const patch = op.patch
+      const next = { ...p }
+      if (patch.name !== undefined) next.name = trim(patch.name)
+      const key = patch.key === undefined ? null : normalizedKey(patch.key)
+      if (key !== null) next.key = key
+      if (patch.notes !== undefined) next.notes = patch.notes
+      const icon = patch.icon === undefined ? null : normalizedIcon(patch.icon)
+      if (icon !== null) next.icon = icon
+      const color = patch.color === undefined ? '' : trim(patch.color)
+      if (color !== '') next.color = color
+      const colors = patch.theme === undefined ? null : normalizedThemeColors(patch.theme.colors)
+      if (patch.theme !== undefined && colors !== null) {
+        const clamp = (n: number) => Math.min(Math.max(n, 0), 100)
+        const { mode, intensity, grain } = patch.theme
+        next.theme = { colors, mode, intensity: clamp(intensity), grain: clamp(grain) }
+      }
+      if (patch.visibility !== undefined) next.visibility = patch.visibility
+      own(snap, 'projects')[op.id] = next
+      return
+    }
+    case 'ArchiveProject':
+    case 'UnarchiveProject': {
+      const p = snap.projects[op.id]
+      if (p !== undefined) {
+        own(snap, 'projects')[op.id] = { ...p, archived_at: op.type === 'ArchiveProject' ? now : null }
+      }
+      return
+    }
+    case 'MoveProject': {
+      const p = snap.projects[op.id]
+      if (p === undefined) return
+      const list = sorted(Object.values(snap.projects).filter((x) => x.id !== op.id))
+      own(snap, 'projects')[op.id] = { ...p, position: placeOrTop(list, op.after, op.before) }
+      return
+    }
+    case 'DeleteProject':
+      removeProject(snap, op.id)
+      return
+    case 'CreateLabel': {
+      const mine = Object.values(snap.labels).filter((l) => l.project_id === op.project_id)
+      own(snap, 'labels')[op.id] = {
+        id: op.id,
+        project_id: op.project_id,
+        name: trim(op.name),
+        color: op.color,
+        position: last(mine.map((l) => l.position)),
+      }
+      return
+    }
+    case 'UpdateLabel': {
+      const l = snap.labels[op.id]
+      if (l !== undefined) own(snap, 'labels')[op.id] = { ...l, name: trim(op.name), color: op.color }
+      return
+    }
+    case 'DeleteLabel':
+      deleteLabel(snap, op.id)
+      return
+    case 'CreateModule': {
+      const mine = Object.values(snap.modules).filter((m) => m.project_id === op.project_id)
+      own(snap, 'modules')[op.id] = {
+        id: op.id,
+        project_id: op.project_id,
+        name: trim(op.name),
+        description: op.description,
+        position: last(mine.map((m) => m.position)),
+      }
+      return
+    }
+    case 'UpdateModule': {
+      const m = snap.modules[op.id]
+      if (m !== undefined) own(snap, 'modules')[op.id] = { ...m, name: trim(op.name), description: op.description }
+      return
+    }
+    case 'DeleteModule':
+      deleteModule(snap, op.id)
+      return
+    case 'Pin': {
+      if (Object.values(snap.pins).some((p) => p.item_id === op.item_id)) return
+      const mine = Object.values(snap.pins).filter((p) => p.project_id === op.project_id)
+      // The server makes the pin's id; this stand-in goes when its event arrives.
+      const id = standInPinId(op.item_id)
+      own(snap, 'pins')[id] = {
+        id,
+        project_id: op.project_id,
+        kind: op.kind,
+        item_id: op.item_id,
+        position: last(mine.map((p) => p.position)),
+      }
+      return
+    }
+    case 'Unpin':
+      if (op.pin_id in snap.pins) delete own(snap, 'pins')[op.pin_id]
+      return
+    case 'MovePin': {
+      const pin = snap.pins[op.pin_id]
+      if (pin === undefined) return
+      const list = sorted(Object.values(snap.pins).filter((p) => p.project_id === pin.project_id && p.id !== op.pin_id))
+      own(snap, 'pins')[op.pin_id] = { ...pin, position: placeOrTop(list, op.after, op.before) }
+      return
+    }
+  }
+}
+
+/** Records in their order: by position, then id (Rust sorts what it reads in id order, keeping
+ * that order among equal positions). As [id, position] pairs for `place`. */
+function sorted(records: readonly { id: string; position: string }[]): [string, string][] {
+  return records
+    .map((r) => [r.id, r.position] as [string, string])
+    .sort((a, b) => compareAscii(a[1], b[1]) || compareAscii(a[0], b[0]))
+}
+
+/** The position a work item gets in `lane`: after `after`, before `before`, or at the top (`top`)
+ * or bottom, among the lane's other items that are not archived. A neighbour that is gone means
+ * the same as no neighbour. */
+export function placeInLane(
+  snap: Snapshot,
+  lane: string,
+  task: string,
+  after: string | null,
+  before: string | null,
+  top: boolean,
+): string {
+  const others = Object.values(snap.tasks).filter((t) => t.lane_id === lane && t.id !== task && t.archived_at === null)
+  const list = sorted(others)
+  try {
+    return place(list, after, before, top)
+  } catch {
+    try {
+      return place(list, null, null, top)
+    } catch {
+      return '0'
+    }
+  }
+}
+
+/** The position after `after` or before `before` in a sorted list, or at its top; a neighbour
+ * that is gone means the top (projects and pins, as the server places them). */
+function placeOrTop(list: readonly (readonly [string, string])[], after: string | null, before: string | null): string {
+  try {
+    return place(list, after, before, true)
+  } catch {
+    try {
+      return place(list, null, null, true)
+    } catch {
+      return '0'
+    }
+  }
+}

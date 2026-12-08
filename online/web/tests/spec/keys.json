@@ -1,0 +1,62 @@
+{
+"normalized": [
+[" web2 ","WEB2"],
+["",null],
+["TOOLONG",null],
+["2WEB",null],
+["WE-B",null],
+["a","A"],
+["abcde","ABCDE"],
+["abcdef",null],
+["Ab1","AB1"],
+[" x ","X"],
+["É",null]
+],
+"refs": [
+["web-12",["WEB",12]],
+["WEB-0",null],
+["WEB12",null],
+[" web-3 ",["WEB",3]],
+["A-B-4",null],
+["WEB--1",null],
+["WEB-1x",null],
+["WEB-01",["WEB",1]],
+["-5",null],
+["TOOLONG-2",null],
+["WEB-+5",["WEB",5]],
+["WEB-",null],
+["WEB-99999999999999999999",null],
+["WEB-9223372036854775807",["WEB",9223372036854775807]]
+],
+"suggested": [
+["Personal Website","PW"],
+["website","WEB"],
+["A b c d e f g","ABCDE"],
+["Ремонт","PRJ"],
+["2026 plans","PRJ"],
+["","PRJ"],
+["   ","PRJ"],
+["x","X"],
+["Mobile App 2","MA2"],
+["the-big_plan","TBP"],
+["مشروع Web","WEB"],
+["ab","AB"],
+["Q4 roadmap review","QRR"]
+],
+"taken": [
+"WEB",
+"WEB2",
+"ABCDE",
+"ABCD2",
+"ABCD3",
+"A",
+"A2"
+],
+"unique": [
+["APP","APP"],
+["WEB","WEB3"],
+["ABCDE","ABCD4"],
+["A","A3"],
+["WEB2","WEB22"]
+]
+}

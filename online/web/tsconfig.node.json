@@ -18,5 +18,5 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["vite.config.ts", "playwright.config.ts", "scripts/*.mjs", "scripts/*.ts", "tests/**/*.ts", "tests/**/*.mjs"]
+  "include": ["vite.config.ts", "playwright.config.ts", "scripts/*.mjs", "scripts/*.ts", "tests/**/*.mjs"]
 }
