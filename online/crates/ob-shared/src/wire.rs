@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 /// One event from the workspace's ordered log.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct EventEnvelope {
     pub seq: i64,
     pub at: chrono::DateTime<chrono::Utc>,
@@ -26,6 +27,7 @@ macro_rules! event_kinds {
     ($($variant:ident = $text:literal),+ $(,)?) => {
         /// The event kinds this build knows. Anything else is `Unknown` and is ignored.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
         pub enum EventKind {
             $(#[serde(rename = $text)] $variant,)+
             #[serde(other)]
@@ -96,6 +98,7 @@ event_kinds! {
 
 /// A frame from the server.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ServerFrame {
     Hello {
@@ -119,6 +122,7 @@ pub enum ServerFrame {
 
 /// A frame from the client.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ClientFrame {
     Resume { after_seq: i64 },
@@ -345,6 +349,7 @@ mod tests {
 
 /// What an import loaded (its answer, and the `import.done` event's data).
 #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ImportSummary {
     pub projects: u32,
     pub lanes: u32,

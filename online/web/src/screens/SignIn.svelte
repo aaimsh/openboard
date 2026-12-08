@@ -2,6 +2,7 @@
   import { api } from '../lib/api'
   import { deviceName } from '../lib/device'
   import type { Me } from '../lib/session'
+  import type { LoginBody } from '../lib/types/LoginBody'
 
   interface Props {
     /** Why the app couldn't tell who is signed in, if it couldn't. */
@@ -20,7 +21,7 @@
     busy = true
     error = ''
     try {
-      const body = { email, password, device: deviceName(navigator.userAgent), cookie: true }
+      const body: LoginBody = { email, password, device: deviceName(navigator.userAgent), cookie: true }
       onSignedIn(await api<Me>('POST', '/auth/login', body))
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)

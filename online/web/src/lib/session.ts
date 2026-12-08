@@ -1,19 +1,10 @@
-// Who is signed in: `GET /api/v1/me`, and what signing in answers (without a token: the browser
-// keeps the session in its cookie).
+// Who is signed in. `GET /api/v1/me` answers a person and their workspaces (built in the server
+// with json!, so typed here); signing in answers the same, plus a token only when no cookie was
+// asked for. User and WorkspaceRef come from the Rust types (scripts/web-types.sh).
+import type { User } from './types/User'
+import type { WorkspaceRef } from './types/WorkspaceRef'
 
-export interface User {
-  id: string
-  email: string
-  name: string
-  color: string
-}
-
-export interface WorkspaceRef {
-  id: string
-  name: string
-  slug: string
-  role: 'owner' | 'admin' | 'member' | 'guest'
-}
+export type { User, WorkspaceRef }
 
 export interface Me {
   user: User

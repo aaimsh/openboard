@@ -221,6 +221,7 @@ pub async fn show(State(state): State<AppState>, Path(token): Path<String>) -> A
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct AcceptBody {
     pub name: String,
     pub email: String,

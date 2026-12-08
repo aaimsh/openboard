@@ -13,3 +13,8 @@ uuid.workspace = true
 chrono.workspace = true
 unicode-normalization.workspace = true
 emojis.workspace = true
+ts-rs = { workspace = true, optional = true }
+
+[features]
+# Exports the types the web app uses to TypeScript (scripts/web-types.sh).
+ts = ["dep:ts-rs"]

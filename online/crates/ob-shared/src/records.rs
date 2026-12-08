@@ -11,6 +11,7 @@ use crate::model::{
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct WorkspaceRecord {
     pub id: Uuid,
     pub name: String,
@@ -18,6 +19,7 @@ pub struct WorkspaceRecord {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct PersonRecord {
     pub id: Uuid,
     pub name: String,
@@ -28,6 +30,7 @@ pub struct PersonRecord {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Theme {
     #[serde(default)]
     pub colors: Vec<String>,
@@ -44,6 +47,7 @@ fn default_intensity() -> i64 {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ProjectRecord {
     pub id: Uuid,
     pub key: String,
@@ -59,6 +63,7 @@ pub struct ProjectRecord {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ProjectMemberRecord {
     pub project_id: Uuid,
     pub user_id: Uuid,
@@ -66,6 +71,7 @@ pub struct ProjectMemberRecord {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct LaneRecord {
     pub id: Uuid,
     pub project_id: Uuid,
@@ -75,6 +81,7 @@ pub struct LaneRecord {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct LabelRecord {
     pub id: Uuid,
     pub project_id: Uuid,
@@ -84,6 +91,7 @@ pub struct LabelRecord {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ModuleRecord {
     pub id: Uuid,
     pub project_id: Uuid,
@@ -93,6 +101,7 @@ pub struct ModuleRecord {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct TaskRecord {
     pub id: Uuid,
     pub project_id: Uuid,
@@ -116,6 +125,7 @@ pub struct TaskRecord {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct PinRecord {
     pub id: Uuid,
     pub project_id: Uuid,
@@ -126,6 +136,7 @@ pub struct PinRecord {
 
 /// A project an invite adds its guest or member to, with their role there.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct InviteProjectRecord {
     pub project_id: Uuid,
     pub role: ProjectRole,
@@ -134,6 +145,7 @@ pub struct InviteProjectRecord {
 /// An invite link as the owner and admins see it. The link itself is shown once, when it is
 /// made: the server keeps only its hash.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct InviteRecord {
     pub id: Uuid,
     pub role: WorkspaceRole,
@@ -158,6 +170,7 @@ impl InviteRecord {
 /// project's name as its topic and follows access to the project. A direct message has no name:
 /// the app shows the other person.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ChannelRecord {
     pub id: Uuid,
     pub kind: ChannelKind,
@@ -170,6 +183,7 @@ pub struct ChannelRecord {
 
 /// Someone in a private channel or a direct message. Only these rows let people into those.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ChannelMemberRecord {
     pub channel_id: Uuid,
     pub user_id: Uuid,
@@ -181,6 +195,7 @@ pub struct ChannelMemberRecord {
 /// `newest_seq` and `deleted` let a replica apply a message event twice without counting it twice
 /// (events that a bundle fetched later already counted come again after it).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ReadState {
     pub channel_id: Uuid,
     pub last_read_seq: i64,
@@ -203,6 +218,7 @@ impl ReadState {
 /// A message. `seq` counts within its channel. A deleted message keeps its place, author and time,
 /// and loses its text and mentions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct MessageRecord {
     pub id: Uuid,
     pub channel_id: Uuid,
@@ -219,6 +235,7 @@ pub struct MessageRecord {
 /// A channel's creation or change as an event: the channel and, for private channels and direct
 /// messages, its people.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ChannelChange {
     pub channel: ChannelRecord,
     #[serde(default)]
@@ -227,6 +244,7 @@ pub struct ChannelChange {
 
 /// One channel's share of a snapshot, sent when someone is let into it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ChannelBundle {
     pub head_seq: i64,
     pub channel: ChannelRecord,
@@ -236,6 +254,7 @@ pub struct ChannelBundle {
 
 /// Event data for being let into, or out of, a private channel or a direct message.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ChannelAccess {
     pub user_id: Uuid,
     pub channel_id: Uuid,
@@ -245,6 +264,7 @@ pub struct ChannelAccess {
 /// another page of the same place. `version` counts saves of its text; a save names the version it
 /// was based on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct DocRecord {
     pub id: Uuid,
     pub project_id: Option<Uuid>,
@@ -264,6 +284,7 @@ pub struct DocRecord {
 
 /// Who is editing a page, until when. Only they can save it until then; typing renews it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct DocLease {
     pub doc_id: Uuid,
     pub user_id: Uuid,
@@ -271,6 +292,7 @@ pub struct DocLease {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum RevisionNote {
     Created,
@@ -299,6 +321,7 @@ impl RevisionNote {
 
 /// A page's text as it was after a save (saves by one person close together fold into one).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct RevisionRecord {
     pub id: Uuid,
     pub doc_id: Uuid,
@@ -312,6 +335,7 @@ pub struct RevisionRecord {
 
 /// What one person may see of a workspace, as of `head_seq`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Snapshot {
     pub workspace: WorkspaceRecord,
     pub head_seq: i64,
@@ -347,6 +371,7 @@ pub struct Snapshot {
 
 /// One project's share of a snapshot, sent when someone gains access to it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ProjectBundle {
     pub head_seq: i64,
     pub project: ProjectRecord,
@@ -369,11 +394,13 @@ pub struct ProjectBundle {
 
 /// Event data for deletions and access changes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Deleted {
     pub id: Uuid,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct AccessChange {
     pub user_id: Uuid,
     pub project_id: Uuid,
@@ -381,11 +408,13 @@ pub struct AccessChange {
 
 /// Event data that names one person.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct UserRef {
     pub user_id: Uuid,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct MemberChange {
     pub user_id: Uuid,
     pub person: PersonRecord,
@@ -394,6 +423,7 @@ pub struct MemberChange {
 /// One of a person's API tokens, as their Account lists it. The secret is never in it: it is
 /// shown once, in [`MadeApiToken`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ApiTokenRecord {
     pub id: Uuid,
     pub name: String,
@@ -406,6 +436,7 @@ pub struct ApiTokenRecord {
 
 /// What making a token answers: the token, and its secret, this once.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct MadeApiToken {
     pub token: ApiTokenRecord,
     pub secret: String,

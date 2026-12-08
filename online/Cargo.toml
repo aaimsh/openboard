@@ -37,6 +37,8 @@ base64 = "0.22"
 unicode-normalization = "0.1"
 emojis = "0.9.1"
 tracing = "0.1"
+# TypeScript types for the web app from the Rust ones (scripts/web-types.sh).
+ts-rs = { version = "12.0.1", default-features = false, features = ["serde-compat", "uuid-impl", "chrono-impl", "serde-json-impl"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [profile.dev.package."*"]

@@ -15,6 +15,7 @@ use crate::security::{check_password_rules, email_norm, hash_password, new_token
 use crate::state::AppState;
 
 #[derive(Clone, Debug, Serialize, Deserialize, sqlx::FromRow)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct User {
     pub id: Uuid,
     pub email: String,
@@ -23,10 +24,12 @@ pub struct User {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct SignedIn {
     /// The session's secret, for apps and `ob`. A browser that asked for a cookie gets that
     /// instead, and no token here.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub token: Option<String>,
     pub user: User,
     pub workspaces: Vec<WorkspaceRef>,
@@ -46,10 +49,12 @@ impl SignedIn {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, sqlx::FromRow)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct WorkspaceRef {
     pub id: Uuid,
     pub name: String,
     pub slug: String,
+    #[cfg_attr(feature = "ts", ts(as = "ob_shared::model::WorkspaceRole"))]
     pub role: String,
 }
 
@@ -117,6 +122,7 @@ pub async fn meta(State(state): State<AppState>) -> ApiResult<Json<serde_json::V
 // --- Setup ---
 
 #[derive(Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct SetupBody {
     pub setup_token: String,
     pub workspace_name: String,
@@ -205,6 +211,7 @@ fn slug(name: &str) -> String {
 // --- Sign in and out ---
 
 #[derive(Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct LoginBody {
     pub email: String,
     pub password: String,
@@ -394,6 +401,7 @@ pub async fn change_password(
 }
 
 #[derive(Serialize, sqlx::FromRow)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct SessionInfo {
     pub id: Uuid,
     pub kind: String,
@@ -470,6 +478,7 @@ pub async fn create_reset(
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ResetBody {
     pub password: String,
     #[serde(default)]

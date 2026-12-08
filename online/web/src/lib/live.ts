@@ -4,16 +4,12 @@
 // after 1 s, then 2, 5 and every 10 s. A connection the server refuses before `hello` may mean the
 // sign-in ended, which the API then confirms.
 import { api, ApiError } from './api'
+import type { ClientFrame } from './types/ClientFrame'
+import type { ServerFrame } from './types/ServerFrame'
+
+export type { ServerFrame }
 
 export type LiveState = 'connecting' | 'live' | 'offline' | 'signed-out'
-
-/** A frame from the server (`ob_shared::wire::ServerFrame`). */
-export type ServerFrame =
-  | { t: 'hello'; conn_id: string; head_seq: number }
-  | { t: 'ev'; seq: number; at: string; actor: string | null; scope: string; scope_id: string | null; kind: string; data: unknown }
-  | { t: 'resync'; head_seq: number }
-  | { t: 'live'; kind: string; data: unknown }
-  | { t: 'pong' }
 
 /** Close codes the server uses (`ob_server::realtime::ws`). */
 export const CLOSE_SLOW = 4008
@@ -83,7 +79,8 @@ export function connectLive(options: LiveOptions): () => void {
       if (frame.t === 'hello') {
         greeted = true
         attempt = 0
-        ws.send(JSON.stringify({ t: 'resume', after_seq: options.cursor() ?? frame.head_seq }))
+        const resume: ClientFrame = { t: 'resume', after_seq: options.cursor() ?? frame.head_seq }
+        ws.send(JSON.stringify(resume))
         options.onState('live')
       }
       options.onFrame?.(frame)
