@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { action, PAGE_MENUS, type ActionContext, type ActionId } from '../lib/actions'
+  import { ariaShortcuts, IS_MAC } from '../lib/keys'
   import { workspacePath } from '../lib/route'
   import { connection } from '../lib/shell'
   import { assignedToMe, me as meIn, pinned, projects } from '../lib/state/query'
@@ -9,6 +11,8 @@
   import { pathOf, type Place, type View } from '../lib/view'
   import Avatar from './Avatar.svelte'
   import Icon from './Icon.svelte'
+  import Keys from './Keys.svelte'
+  import Menu from './Menu.svelte'
   import ProjectGlyph from './ProjectGlyph.svelte'
 
   interface Props {
@@ -22,11 +26,27 @@
     project: string | null
     /** Something is open over the page: the sidebar can't be used meanwhile. */
     inert?: boolean
+    /** What the workspace menu's actions act on; null until the workspace is loaded. */
+    context: ActionContext | null
+    onaction: (id: ActionId) => void
     onNewProject: () => void
     onSignOut: () => void
   }
 
-  let { snap, user, workspace, conn, view, project, inert = false, onNewProject, onSignOut }: Props = $props()
+  let {
+    snap,
+    user,
+    workspace,
+    conn,
+    view,
+    project,
+    inert = false,
+    context,
+    onaction,
+    onNewProject,
+    onSignOut,
+  }: Props = $props()
+  const search = action('search')
   // What the snapshot says wins: names and roles change while the page is open.
   const person = $derived((snap && meIn(snap)) ?? { ...user, role: workspace.role })
   const name = $derived(snap?.workspace.name ?? workspace.name)
@@ -37,7 +57,24 @@
 </script>
 
 <nav class="side" aria-label="Workspace" {inert}>
-  <div class="ws"><span class="logo" aria-hidden="true">{[...name.trim()][0]?.toUpperCase()}</span><b dir="auto">{name}</b></div>
+  <!-- The workspace's name opens the workspace menu: every action of the page, in the Mac app's
+       menus, with its shortcut. -->
+  <div class="ws">
+    <Menu {context} menus={PAGE_MENUS} look="wsb" onrun={onaction}>
+      <span class="logo" aria-hidden="true">{[...name.trim()][0]?.toUpperCase()}</span><b dir="auto">{name}</b><Icon
+        name="chev"
+      />
+    </Menu>
+  </div>
+  {#if snap !== null}
+    <button
+      type="button"
+      class="search"
+      aria-keyshortcuts={ariaShortcuts(search.keys, IS_MAC)}
+      onclick={() => onaction(search.id)}
+      ><Icon name="search" /><span class="t">Search</span><Keys keys={search.keys[0]!} /></button
+    >
+  {/if}
   <div class="nav">
     {#if snap !== null}
       {@render item('home', 'Home', null)}

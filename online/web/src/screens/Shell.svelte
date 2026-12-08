@@ -1,12 +1,15 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
+  import { ACTIONS, action, readiness, type ActionContext, type ActionHost, type ActionId } from '../lib/actions'
   import { api, ApiError } from '../lib/api'
   import { filters } from '../lib/filters.svelte'
+  import { IS_MAC, matches, parseShortcut, Shortcuts, writing } from '../lib/keys'
   import type { Me, WorkspaceRef } from '../lib/me'
   import type { NotesConflict as Conflict, Overlay } from '../lib/overlay'
   import { workspacePath } from '../lib/route'
   import { closeItem, go } from '../lib/router.svelte'
   import { Session } from '../lib/session'
+  import type { PaletteItem } from '../lib/palette'
   import { setShellContext } from '../lib/shell-context'
   import type { Op } from '../lib/state/ops'
   import { taskRef } from '../lib/state/query'
@@ -21,6 +24,7 @@
   import NewProject from './overlays/NewProject.svelte'
   import NewTask from './overlays/NewTask.svelte'
   import NotesConflict from './overlays/NotesConflict.svelte'
+  import Palette from './overlays/Palette.svelte'
   import TaskSheet from './overlays/TaskSheet.svelte'
   import Assigned from './shell/Assigned.svelte'
   import Home from './shell/Home.svelte'
@@ -62,6 +66,8 @@
   const task = $derived(snap !== null && item !== null ? findTask(snap, item) : undefined)
   /** The address names a work item that isn't there, or that this person can't see. */
   const lost = $derived(snap !== null && item !== null && task === undefined)
+  /** What the menus, the shortcuts and Cmd-K act on. */
+  const context = $derived<ActionContext | null>(snap === null ? null : { snap, slug, view, task, live })
 
   // One thing open over the page at a time. The keyboard goes back to where it was when it closes.
   // A work item's sheet shows when nothing else is open.
@@ -128,6 +134,66 @@
   }
 
   setShellContext({ change, open })
+
+  // The table of actions (lib/actions.ts) gives the menus, the shortcuts and Cmd-K; this runs them.
+  const host: ActionHost = {
+    go: (address) => go(address),
+    open: (next) => open(next),
+    change,
+    search: () => open({ kind: 'palette' }),
+    signOut: () => void signOut(),
+  }
+
+  /** Runs an action from a menu, a shortcut or Cmd-K, if it makes sense where the page is. One that
+   * would change something while the page is offline says so instead. */
+  function act(id: ActionId): boolean {
+    if (context === null) return false
+    const a = action(id)
+    const state = readiness(a, context)
+    if (state === 'unavailable') return false
+    if (state === 'offline') toasts.show(REFUSALS.offline)
+    else a.run(context, host)
+    return true
+  }
+
+  /** Cmd-K's row chosen: a command runs, the rest open. Cmd-K closes unless what was chosen opened
+   * something in its place. */
+  function choose(chosen: PaletteItem) {
+    const place = (key: string, tab: 'board' | 'labels') =>
+      workspacePath(slug, ...pathOf({ kind: 'project', key, tab }))
+    if (chosen.kind === 'command') act(chosen.action.id)
+    else if (chosen.kind === 'project') go(place(chosen.project.key, 'board'))
+    else if (chosen.kind === 'task') go(itemHref(chosen.ref))
+    else go(place(chosen.project.key, 'labels'))
+    if (overlay?.kind === 'palette') close()
+  }
+
+  const shortcuts = new Shortcuts(
+    ACTIONS.flatMap((a) => a.keys.map((k) => [a.id, k] as const)),
+    IS_MAC,
+  )
+  const [searchKey] = parseShortcut(action('search').keys[0]!)
+
+  function keydown(e: KeyboardEvent) {
+    if (snap === null || e.defaultPrevented || e.isComposing || e.repeat) return
+    // Cmd-K opens search from anywhere, a field too, and closes it again. Over a dialog it does
+    // nothing: what was typed there would be lost.
+    if (matches(searchKey!, e, IS_MAC)) {
+      e.preventDefault()
+      if (overlay?.kind === 'palette') close()
+      else if (overlay === null) open({ kind: 'palette' })
+      return
+    }
+    // Single keys wait while the keyboard writes, while a menu has it, and while something other
+    // than a work item is open over the page.
+    const target = e.target
+    if (overlay !== null || writing(target) || (target instanceof Element && target.closest('[role="menu"]'))) {
+      shortcuts.reset()
+      return
+    }
+    const id = shortcuts.feed(e, e.timeStamp)
+    if (id !== null && id !== 'pending' && act(id)) e.preventDefault()
+  }
 
   // Another address closes what was open over the screen, and so does its project going.
   const where = $derived(`${path.join('/')}${search}`)
@@ -261,6 +327,8 @@
   }
 </script>
 
+<svelte:window onkeydown={keydown} />
+
 <Sidebar
   {snap}
   user={me.user}
@@ -269,6 +337,8 @@
   {view}
   project={project?.id ?? null}
   inert={covered}
+  {context}
+  onaction={act}
   onNewProject={() => open({ kind: 'new-project' })}
   onSignOut={signOut}
 />
@@ -310,8 +380,10 @@
   <NewProject {snap} {change} onclose={close} onmade={projectMade} />
 {:else if overlay?.kind === 'delete'}
   <ConfirmDelete {snap} what={overlay.what} id={overlay.id} {change} onclose={close} />
-{:else if task !== undefined}
+{:else if overlay?.kind === 'palette'}
+  {#if context !== null}<Palette {context} onchoose={choose} onclose={close} />{/if}
+{:else if task !== undefined && context !== null}
   {#key task.id}
-    <TaskSheet {snap} {task} {live} {now} {change} onclose={closeItem} />
+    <TaskSheet {snap} {task} {live} {now} {change} {context} onaction={act} onclose={closeItem} />
   {/key}
 {/if}

@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte'
+  import { action, ITEM_MENUS, type ActionContext, type ActionId } from '../../lib/actions'
   import { api } from '../../lib/api'
   import { named } from '../../lib/colors'
+  import { ariaShortcuts, IS_MAC, shortcutText } from '../../lib/keys'
   import { formatted } from '../../lib/notes.svelte'
   import {
     ago,
@@ -30,6 +32,7 @@
   import Avatar from '../../parts/Avatar.svelte'
   import Icon from '../../parts/Icon.svelte'
   import KindIcon from '../../parts/KindIcon.svelte'
+  import Menu from '../../parts/Menu.svelte'
   import Overlay from '../../parts/Overlay.svelte'
 
   interface Props {
@@ -41,10 +44,13 @@
     /** The clock, for how long ago things happened. */
     now: Date
     change: (op: Op) => boolean
+    /** Where the page is, for the item's menu: the table of actions' Work Item menu. */
+    context: ActionContext
+    onaction: (id: ActionId) => void
     onclose: () => void
   }
 
-  let { snap, task, live, now, change, onclose }: Props = $props()
+  let { snap, task, live, now, change, context, onaction, onclose }: Props = $props()
   const id = $props.id()
 
   const project = $derived(snap.projects[task.project_id]!)
@@ -67,6 +73,10 @@
   )
   const notesHtml = $derived(task.notes === '' ? null : formatted(task.notes, snap))
   const offline = $derived(live ? undefined : REFUSALS.offline)
+  // Pin and Archive are the Work Item menu's actions: their buttons run them, and say their keys.
+  const pinKeys = action('pin').keys
+  const archiveKeys = action('archive-task').keys
+  const said = (keys: readonly string[]) => shortcutText(keys[0]!, IS_MAC).join(' ')
 
   // What each text field last showed of the item, or last saved. A field holding something else
   // holds an edit not saved yet: that is what leaving the field (or closing the sheet) saves, and
@@ -197,18 +207,6 @@
     }
   }
 
-  function togglePin() {
-    change(
-      pin === undefined
-        ? { type: 'Pin', project_id: task.project_id, kind: 'task', item_id: task.id }
-        : { type: 'Unpin', pin_id: pin.id },
-    )
-  }
-
-  function toggleArchived() {
-    change({ type: archived ? 'RestoreTask' : 'ArchiveTask', id: task.id })
-  }
-
   // The history comes from the server: again whenever the item changes (each change is a new
   // record), and when the connection is back.
   let history = $state.raw<TaskChange[] | null>(null)
@@ -244,10 +242,24 @@
     {#if archived}<span class="chip">Archived</span>{/if}
     <span class="sp"></span>
     {#if !archived}
-      <button type="button" class="btn s" disabled={!live || pinning} title={offline} onclick={togglePin}
-        ><Icon name="pin" /> {pin === undefined ? 'Pin' : 'Unpin'}</button
+      <button
+        type="button"
+        class="btn s"
+        disabled={!live || pinning}
+        title={offline ?? `${pin === undefined ? 'Pin' : 'Unpin'} (${said(pinKeys)})`}
+        aria-keyshortcuts={ariaShortcuts(pinKeys, IS_MAC)}
+        onclick={() => onaction('pin')}><Icon name="pin" /> {pin === undefined ? 'Pin' : 'Unpin'}</button
       >
     {/if}
+    <Menu
+      {context}
+      menus={ITEM_MENUS}
+      look="x"
+      label="Work item actions"
+      title="Work item actions"
+      align="end"
+      onrun={onaction}><Icon name="more" /></Menu
+    >
   {/snippet}
   <div class="detail">
     <div class="l">
@@ -412,8 +424,13 @@
       <p class="note">One assignee per work item. Only people who can edit {project.key} are listed.</p>
       {#if canEdit}
         <div class="row acts">
-          <button type="button" class="btn s" disabled={!live} title={offline} onclick={toggleArchived}
-            ><Icon name="archive" /> {archived ? 'Restore' : 'Archive'}</button
+          <button
+            type="button"
+            class="btn s"
+            disabled={!live}
+            title={offline ?? `${archived ? 'Restore' : 'Archive'} (${said(archiveKeys)})`}
+            aria-keyshortcuts={ariaShortcuts(archiveKeys, IS_MAC)}
+            onclick={() => onaction('archive-task')}><Icon name="archive" /> {archived ? 'Restore' : 'Archive'}</button
           >
         </div>
       {/if}

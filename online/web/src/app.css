@@ -23,9 +23,21 @@ ul.plain{list-style:none;margin:0;padding:0}
 
 .side{width:248px;flex:none;background:var(--side);border-inline-end:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden}
 
-.ws{display:flex;align-items:center;gap:8px;padding:12px 12px 8px}
+/* The workspace's name is the workspace menu's button: the prototype's row, 4px of it the button. */
+.ws{display:flex;align-items:center;gap:8px;padding:8px 8px 4px}
 .ws .logo{width:26px;height:26px;border-radius:7px;background:linear-gradient(135deg,#6E5BF0,#C45BD8);color:#fff;display:grid;place-items:center;font-weight:700;font-size:13px}
 .ws b{flex:1;font-size:14px}
+.wsb{flex:1;display:flex;align-items:center;gap:8px;border:0;background:none;padding:4px;border-radius:8px;text-align:start}
+.wsb b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wsb svg.i{color:var(--mute)}
+.wsb:hover:not(:disabled),.wsb[aria-expanded=true]{background:var(--hover)}
+.wsb:disabled{cursor:default}.wsb:disabled svg.i{visibility:hidden}
+/* Search (the prototype's row; its key cap only as wide as its keys) */
+.search{margin:4px 10px 8px;display:flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:5px 8px;color:var(--mute);text-align:start}
+.search .t{flex:1}
+.search:hover{color:var(--ink)}
+.keys{display:inline-flex;gap:3px;flex:none}
+.kbd{font-family:inherit;font-size:11px;line-height:1.5;border:1px solid var(--line);border-radius:4px;padding:0 4px;color:var(--mute);background:var(--panel)}
 .nav{flex:1;overflow-y:auto;padding:0 6px 12px}
 .sec{display:flex;align-items:center;justify-content:space-between;padding:12px 8px 3px;font-size:12px;font-weight:600;color:var(--mute)}
 .sec button{border:0;background:none;color:var(--mute);border-radius:4px;padding:0 3px;display:flex}
@@ -138,6 +150,29 @@ textarea.in{resize:vertical;min-height:80px;line-height:1.6;unicode-bidi:plainte
 .new-task .fields{margin-top:10px}
 .new-task .fields label{display:flex;align-items:center;gap:6px}
 .new-task .fields .in{width:auto}
+
+/* Cmd-K (the prototype's palette) */
+.pal{margin:10vh auto auto;width:min(620px,94%);background:var(--bg);border-radius:14px;box-shadow:var(--shadow);overflow:hidden}
+.pal input{width:100%;border:0;border-bottom:1px solid var(--line);padding:14px 16px;font-size:16px;background:none;outline:none;unicode-bidi:plaintext}
+.pal .res{max-height:52vh;overflow:auto;padding:6px}
+.pal .g{font-size:11px;font-weight:600;color:var(--faint);padding:8px 10px 2px}
+.pal .o{display:flex;gap:10px;align-items:center;padding:6px 10px;border-radius:7px;cursor:pointer}
+.pal .o:hover{background:var(--hover)}.pal .o.on{background:var(--sel)}
+.pal .o .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:plaintext;text-align:match-parent}
+.pal .o.off .t{color:var(--mute)}
+.pal .foot{border-top:1px solid var(--line);padding:6px 12px;font-size:12px;color:var(--mute)}
+
+/* Menus: the workspace's, and a work item's (the look of the prototype's pickers) */
+.menu{position:fixed;z-index:30;background:var(--bg);box-shadow:var(--shadow);border-radius:8px;padding:4px;min-width:250px;max-width:calc(100vw - 16px);overflow:auto}
+.menu:focus{outline:none}
+.menu .g{font-size:11px;font-weight:600;color:var(--faint);padding:6px 8px 2px}
+.menu .sepr{height:1px;background:var(--line);margin:4px 2px}
+.menu button{display:flex;gap:16px;align-items:center;width:100%;border:0;background:none;padding:5px 8px;border-radius:6px;text-align:start}
+.menu button .t{flex:1;white-space:nowrap}
+.menu button:hover{background:var(--hover)}
+.menu button:focus{outline:none;background:var(--sel)}
+.menu button[aria-disabled]{color:var(--faint);cursor:default}
+.menu button[aria-disabled]:hover{background:none}.menu button[aria-disabled]:focus{background:var(--hover)}
 
 /* The work item's sheet (the prototype's task detail) */
 .box{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:var(--panel)}

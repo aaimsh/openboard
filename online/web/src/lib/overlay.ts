@@ -19,3 +19,5 @@ export type Overlay =
   | { kind: 'new-project' }
   /** Deleting a label or module that work items use asks first. */
   | { kind: 'delete'; what: 'label' | 'module'; id: string }
+  /** Cmd-K. */
+  | { kind: 'palette' }

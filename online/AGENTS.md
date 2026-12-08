@@ -130,20 +130,26 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   tab's rules: label colors in turn, renames, what deleting one costs; `markdown.ts` notes as HTML
   (markdown-it with HTML off: each block's direction from its first letter, checklists, links that
   open outside, work item ids that open their sheet), loaded the first time notes show, by
-  `notes.svelte.ts`), `src/lib/state/` the client's state, ported from `ob-client` and `ob-shared`
-  with their tests (the replica, changes shown at once, queries, the access rule, Arabic folding,
-  positions), `src/lib/types/` generated from the Rust types (never edit: `scripts/web-types.sh`),
-  `src/screens/` the screens (`Shell.svelte` the signed-in page: the session, the sidebar, the
-  screens in `screens/shell/` with a project's tabs in `screens/shell/project/` (the board, the
-  archive, labels and modules), and the one thing open over the page, from `screens/overlays/` in
-  `parts/Overlay.svelte`: `TaskSheet.svelte` the work item, which saves its fields when they are
-  left and when it closes, `NotesConflict.svelte` a notes save that crossed someone else's,
-  `NewProject.svelte`, `ConfirmDelete.svelte` the question before deleting a label or module that
-  work items use), `src/parts/` pieces they share, `src/fonts/` IBM Plex Sans Arabic and IBM Plex
-  Mono (OFL), served by the server itself. `tests/spec/` the cases the Rust rules answer
-  (`crates/ob-shared/tests/web_spec.rs`), which the ports must answer alike. `scripts/` compresses
-  the build and checks its size budget. `tests/e2e/` the browser tests (Playwright), run against a
-  real ob-server on a database of their own (`tests/e2e/server.mjs`).
+  `notes.svelte.ts`; `actions.ts` the table of actions: each one's name, menu, shortcuts and place
+  in Cmd-K, where it makes sense and what it does, so the menus, the shortcuts and Cmd-K are made
+  from one list; `keys.ts` the shortcuts: the table's notation, how they read on a Mac and
+  elsewhere, and which presses make them on any keyboard layout; `palette.ts` what Cmd-K lists),
+  `src/lib/state/` the client's state, ported from `ob-client` and `ob-shared` with their tests (the
+  replica, changes shown at once, queries, the access rule, Arabic folding, positions),
+  `src/lib/types/` generated from the Rust types (never edit: `scripts/web-types.sh`),
+  `src/screens/` the screens (`Shell.svelte` the signed-in page: the session, the shortcuts, the
+  sidebar, the screens in `screens/shell/` with a project's tabs in `screens/shell/project/` (the
+  board, the archive, labels and modules), and the one thing open over the page, from
+  `screens/overlays/` in `parts/Overlay.svelte`: `TaskSheet.svelte` the work item, which saves its
+  fields when they are left and when it closes, `NotesConflict.svelte` a notes save that crossed
+  someone else's, `NewProject.svelte`, `ConfirmDelete.svelte` the question before deleting a label
+  or module that work items use, `Palette.svelte` Cmd-K), `src/parts/` pieces they share
+  (`Menu.svelte` a menu of the table's actions, as the workspace's name and the work item's ⋯ show
+  them), `src/fonts/` IBM Plex Sans Arabic and IBM Plex Mono (OFL), served by the server itself.
+  `tests/spec/` the cases the Rust rules answer (`crates/ob-shared/tests/web_spec.rs`), which the
+  ports must answer alike. `scripts/` compresses the build and checks its size budget. `tests/e2e/`
+  the browser tests (Playwright), run against a real ob-server on a database of their own
+  (`tests/e2e/server.mjs`).
 
 ## Build and check
 
@@ -184,7 +190,8 @@ and leaves it behind; `scripts/pg-dev.sh clean` drops them.
 - The server decides; every change writes its event in the same transaction.
 - Access is one rule: `ob_shared::access` and its SQL twin `ob_project_level`; a test checks they
   agree on every combination. Hidden things answer 404.
-- Every action has a menu item, a shortcut and a command. One thing open over the page at a time.
+- Every action has a menu item, a shortcut and a command, all from its one entry in
+  `web/src/lib/actions.ts`. One thing open over the page at a time.
 - The web app stays small and fast: at most 100 KB of scripts and 25 KB of styles, compressed,
   and 50 KB of preloaded fonts on first load (`web/scripts/budget.mjs`); code for the editor and
   chat loads when first used.
