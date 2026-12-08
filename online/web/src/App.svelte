@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, ApiError } from './lib/api'
-  import type { Me } from './lib/session'
+  import type { Me } from './lib/me'
   import Home from './screens/Home.svelte'
   import SignIn from './screens/SignIn.svelte'
 

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api } from '../lib/api'
   import { deviceName } from '../lib/device'
-  import type { Me } from '../lib/session'
+  import type { Me } from '../lib/me'
   import type { LoginBody } from '../lib/types/LoginBody'
 
   interface Props {

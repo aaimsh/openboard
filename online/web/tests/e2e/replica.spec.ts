@@ -206,14 +206,14 @@ test('a snapshot plus the later events equals the later snapshot', async ({ play
   for (const [who, , before] of viewers) {
     expect(caught.get(who)!.snap.tasks, `${who}: the work changed what they see`).not.toEqual(before.tasks)
   }
-  // The guest gains App. The member, made admin at the end, gains the private projects: Website
-  // and App, and any other test's.
+  // The guest gains App. The member, made admin at the end, gains Website and App, and manages
+  // every other project now, which comes again too (other tests' projects among them).
   expect(caught.get('owner')!.bundles).toEqual([])
   expect(caught.get('guest')!.bundles).toEqual([app])
+  const memberBundles = caught.get('member')!.bundles
+  expect(memberBundles).toEqual(expect.arrayContaining([web, app]))
   const memberNow = caught.get('member')!.snap
-  const privateNow = Object.values(memberNow.projects).filter((p) => p.visibility === 'private')
-  expect(caught.get('member')!.bundles.toSorted()).toEqual(privateNow.map((p) => p.id).toSorted())
-  expect(caught.get('member')!.bundles).toEqual(expect.arrayContaining([web, app]))
+  for (const id of memberBundles) expect(memberNow.projects[id], 'a project it sees now').toBeDefined()
   // The member reloads for their new role; the guest when Website goes private and the member,
   // who saw it as open, drops out of the people the guest may see.
   expect([...caught].map(([who, c]) => [who, c.reloads])).toEqual([

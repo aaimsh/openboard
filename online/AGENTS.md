@@ -114,7 +114,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   keep it in step with the tools. `tests/` run the tools and the binary against a real server.
 - `web/` the web app: Svelte 5 and TypeScript, built by Vite into `web/dist/`, which the server
   sends (`OB_WEB_DIR`, `crates/ob-server/src/http/web.rs`). `src/lib/` the code without screens
-  (`api.ts` requests, `live.ts` the live connection), `src/lib/state/` the client's state, ported
+  (`api.ts` requests, `session.ts` the live session: the snapshot, the WebSocket, resuming,
+  retries, changes sent in order), `src/lib/state/` the client's state, ported
   from `ob-client` and `ob-shared` with their tests (the replica, changes shown at once, queries,
   the access rule, Arabic folding, positions), `src/lib/types/` generated from the Rust types
   (never edit: `scripts/web-types.sh`), `src/screens/` the screens. `tests/spec/` the cases the

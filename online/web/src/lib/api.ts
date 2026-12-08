@@ -29,7 +29,17 @@ export class ApiError extends Error {
 type Fetch = (input: string, init: RequestInit) => Promise<Response>
 type ErrorBody = { error?: { code?: unknown; message?: unknown; field?: unknown; details?: unknown } }
 
+/** An answer, and for a change the seq of the event it wrote (`x-ob-seq`), if it wrote one. */
+export interface Answer<T> {
+  data: T
+  seq: number | null
+}
+
 export async function api<T>(method: string, path: string, body?: unknown, fetcher: Fetch = fetch): Promise<T> {
+  return (await send<T>(method, path, body, fetcher)).data
+}
+
+export async function send<T>(method: string, path: string, body?: unknown, fetcher: Fetch = fetch): Promise<Answer<T>> {
   const headers: Record<string, string> = { 'x-ob-client': APP_VERSION }
   if (body !== undefined) headers['content-type'] = 'application/json'
   let response: Response
@@ -58,5 +68,6 @@ export async function api<T>(method: string, path: string, body?: unknown, fetch
     const field = typeof error?.field === 'string' ? error.field : undefined
     throw new ApiError(response.status, code, message, field, error?.details ?? null)
   }
-  return data as T
+  const seq = Number(response.headers.get('x-ob-seq') ?? Number.NaN)
+  return { data: data as T, seq: Number.isSafeInteger(seq) ? seq : null }
 }

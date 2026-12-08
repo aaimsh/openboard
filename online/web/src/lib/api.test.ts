@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { api, ApiError, APP_VERSION } from './api'
+import { api, ApiError, APP_VERSION, send } from './api'
 
 type Call = { url: string; init: RequestInit }
 
@@ -38,6 +38,14 @@ describe('api', () => {
     await api('GET', '/me', undefined, server(200, '{}', calls))
     expect(calls[0]?.init.body).toBeUndefined()
     expect(calls[0]?.init.headers).toEqual({ 'x-ob-client': APP_VERSION })
+  })
+
+  it('gives a change’s answer with the seq of the event it wrote, when it wrote one', async () => {
+    const wrote = async () => new Response('{"id":"t"}', { status: 200, headers: { 'x-ob-seq': '42' } })
+    expect(await send('PATCH', '/tasks/t', { title: 'x' }, wrote)).toEqual({ data: { id: 't' }, seq: 42 })
+    expect(await send('POST', '/auth/logout', undefined, server(204, ''))).toEqual({ data: undefined, seq: null })
+    const odd = async () => new Response('{}', { status: 200, headers: { 'x-ob-seq': 'soon' } })
+    expect((await send('PATCH', '/tasks/t', {}, odd)).seq).toBeNull()
   })
 
   it('answers nothing for 204', async () => {
