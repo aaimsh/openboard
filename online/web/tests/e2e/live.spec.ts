@@ -1,32 +1,16 @@
 // Two people's browsers stay in step with the server: what one changes shows in the other's at
 // once, a project shows when access to it is given and goes when it is taken, and a browser that
 // was offline catches up when it is back.
-import { expect, test, type APIRequestContext, type Browser, type Page, type PlaywrightWorkerArgs } from '@playwright/test'
+import { expect, test, type Browser, type Page } from '@playwright/test'
+import { call, owner, type Owner } from './owner.ts'
 import { OWNER, PASSWORD } from './people.ts'
-
-type Owner = { api: APIRequestContext; ws: string }
-
-async function owner(playwright: PlaywrightWorkerArgs['playwright'], baseURL: string): Promise<Owner> {
-  const anon = await playwright.request.newContext({ baseURL })
-  const signed = await anon.post('/api/v1/auth/login', {
-    data: { email: OWNER.email, password: PASSWORD, device: 'live check', cookie: false },
-  })
-  expect(signed.ok(), await signed.text()).toBe(true)
-  const { token, workspaces } = (await signed.json()) as { token: string; workspaces: { id: string }[] }
-  await anon.dispose()
-  const api = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { authorization: `Bearer ${token}` } })
-  return { api, ws: workspaces[0]!.id }
-}
-
-async function call<T = { id: string }>(o: Owner, method: string, path: string, data?: object): Promise<T> {
-  const response = await o.api.fetch(`/api/v1${path}`, { method, data })
-  expect(response.ok(), `${method} ${path}: ${await response.text()}`).toBe(true)
-  return (response.status() === 204 ? undefined : await response.json()) as T
-}
 
 /** A new member of the workspace, signed in in a browser of their own. */
 async function member(o: Owner, browser: Browser, name: string, email: string) {
-  const invite = await call<{ token: string }>(o, 'POST', `/workspaces/${o.ws}/invites`, { role: 'member', projects: [] })
+  const invite = await call<{ token: string }>(o, 'POST', `/workspaces/${o.ws}/invites`, {
+    role: 'member',
+    projects: [],
+  })
   const accepted = await call<{ user: { id: string } }>(o, 'POST', `/invites/${invite.token}/accept`, {
     name,
     email,

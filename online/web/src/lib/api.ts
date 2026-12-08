@@ -39,7 +39,12 @@ export async function api<T>(method: string, path: string, body?: unknown, fetch
   return (await send<T>(method, path, body, fetcher)).data
 }
 
-export async function send<T>(method: string, path: string, body?: unknown, fetcher: Fetch = fetch): Promise<Answer<T>> {
+export async function send<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  fetcher: Fetch = fetch,
+): Promise<Answer<T>> {
   const headers: Record<string, string> = { 'x-ob-client': APP_VERSION }
   if (body !== undefined) headers['content-type'] = 'application/json'
   let response: Response

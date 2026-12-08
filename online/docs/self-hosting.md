@@ -68,8 +68,9 @@ The line says `give this setup token: …`. (Until setup is done, each start pri
 `OB_SETUP_TOKEN` in `.env` to choose it yourself.)
 
 Then open the server's address in a browser (`https://board.example.com` with HTTPS, or
-`http://<machine>:8787` without it), choose **First-time setup**, and give the setup token, the
-workspace's name, and your name, email and password. You become its owner.
+`http://<machine>:8787` without it). A server that isn't set up opens on **Set up OpenBoard
+Online**: give the setup token, the workspace's name, and your name, email and password. You
+become its owner.
 
 Use the address everyone else will use: invite links are made from it.
 

@@ -74,9 +74,8 @@ docker compose up -d --build                     # the first build takes several
 docker compose logs server | grep "setup token"
 ```
 
-The image holds the web app: `http://127.0.0.1:8788` opens it. The setup token sets up the
-workspace (First-time setup in the web app comes in W1; until then through the API, as in
-[self-hosting.md](self-hosting.md)). That guide has the rest: HTTPS, invites, backups, updates.
+The image holds the web app: `http://127.0.0.1:8788` opens it, on setup, which asks for the
+setup token. [self-hosting.md](self-hosting.md) has the rest: HTTPS, invites, backups, updates.
 `docker compose down -v` removes it all again.
 
 ## Settings

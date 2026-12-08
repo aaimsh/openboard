@@ -23,7 +23,12 @@ async function failure(promise: Promise<unknown>): Promise<ApiError> {
 describe('api', () => {
   it('sends JSON to /api/v1 with the app version and the browser’s own cookie', async () => {
     const calls: Call[] = []
-    const answer = await api<{ ok: boolean }>('POST', '/auth/login', { email: 'a@b.c' }, server(200, '{"ok":true}', calls))
+    const answer = await api<{ ok: boolean }>(
+      'POST',
+      '/auth/login',
+      { email: 'a@b.c' },
+      server(200, '{"ok":true}', calls),
+    )
     expect(answer).toEqual({ ok: true })
     const [call] = calls
     expect(call?.url).toBe('/api/v1/auth/login')
@@ -55,12 +60,19 @@ describe('api', () => {
   it('throws what the server says went wrong', async () => {
     const body = '{"error":{"code":"invalid","message":"A password has at least 10 characters.","field":"password"}}'
     const e = await failure(api('POST', '/setup', {}, server(422, body)))
-    expect([e.status, e.code, e.message, e.field]).toEqual([422, 'invalid', 'A password has at least 10 characters.', 'password'])
+    expect([e.status, e.code, e.message, e.field]).toEqual([
+      422,
+      'invalid',
+      'A password has at least 10 characters.',
+      'password',
+    ])
     expect(e.signedOut).toBe(false)
   })
 
   it('knows when nobody is signed in', async () => {
-    const e = await failure(api('GET', '/me', undefined, server(401, '{"error":{"code":"unauthorized","message":"Sign in again."}}')))
+    const e = await failure(
+      api('GET', '/me', undefined, server(401, '{"error":{"code":"unauthorized","message":"Sign in again."}}')),
+    )
     expect(e.signedOut).toBe(true)
   })
 

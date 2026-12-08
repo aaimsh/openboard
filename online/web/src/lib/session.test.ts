@@ -151,7 +151,9 @@ describe('the live session', () => {
     expect(liveUrl('w', { protocol: 'https:', host: 'board.example.com' })).toBe(
       'wss://board.example.com/api/v1/workspaces/w/ws',
     )
-    expect(liveUrl('w', { protocol: 'http:', host: '127.0.0.1:8787' })).toBe('ws://127.0.0.1:8787/api/v1/workspaces/w/ws')
+    expect(liveUrl('w', { protocol: 'http:', host: '127.0.0.1:8787' })).toBe(
+      'ws://127.0.0.1:8787/api/v1/workspaces/w/ws',
+    )
   })
 
   it('loads the snapshot while the socket opens, and resumes after it once greeted', async () => {
@@ -457,7 +459,8 @@ describe('the live session', () => {
 
   it('takes a refused change back and says why; one that never got there too', async () => {
     const h = await live(OWNER, {
-      [`PATCH /tasks/${uid(11)}`]: () => Promise.reject(new ApiError(422, 'invalid', 'A title has at most 200 characters.')),
+      [`PATCH /tasks/${uid(11)}`]: () =>
+        Promise.reject(new ApiError(422, 'invalid', 'A title has at most 200 characters.')),
       [`PATCH /tasks/${uid(12)}`]: () => Promise.reject(unreachable()),
     })
     h.session.change({ type: 'UpdateTask', id: uid(11), patch: { title: 'x'.repeat(201) } })

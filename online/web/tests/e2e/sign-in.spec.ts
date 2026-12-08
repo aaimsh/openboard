@@ -1,23 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { OWNER, PASSWORD, WORKSPACE } from './people.ts'
-
-/** The browser's own note on an answer of 401, which is how the server says nobody is signed in. */
-const NOT_SIGNED_IN = /Failed to load resource: the server responded with a status of 401/
-
-/** Records what the page's Content-Security-Policy blocks and what goes to the console as errors. */
-async function watch(page: Page) {
-  const problems: string[] = []
-  page.on('console', (message) => {
-    if (message.type() === 'error' && !NOT_SIGNED_IN.test(message.text())) problems.push(`console: ${message.text()}`)
-  })
-  page.on('pageerror', (error) => problems.push(`error: ${error.message}`))
-  await page.addInitScript(() => {
-    document.addEventListener('securitypolicyviolation', (event) => {
-      console.error(`CSP blocked ${event.blockedURI || 'inline'} (${event.violatedDirective})`)
-    })
-  })
-  return problems
-}
+import { watch } from './watch.ts'
 
 async function signIn(page: Page, email = OWNER.email, password = PASSWORD) {
   await page.getByLabel('Email').fill(email)
@@ -30,9 +13,13 @@ test('signs in with a cookie scripts can’t read, goes live, and signs out', as
   const first = await page.goto('/')
   expect(first?.headers()['content-security-policy']).toContain("script-src 'self'")
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  // The server is set up, so sign-in doesn't offer setup.
+  await expect(page.getByRole('link', { name: 'I have an invite or reset link' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'First-time setup' })).toHaveCount(0)
 
   await signIn(page)
   await expect(page.getByRole('heading', { name: 'Signed in' })).toBeVisible()
+  await expect(page).toHaveURL('/w/acme')
   await expect(page.getByText(OWNER.name)).toBeVisible()
   await expect(page.getByText(WORKSPACE)).toBeVisible()
   await expect(page.getByText('Live', { exact: true })).toBeVisible()
@@ -52,10 +39,39 @@ test('signs in with a cookie scripts can’t read, goes live, and signs out', as
 
   await page.getByRole('button', { name: 'Sign out' }).click()
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  await expect(page).toHaveURL('/')
+  await expect(page.getByRole('status')).toHaveCount(0)
   expect((await context.cookies()).find((c) => c.name === 'ob_session')).toBeUndefined()
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
   expect(problems).toEqual([])
+})
+
+test('signing out says nothing of an ended session, though the server ends the live connection first', async ({
+  page,
+}) => {
+  // Notes whether the page ever showed a status line, however briefly.
+  await page.addInitScript(() => {
+    new MutationObserver(() => {
+      if (document.querySelector('[role=status]')) Object.assign(window, { statusShown: true })
+    }).observe(document, { childList: true, subtree: true })
+  })
+  const socket = page.waitForEvent('websocket')
+  await page.goto('/')
+  await signIn(page)
+  await expect(page.getByText('Live', { exact: true })).toBeVisible()
+  const live = await socket
+  const closed = new Promise<void>((resolve) => live.on('close', () => resolve()))
+  // The answer to signing out arrives after the server has closed the live connection.
+  await page.route('**/api/v1/auth/logout', async (route) => {
+    const response = await route.fetch()
+    await closed
+    await route.fulfill({ response })
+  })
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  await expect(page).toHaveURL('/')
+  expect(await page.evaluate(() => (window as { statusShown?: boolean }).statusShown)).toBeUndefined()
 })
 
 test('a wrong password says so, and nothing is kept', async ({ page, context }) => {
@@ -67,7 +83,11 @@ test('a wrong password says so, and nothing is kept', async ({ page, context }) 
   expect(problems).toEqual([])
 })
 
-test('a session that ends elsewhere sends the page back to sign-in', async ({ page, context, request }) => {
+test('a session that ends elsewhere sends the page back to sign-in, which says why', async ({
+  page,
+  context,
+  request,
+}) => {
   await page.goto('/')
   await signIn(page)
   await expect(page.getByText('Live', { exact: true })).toBeVisible()
@@ -76,4 +96,26 @@ test('a session that ends elsewhere sends the page back to sign-in', async ({ pa
   const out = await request.post('/api/v1/auth/logout', { headers: { cookie: `ob_session=${cookie.value}` } })
   expect(out.status()).toBe(204)
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByRole('status')).toHaveText(
+    'You were signed out: your session ended or your account was deactivated. Sign in again to continue.',
+  )
+  // Signing in again opens the workspace where it was, and the note goes.
+  await expect(page).toHaveURL('/w/acme')
+  await signIn(page)
+  await expect(page.getByRole('heading', { name: 'Signed in' })).toBeVisible()
+  await expect(page).toHaveURL('/w/acme')
+  await expect(page.getByRole('status')).toHaveCount(0)
+})
+
+test('the note on an ended session goes once another screen opens', async ({ page, context, request }) => {
+  await page.goto('/')
+  await signIn(page)
+  await expect(page.getByText('Live', { exact: true })).toBeVisible()
+  const cookie = (await context.cookies()).find((c) => c.name === 'ob_session')!
+  await request.post('/api/v1/auth/logout', { headers: { cookie: `ob_session=${cookie.value}` } })
+  await expect(page.getByRole('status')).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('link', { name: 'I have an invite or reset link' }).click()
+  await page.getByRole('link', { name: 'Back to sign in' }).click()
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  await expect(page.getByRole('status')).toHaveCount(0)
 })

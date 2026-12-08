@@ -115,13 +115,16 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
 - `web/` the web app: Svelte 5 and TypeScript, built by Vite into `web/dist/`, which the server
   sends (`OB_WEB_DIR`, `crates/ob-server/src/http/web.rs`). `src/lib/` the code without screens
   (`api.ts` requests, `session.ts` the live session: the snapshot, the WebSocket, resuming,
-  retries, changes sent in order), `src/lib/state/` the client's state, ported
+  retries, changes sent in order; `route.ts` the addresses, `/w/<workspace>/…` and the links'
+  `/join#TOKEN`, and `router.svelte.ts` following them without loading the page again; `auth.ts`
+  what the sign-in screens ask the server), `src/lib/state/` the client's state, ported
   from `ob-client` and `ob-shared` with their tests (the replica, changes shown at once, queries,
   the access rule, Arabic folding, positions), `src/lib/types/` generated from the Rust types
-  (never edit: `scripts/web-types.sh`), `src/screens/` the screens. `tests/spec/` the cases the
-  Rust rules answer (`crates/ob-shared/tests/web_spec.rs`), which the ports must answer alike.
-  `scripts/` compresses the build and checks its size budget. `tests/e2e/` the browser tests
-  (Playwright), run against a real ob-server on a database of their own (`tests/e2e/server.mjs`).
+  (never edit: `scripts/web-types.sh`), `src/screens/` the screens, `src/parts/` pieces they
+  share. `tests/spec/` the cases the Rust rules answer (`crates/ob-shared/tests/web_spec.rs`),
+  which the ports must answer alike. `scripts/` compresses the build and checks its size budget.
+  `tests/e2e/` the browser tests (Playwright), run against a real ob-server on a database of their
+  own (`tests/e2e/server.mjs`).
 
 ## Build and check
 

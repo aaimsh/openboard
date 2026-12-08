@@ -20,6 +20,9 @@ button{cursor:pointer}
 .ws .logo{width:26px;height:26px;border-radius:7px;background:linear-gradient(135deg,#6E5BF0,#C45BD8);color:#fff;display:grid;place-items:center;font-weight:700;font-size:13px}
 .ws b{flex:1;font-size:14px}
 .dot{width:8px;height:8px;border-radius:50%;flex:none}
+.av{width:22px;height:22px;border-radius:50%;display:inline-grid;place-items:center;color:#fff;font-size:10px;font-weight:700;flex:none}
+.av.l{width:30px;height:30px;font-size:12px}.av.off{filter:grayscale(1);opacity:.5}
+.banner{background:light-dark(#fff4e6,#3b2410);color:light-dark(#7a2e00,#ffd8a8);padding:6px 16px;font-size:13px;display:flex;gap:8px;align-items:center;border-bottom:1px solid light-dark(#ffd8a8,#5c3a17)}
 .btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--bg);border-radius:7px;padding:4px 10px;min-height:30px;white-space:nowrap}
 .btn:hover{background:var(--hover)}.btn.p{background:var(--acc);border-color:var(--acc);color:#fff}.btn.p:hover{filter:brightness(1.08)}
 .btn:disabled{opacity:.45;cursor:not-allowed}
@@ -27,9 +30,13 @@ label.f{display:block;font-size:12px;font-weight:600;color:var(--mute);margin:12
 .in{width:100%;border:1px solid var(--line);border-radius:7px;background:var(--bg);padding:7px 10px;font-size:14px}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .note{font-size:12px;color:var(--mute);margin:6px 0}
+.role{font-size:11px;font-weight:600;border-radius:4px;padding:0 6px;line-height:18px;background:var(--side);color:var(--mute);white-space:nowrap}
 .err{color:var(--red);font-size:13px;margin:8px 0}
 .err:empty{display:none}
 
+/* The sign-in screens: the card sits in the middle and the page scrolls when it is taller. */
+.gate{flex:1;display:flex;overflow:auto;padding:24px 0}
 .auth{margin:auto;width:min(420px,94%);padding:28px;border:1px solid var(--line);border-radius:16px;background:var(--panel);box-shadow:var(--shadow)}
+.auth .banner{border:1px solid light-dark(#ffd8a8,#5c3a17);border-radius:8px;padding:8px 12px;margin-bottom:12px}
 .auth h1{font-size:22px;margin:8px 0 4px}
 .auth form .btn.p{margin-top:14px}

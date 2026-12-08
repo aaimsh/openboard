@@ -57,14 +57,14 @@ async fn run() -> Result<(), String> {
         (true, configured) => configured,
         (false, Some(configured)) => {
             tracing::info!(
-                "not set up yet: open OpenBoard Online, choose First-time setup, and give the setup token in OB_SETUP_TOKEN"
+                "not set up yet: open OpenBoard Online in a browser and give the setup token in OB_SETUP_TOKEN"
             );
             Some(configured)
         }
         (false, None) => {
             let token = ob_server::security::new_token();
             tracing::info!(
-                "not set up yet: open OpenBoard Online, choose First-time setup, and give this setup token: {token} (a new one at each start until set up)"
+                "not set up yet: open OpenBoard Online in a browser and give this setup token: {token} (a new one at each start until set up)"
             );
             Some(token)
         }

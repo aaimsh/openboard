@@ -1,21 +1,26 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import { api } from '../lib/api'
-  import type { Me } from '../lib/me'
+  import { api, ApiError } from '../lib/api'
+  import type { Me, WorkspaceRef } from '../lib/me'
   import { Session } from '../lib/session'
   import { projects } from '../lib/state/query'
   import { Store, type Conn } from '../lib/state/store'
 
   interface Props {
     me: Me
-    onSignedOut: () => void
+    /** The workspace the address names. The app makes a new screen for another. */
+    workspace: WorkspaceRef
+    /** Signed out: `ended` when the server ended the session, not the person. */
+    onSignedOut: (ended: boolean) => void
   }
 
-  let { me, onSignedOut }: Props = $props()
-  const workspace = $derived(me.workspaces[0])
+  let { me, workspace, onSignedOut }: Props = $props()
   const store = new Store()
   // The store is plain TypeScript; the page reads it again after every change.
   let revision = $state(0)
+  let session: Session | null = null
+  let leaving = false
+  let error = $state('')
   const conn = $derived.by((): Conn => {
     void revision
     return store.conn
@@ -33,54 +38,68 @@
   }
 
   $effect(() => {
-    const id = workspace?.id
-    if (id === undefined) return
+    const id = workspace.id
     // Only the workspace starts a session again: what the store says while it starts (read by
     // `revision++`) must not.
     return untrack(() => {
       const stopListening = store.listen(() => {
         revision++
-        if (store.conn === 'signed-out') onSignedOut()
+        if (store.conn === 'signed-out' && !leaving) onSignedOut(true)
       })
-      const session = new Session({ workspace: id, store })
-      session.start()
+      const live = new Session({ workspace: id, store })
+      session = live
+      live.start()
       // The browser knows when the network goes and comes back before the connection does.
-      const online = () => session.retryNow()
-      const offline = () => session.networkLost()
+      const online = () => live.retryNow()
+      const offline = () => live.networkLost()
       addEventListener('online', online)
       addEventListener('offline', offline)
       return () => {
         removeEventListener('online', online)
         removeEventListener('offline', offline)
-        session.stop()
+        live.stop()
+        session = null
         stopListening()
       }
     })
   })
 
   async function signOut() {
+    error = ''
+    // The server ends the live connection too, maybe before it answers: that is no news.
+    leaving = true
     try {
       await api('POST', '/auth/logout')
-    } finally {
-      onSignedOut()
+    } catch (e) {
+      // Not signed out while the server can't be told: the browser keeps the sign-in.
+      if (e instanceof ApiError && e.status === 0) {
+        leaving = false
+        error = e.message
+        return
+      }
     }
+    session?.stop()
+    onSignedOut(false)
   }
 </script>
 
-<main class="auth">
-  <div class="ws brand"><span class="logo">O</span><b dir="auto">{workspace?.name ?? 'OpenBoard Online'}</b></div>
-  <h1>Signed in</h1>
-  <p class="row"><span dir="auto">{me.user.name}</span><span class="muted" dir="ltr">{me.user.email}</span></p>
-  <p class="row" data-live={conn}><span class="dot {conn}"></span>{LABELS[conn]}</p>
-  {#if active.length > 0}
-    <ul class="projects" aria-label="Projects">
-      {#each active as project (project.id)}
-        <li dir="auto">{project.name}</li>
-      {/each}
-    </ul>
-  {/if}
-  <p class="note">The web app is being built: the boards, chat and pages come next.</p>
-  <button class="btn" onclick={signOut}>Sign out</button>
+<main class="gate">
+  <div class="auth">
+    <div class="ws brand"><span class="logo">O</span><b dir="auto">{workspace.name}</b></div>
+    <h1>Signed in</h1>
+    <p class="row"><span dir="auto">{me.user.name}</span><span class="muted" dir="ltr">{me.user.email}</span></p>
+    <p class="row" data-live={conn}><span class="dot {conn}"></span>{LABELS[conn]}</p>
+    {#if active.length > 0}
+      <ul class="projects" aria-label="Projects">
+        {#each active as project (project.id)}
+          <li dir="auto">{project.name}</li>
+        {/each}
+      </ul>
+    {/if}
+    <p class="note">The web app is being built: the boards, chat and pages come next.</p>
+    <div class="err" role="alert">{error}</div>
+    <button class="btn" onclick={signOut}>Sign out</button>
+  </div>
 </main>
 
 <style>
