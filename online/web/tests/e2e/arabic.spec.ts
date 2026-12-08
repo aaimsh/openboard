@@ -1,0 +1,442 @@
+// Arabic on every screen. A name, title or note in Arabic reads right to left wherever it shows,
+// next to English without either jumbling the other. On one line in a list (the sidebar, rows,
+// labels, Cmd-K) it lines up with the list, as M2's did, so the names start in one column, and
+// cut short it keeps its beginning. What takes several lines (a card's title, notes) and what is
+// typed line up on the side they start from. The browser shapes the letters and places the
+// harakat itself, in the app's own font.
+import { expect, test, type Locator, type Page } from '@playwright/test'
+import type { PersonRecord } from '../../src/lib/types/PersonRecord.ts'
+import { call, owner } from './owner.ts'
+import { OWNER, PASSWORD, WORKSPACE } from './people.ts'
+import { lanes, project, task } from './projects.ts'
+import { greeting, join, signedIn } from './team.ts'
+import { watch } from './watch.ts'
+
+// Wide enough for a project's four lanes side by side.
+test.use({ viewport: { width: 1600, height: 900 } })
+
+const PROJECT = 'خطة الإطلاق'
+const MIXED = 'راجع WEB-12 اليوم'
+const LONG = 'مراجعة شاملة لصفحة الهبوط وتحسين سرعة التحميل على الهواتف المحمولة قبل موعد الإطلاق النهائي'
+const HARAKAT = 'مُحَمَّد يُرَاجِعُ التَّصْمِيمَ وَالْأَلْوَانَ'
+const ENGLISH = 'Check the English copy'
+
+type Span = { left: number; right: number }
+
+/** Where an element's text is drawn: its content box, all its text (what overflows included), and
+ * its first and last letters as written; and the direction it reads in. */
+type Drawn = { direction: string; box: Span; text: Span; first: Span; last: Span }
+
+function drawn(target: Locator): Promise<Drawn> {
+  return target.evaluate(async (element) => {
+    // Laying the page out starts loading the fonts its text needs: measure once they are in.
+    element.getBoundingClientRect()
+    await document.fonts.ready
+    const style = getComputedStyle(element)
+    const outer = element.getBoundingClientRect()
+    const box = {
+      left: outer.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
+      right: outer.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight),
+    }
+    const letters: { node: Text; at: number }[] = []
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode() as Text | null; node !== null; node = walker.nextNode() as Text | null) {
+      for (let at = 0; at < node.data.length; at++) {
+        if (/[\p{L}\p{N}]/u.test(node.data[at]!)) letters.push({ node, at })
+      }
+    }
+    const span = (from: { node: Text; at: number }, to: { node: Text; at: number }) => {
+      const range = document.createRange()
+      range.setStart(from.node, from.at)
+      range.setEnd(to.node, to.at + 1)
+      const { left, right } = range.getBoundingClientRect()
+      return { left, right }
+    }
+    const first = letters[0]!
+    const last = letters.at(-1)!
+    const text = span(first, last)
+    return { direction: style.direction, box, text, first: span(first, first), last: span(last, last) }
+  })
+}
+
+/** One line of Arabic in a list: it reads right to left and starts at the list's left edge, where
+ * English names start. */
+async function linesUp(target: Locator) {
+  const d = await drawn(target)
+  expect(d.direction, 'reads right to left').toBe('rtl')
+  expect(d.first.left, 'its first letter on the right').toBeGreaterThan(d.last.left)
+  expect(Math.abs(d.text.left - d.box.left), 'starts at the left edge, as the list does').toBeLessThan(1)
+  return d
+}
+
+/** One line of Arabic too long for its place: its beginning shows, and its end is cut. */
+async function cutAtItsEnd(target: Locator) {
+  const d = await drawn(target)
+  expect(d.direction, 'reads right to left').toBe('rtl')
+  expect(Math.abs(d.first.right - d.box.right), 'its first letter at the right edge').toBeLessThan(1)
+  expect(d.last.right, 'its end is cut, on the left').toBeLessThan(d.box.left)
+}
+
+/** Arabic over several lines, or on its own: it reads right to left from the right edge. */
+async function fromTheRight(target: Locator) {
+  const d = await drawn(target)
+  expect(d.direction, 'reads right to left').toBe('rtl')
+  expect(d.first.left, 'its first letter on the right').toBeGreaterThan(d.last.left)
+  expect(Math.abs(d.text.right - d.box.right), 'starts at the right edge').toBeLessThan(1)
+}
+
+/** English: it reads left to right from the left edge. */
+async function fromTheLeft(target: Locator) {
+  const d = await drawn(target)
+  expect(d.direction).toBe('ltr')
+  expect(Math.abs(d.text.left - d.box.left), 'starts at the left edge').toBeLessThan(1)
+  return d
+}
+
+/** Asserts that two names start in one column (layout places boxes at fractions of a pixel). */
+function oneColumn(a: number, b: number, what = 'names start in one column') {
+  expect(Math.abs(a - b), what).toBeLessThan(0.5)
+}
+
+/** Asserts that these parts of an element's text are drawn in this order from left to right. */
+async function leftToRight(target: Locator, parts: string[]) {
+  const centers = await target.evaluate(async (element, parts) => {
+    // Laying the page out starts loading the fonts its text needs: measure once they are in.
+    element.getBoundingClientRect()
+    await document.fonts.ready
+    const nodes: Text[] = []
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode() as Text | null; node !== null; node = walker.nextNode() as Text | null) {
+      nodes.push(node)
+    }
+    return parts.map((part) => {
+      const node = nodes.find((n) => n.data.includes(part))
+      if (node === undefined) throw new Error(`"${part}" isn't in "${element.textContent}"`)
+      const range = document.createRange()
+      range.setStart(node, node.data.indexOf(part))
+      range.setEnd(node, node.data.indexOf(part) + part.length)
+      const { left, right } = range.getBoundingClientRect()
+      return (left + right) / 2
+    })
+  }, parts)
+  expect(centers, `${parts.join(' | ')}, from left to right`).toEqual([...centers].sort((a, b) => a - b))
+}
+
+/** The direction a field takes from what is typed in it. */
+function typedDirection(field: Locator): Promise<string> {
+  return field.evaluate((e) => `${getComputedStyle(e).direction} ${getComputedStyle(e).textAlign}`)
+}
+
+/** The fonts Chromium drew an element's own text with: [family, whether it is a web font]. */
+async function fontsOf(page: Page, selector: string): Promise<[string, boolean][]> {
+  await expect(page.locator(selector)).toBeVisible()
+  await page.locator(selector).evaluate(async (e) => {
+    e.getBoundingClientRect()
+    await document.fonts.ready
+  })
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('DOM.enable')
+  await cdp.send('CSS.enable')
+  const { root } = await cdp.send('DOM.getDocument', { depth: -1 })
+  const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector })
+  const used = await cdp.send('CSS.getPlatformFontsForNode', { nodeId })
+  await cdp.detach()
+  return used.fonts.map((f) => [f.familyName, f.isCustomFont] as [string, boolean]).sort()
+}
+
+const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Workspace' })
+const row = (within: Locator, title: string) => within.locator('a.li').filter({ hasText: title }).locator('.t')
+const card = (page: Page, title: string) =>
+  page.locator('.board .card').filter({ has: page.getByText(title, { exact: true }) })
+
+test('joining with an Arabic name, then the sidebar, Home, Assigned to me and Pinned, in an Arabic workspace', async ({
+  page,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  const workspace = 'استوديو أكمي'
+  await call(o, 'PATCH', `/workspaces/${o.ws}`, { name: workspace })
+  try {
+    const p = await project(o, PROJECT, 'RTLH')
+    const ln = await lanes(o, p)
+    const { token } = await call<{ token: string }>(o, 'POST', `/workspaces/${o.ws}/invites`, {
+      role: 'member',
+      projects: [{ project_id: p.id, role: 'editor' }],
+    })
+    const problems = await watch(page)
+
+    // The invite: who invites to which workspace, and the project, each in its own direction.
+    await page.goto(`/join#${token}`)
+    const from = page.getByText(`${OWNER.name} invited you to ${workspace}`, { exact: true })
+    await expect(from).toBeVisible()
+    await leftToRight(from, ['Maya', 'to', 'أكمي', 'استوديو'])
+    await leftToRight(page.getByRole('list', { name: 'Projects' }).getByRole('listitem'), [
+      'الإطلاق',
+      'خطة',
+      'editor',
+    ])
+    const name = page.getByLabel('Your name')
+    await name.fill('نورة العتيبي')
+    expect(await typedDirection(name)).toBe('rtl start')
+    await page.getByLabel('Email').fill('noura.rtl@example.com')
+    await page.getByLabel(/^Password/).fill(PASSWORD)
+    await page.getByRole('button', { name: `Join ${workspace}` }).click()
+
+    // Home greets her by her first name, after the comma.
+    await expect(greeting(page)).toHaveText(/, نورة$/)
+    await leftToRight(greeting(page), [',', 'ة', 'ن'])
+    const menu = sidebar(page).getByRole('button', { name: workspace, exact: true })
+    await linesUp(menu.locator('b'))
+    await linesUp(sidebar(page).getByRole('link', { name: PROJECT }).locator('.t'))
+    await leftToRight(sidebar(page).locator('.me bdi'), ['العتيبي', 'نورة'])
+
+    const people = await call<PersonRecord[]>(o, 'GET', `/workspaces/${o.ws}/members`)
+    const noura = people.find((person) => person.email === 'noura.rtl@example.com')!
+    await task(o, p, { title: MIXED, assignee_id: noura.id, lane_id: ln.todo })
+    await task(o, p, { title: LONG, assignee_id: noura.id, lane_id: ln.doing })
+    const harakat = await task(o, p, { title: HARAKAT, lane_id: ln.backlog })
+    await task(o, p, { title: ENGLISH, assignee_id: noura.id, lane_id: ln.todo })
+    const pinned = await page.request.post(`/api/v1/workspaces/${o.ws}/pins`, {
+      data: { project_id: p.id, kind: 'task', item_id: harakat.id },
+    })
+    expect(pinned.ok(), await pinned.text()).toBe(true)
+
+    // Home's cards are narrow: the long title is cut at its end.
+    const assigned = page.getByRole('region', { name: 'Assigned to me' })
+    await expect(row(assigned, LONG)).toBeVisible()
+    const mixed = await linesUp(row(assigned, MIXED))
+    await leftToRight(row(assigned, MIXED), ['اليوم', 'W', '2', 'راجع'])
+    oneColumn((await fromTheLeft(row(assigned, ENGLISH))).text.left, mixed.text.left)
+    await cutAtItsEnd(row(assigned, LONG))
+    await linesUp(page.locator('a.card2').filter({ hasText: PROJECT }).locator('.name'))
+
+    // Assigned to me is wide: the long title fits, and starts where the others do.
+    await sidebar(page).getByRole('link', { name: /^Assigned to me/ }).click()
+    const list = page.getByRole('main')
+    await expect(row(list, LONG)).toBeVisible()
+    const long = await linesUp(row(list, LONG))
+    oneColumn((await linesUp(row(list, MIXED))).text.left, long.text.left)
+    oneColumn((await fromTheLeft(row(list, ENGLISH))).text.left, long.text.left)
+
+    await sidebar(page).getByRole('link', { name: /^Pinned/ }).click()
+    await expect(row(list, HARAKAT)).toBeVisible()
+    await linesUp(row(list, HARAKAT))
+    expect(problems).toEqual([])
+  } finally {
+    await call(o, 'PATCH', `/workspaces/${o.ws}`, { name: WORKSPACE })
+  }
+})
+
+test('the board, the work item sheet and New work item, with Arabic titles, notes, lanes, labels and modules', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  const p = await project(o, PROJECT, 'RTLB')
+  const ln = await lanes(o, p)
+  await call(o, 'PATCH', `/lanes/${ln.doing}`, { name: 'قيد العمل' })
+  const design = await call(o, 'POST', `/projects/${p.id}/labels`, { name: 'تصميم' })
+  const urgent = await call(o, 'POST', `/projects/${p.id}/labels`, { name: 'عاجل جداً' })
+  const launch = await call(o, 'POST', `/projects/${p.id}/modules`, { name: 'الإطلاق الأول' })
+  const noura = await join(o, playwright, baseURL!, { name: 'نورة العتيبي', email: 'noura.board@example.com' })
+  const notes = [
+    '## ملاحظات المراجعة',
+    '',
+    'راجع **العنوان** و`WEB-12` قبل النشر',
+    '',
+    '- البند الأول: ١٢ صفحة',
+    '- [ ] مهمة لم تنته',
+    '',
+    '> اقتباس: الشريط على اليمين.',
+    '',
+    '1. أولاً',
+    '',
+    'An English paragraph reads left to right.',
+  ].join('\n')
+  await task(o, p, {
+    title: MIXED,
+    notes,
+    label_ids: [design.id, urgent.id],
+    module_id: launch.id,
+    assignee_id: noura.id,
+    priority: 'high',
+    kind: 'bug',
+    lane_id: ln.todo,
+  })
+  await task(o, p, { title: ENGLISH, lane_id: ln.todo })
+  const page = await signedIn(browser, OWNER.email)
+  const problems = await watch(page)
+  await page.goto('/w/acme/p/RTLB')
+
+  // The board: the lane's name, cards' titles from their own side, the chips' names.
+  await expect(page.getByRole('heading', { level: 1, name: PROJECT })).toBeVisible()
+  const laneName = page.getByRole('region', { name: 'قيد العمل' }).locator('h3 [id^="lane-"]')
+  expect((await drawn(laneName)).direction).toBe('rtl')
+  const item = card(page, MIXED)
+  await fromTheRight(item.locator('.ttl'))
+  await leftToRight(item.locator('.ttl'), ['اليوم', 'W', '2', 'راجع'])
+  await fromTheLeft(card(page, ENGLISH).locator('.ttl'))
+  for (const chip of await item.locator('.chip bdi').all()) {
+    expect((await drawn(chip)).direction, (await chip.textContent()) ?? '').toBe('rtl')
+  }
+  await expect(item.locator('.chip bdi')).toHaveText(['تصميم', 'عاجل جداً', 'الإطلاق الأول'])
+  await leftToRight(item.getByRole('img', { name: 'نورة العتيبي' }), ['ا', 'ن'])
+
+  // The sheet: the title and notes as typed and as read, block by block.
+  await item.getByRole('link').click()
+  const sheet = page.getByRole('dialog', { name: `RTLB-1 ${MIXED}` })
+  await expect(sheet).toBeVisible()
+  expect(await typedDirection(sheet.getByRole('textbox', { name: 'Title', exact: true }))).toBe('rtl start')
+  expect(await typedDirection(sheet.getByRole('textbox', { name: 'Notes', exact: true }))).toBe('rtl start')
+  const formatted = sheet.locator('.md')
+  await fromTheRight(formatted.locator('h2'))
+  await fromTheRight(formatted.locator('p').first())
+  await leftToRight(formatted.locator('p').first(), ['النشر', 'WEB', 'العنوان', 'راجع'])
+  await fromTheRight(formatted.locator('li').first())
+  await leftToRight(formatted.locator('li.task'), ['تنته', '☐'])
+  await fromTheRight(formatted.locator('blockquote p'))
+  const bar = await formatted
+    .locator('blockquote')
+    .evaluate((e) => [getComputedStyle(e).borderRightWidth, getComputedStyle(e).borderLeftWidth])
+  expect(bar, 'the quote’s bar is on the right').toEqual(['3px', '0px'])
+  await expect(formatted.locator('ol')).toHaveAttribute('dir', 'rtl')
+  await fromTheLeft(formatted.locator('p').last())
+  await expect(sheet.getByRole('combobox', { name: 'Assignee', exact: true })).toHaveValue(noura.id)
+  for (const label of ['تصميم', 'عاجل جداً']) {
+    const box = sheet.getByRole('group', { name: 'Labels' }).getByRole('checkbox', { name: label, exact: true })
+    await expect(box).toBeChecked()
+  }
+  await page.keyboard.press('Escape')
+  await expect(sheet).toHaveCount(0)
+
+  // New work item: the project's name in the heading, and what is typed.
+  await page.keyboard.press('c')
+  const dialog = page.getByRole('dialog', { name: `New work item in ${PROJECT}` })
+  await expect(dialog).toBeVisible()
+  await leftToRight(dialog.getByRole('heading'), ['in', 'الإطلاق', 'خطة'])
+  const title = dialog.getByRole('textbox', { name: 'Title', exact: true })
+  await title.fill('مهمة جديدة عن WEB-3')
+  expect(await typedDirection(title)).toBe('rtl start')
+  await dialog.getByRole('textbox', { name: 'Notes' }).fill('ملاحظة قصيرة')
+  expect(await typedDirection(dialog.getByRole('textbox', { name: 'Notes' }))).toBe('rtl start')
+  await dialog.getByRole('button', { name: 'Create' }).click()
+  await expect(dialog).toHaveCount(0)
+  const made = card(page, 'مهمة جديدة عن WEB-3')
+  await expect(made.locator('.mono'), 'numbered by the server').toHaveText('RTLB-3')
+  await fromTheRight(made.locator('.ttl'))
+  expect(problems).toEqual([])
+})
+
+test('Labels and modules, the archive, the delete question, New project and Cmd-K, with Arabic names', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  const guide = 'دليل المستخدم'
+  const p = await project(o, guide, 'RTLS')
+  const ln = await lanes(o, p)
+  const design = await call(o, 'POST', `/projects/${p.id}/labels`, { name: 'تصميم' })
+  await call(o, 'POST', `/projects/${p.id}/labels`, { name: 'Design' })
+  await call(o, 'POST', `/projects/${p.id}/modules`, { name: 'الإصدار الأول' })
+  await task(o, p, { title: 'مهمة بتصميم', label_ids: [design.id], lane_id: ln.todo })
+  for (const title of ['مهمة قديمة مؤرشفة', 'An old English item']) {
+    const old = await task(o, p, { title, lane_id: ln.done })
+    await call(o, 'POST', `/tasks/${old.id}/archive`)
+  }
+  const page = await signedIn(browser, OWNER.email)
+  const problems = await watch(page)
+  const main = page.getByRole('main')
+  await page.goto('/w/acme/p/RTLS/labels')
+
+  // Labels and modules: names in one column, whatever their script; renaming and adding in Arabic.
+  const labels = main.getByRole('region', { name: 'Labels' })
+  const arabic = await linesUp(labels.locator('.t', { hasText: 'تصميم' }))
+  oneColumn((await fromTheLeft(labels.locator('.t', { hasText: 'Design' }))).text.left, arabic.text.left)
+  await linesUp(main.getByRole('region', { name: 'Modules' }).locator('.t', { hasText: 'الإصدار الأول' }))
+  await labels.getByRole('button', { name: 'Rename تصميم' }).click()
+  const renaming = labels.getByRole('textbox', { name: 'New name for the label تصميم' })
+  await expect(renaming).toHaveValue('تصميم')
+  expect(await typedDirection(renaming)).toBe('rtl start')
+  await renaming.press('Escape')
+  const adding = labels.getByRole('textbox', { name: 'New label' })
+  await adding.fill('عاجل')
+  expect(await typedDirection(adding)).toBe('rtl start')
+  await adding.press('Enter')
+  await linesUp(labels.locator('.t', { hasText: 'عاجل' }))
+
+  // The question before deleting a label that work items use names it in the sentence.
+  await labels.getByRole('button', { name: 'Delete تصميم' }).click()
+  const question = page.getByRole('dialog', { name: 'Delete the label تصميم?' })
+  await expect(question).toBeVisible()
+  await leftToRight(question.getByRole('heading'), ['label', 'تصميم', '?'])
+  await question.getByRole('button', { name: 'Cancel' }).click()
+
+  // The archive: rows in one column.
+  await page.goto('/w/acme/p/RTLS/archive')
+  await expect(row(main, 'مهمة قديمة مؤرشفة')).toBeVisible()
+  const archived = await linesUp(row(main, 'مهمة قديمة مؤرشفة'))
+  oneColumn((await fromTheLeft(row(main, 'An old English item'))).text.left, archived.text.left)
+
+  // Cmd-K: what is typed, a command that names the project in its sentence, and names in one
+  // column; Arabic is found without its hamza.
+  await page.keyboard.press('ControlOrMeta+k')
+  const search = page.getByRole('combobox', { name: 'Search' })
+  await search.fill('دليل')
+  expect(await typedDirection(search)).toBe('rtl start')
+  const results = page.getByRole('listbox', { name: 'Results' })
+  const command = results.getByRole('option', { name: `New Work Item in ${guide}…` })
+  await leftToRight(command.locator('.t'), ['in', 'المستخدم', 'دليل', '…'])
+  const found = await linesUp(results.locator('.t').filter({ hasText: new RegExp(`^${guide}$`) }))
+  await search.fill('الاصدار')
+  const moduleRow = results.locator('.t').filter({ hasText: /^الإصدار الأول$/ })
+  await expect(moduleRow).toBeVisible()
+  oneColumn((await linesUp(moduleRow)).text.left, found.text.left)
+  await search.fill('بتصميم')
+  const itemRow = results.locator('.t').filter({ hasText: /^مهمة بتصميم$/ })
+  await expect(itemRow).toBeVisible()
+  await linesUp(itemRow)
+  await page.keyboard.press('Escape')
+
+  // New project with an Arabic name: the key comes from no letters of it, and the new project's
+  // name lines up in the sidebar.
+  await page.keyboard.press('Shift+C')
+  const made = page.getByRole('dialog', { name: 'New project' })
+  const named = made.getByRole('textbox', { name: 'Name' })
+  await named.fill('حملة الربيع')
+  expect(await typedDirection(named)).toBe('rtl start')
+  await expect(made.getByText(/^Leave empty to use PRJ\d*\.$/)).toBeVisible()
+  await made.getByRole('button', { name: 'Create' }).click()
+  await expect(page).toHaveURL(/\/w\/acme\/p\/PRJ\d*$/)
+  await expect(main.getByRole('heading', { level: 1, name: 'حملة الربيع' })).toBeVisible()
+  await linesUp(sidebar(page).getByRole('link', { name: 'حملة الربيع' }).locator('.t'))
+  expect(problems).toEqual([])
+})
+
+test('the app’s font draws Arabic with its harakat, in titles, notes and code: no other font fills in', async ({
+  browser,
+  browserName,
+  playwright,
+  baseURL,
+}) => {
+  test.skip(browserName !== 'chromium', 'asks Chromium which fonts it drew with')
+  const o = await owner(playwright, baseURL!)
+  const p = await project(o, PROJECT, 'RTLF')
+  const notes = `## ${HARAKAT}\n\nاللُّغَةُ الْعَرَبِيَّةُ\n\n\`ملف الإعدادات\` و \`config.json\``
+  await task(o, p, { title: HARAKAT, notes, lane_id: (await lanes(o, p)).todo })
+  const page = await signedIn(browser, OWNER.email)
+  await page.goto('/w/acme/p/RTLF')
+  const plex: [string, boolean][] = [['IBM Plex Sans Arabic', true]]
+  expect(await fontsOf(page, '.board .card .ttl')).toEqual(plex)
+  await page.goto('/w/acme/p/RTLF?item=RTLF-1')
+  expect(await fontsOf(page, '.md h2')).toEqual(plex)
+  expect(await fontsOf(page, '.md p:first-of-type')).toEqual(plex)
+  // Plex Mono draws the space, the Arabic face the letters.
+  expect(await fontsOf(page, '.md code:first-of-type'), 'Arabic in code').toEqual([
+    ['IBM Plex Mono', true],
+    ['IBM Plex Sans Arabic', true],
+  ])
+  expect(await fontsOf(page, '.md code:last-of-type')).toEqual([['IBM Plex Mono', true]])
+})

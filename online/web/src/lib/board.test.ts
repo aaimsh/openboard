@@ -5,22 +5,28 @@ import {
   assigneeOf,
   assigneeValue,
   defaultLane,
+  drawnCards,
   EDGE,
   edgeStep,
+  FIRST_BATCH,
   indexAt,
   keepLanes,
   labelChoices,
   laneAt,
   laneItems,
   MAX_STEP,
+  nextLimit,
   moduleChoices,
   moveFor,
   newTask,
+  NEXT_BATCH,
   PRIORITY_CHOICES,
   REACH,
   shownFilter,
   showsStatus,
   SLOT,
+  WHEEL_LINE,
+  wheelStep,
   type NewTaskFields,
 } from './board'
 import { DOING, label, lane, MEMBER, module, OWNER, SECRET, TODO, uid, VIEWER, WEB, world } from './state/fixtures'
@@ -139,6 +145,64 @@ describe('scrolling while dragging', () => {
   })
 })
 
+describe('the wheel while dragging', () => {
+  const wheel = (deltaX: number, deltaY: number, deltaMode = 0, shiftKey = false) => ({
+    deltaX,
+    deltaY,
+    deltaMode,
+    shiftKey,
+  })
+
+  it('scrolls as far as the wheel says, in pixels', () => {
+    expect(wheelStep(wheel(0, 120), 900, 500)).toEqual({ x: 0, y: 120 })
+    expect(wheelStep(wheel(-30, -45), 900, 500)).toEqual({ x: -30, y: -45 })
+  })
+
+  it('takes lines and pages as the browser would scroll them', () => {
+    expect(wheelStep(wheel(0, 3, 1), 900, 500)).toEqual({ x: 0, y: 3 * WHEEL_LINE })
+    expect(wheelStep(wheel(0, 1, 2), 900, 500), 'a page of the list').toEqual({ x: 0, y: 500 })
+    expect(wheelStep(wheel(-1, 0, 2), 900, 500), 'a page of the board').toEqual({ x: -900, y: 0 })
+  })
+
+  it('turns a turn of the wheel with Shift held sideways, unless the wheel already went sideways', () => {
+    expect(wheelStep(wheel(0, 100, 0, true), 900, 500)).toEqual({ x: 100, y: 0 })
+    expect(wheelStep(wheel(0, 2, 1, true), 900, 500)).toEqual({ x: 2 * WHEEL_LINE, y: 0 })
+    expect(wheelStep(wheel(80, 0, 0, true), 900, 500)).toEqual({ x: 80, y: 0 })
+  })
+})
+
+describe('a long lane, drawn a batch a frame', () => {
+  const cards = (n: number) => Array.from({ length: n }, (_, i) => i)
+
+  it('draws more than a screen holds at first, and a smaller batch more each frame until every card is drawn', () => {
+    expect([FIRST_BATCH, NEXT_BATCH]).toEqual([50, 25])
+    let limit = FIRST_BATCH
+    const frames: number[] = []
+    for (;;) {
+      const drawn = drawnCards(cards(180), limit)
+      frames.push(drawn.length)
+      if (drawn.length === 180) break
+      limit = nextLimit(180, limit)
+    }
+    expect(frames).toEqual([50, 75, 100, 125, 150, 175, 180])
+    expect(drawnCards(cards(180), 100)).toEqual(cards(100))
+  })
+
+  it('draws a short lane whole at once', () => {
+    expect(drawnCards(cards(50), FIRST_BATCH)).toHaveLength(50)
+    expect(drawnCards(cards(3), FIRST_BATCH)).toHaveLength(3)
+  })
+
+  it('once all are drawn, keeps a first batch in reach: a few new cards show at once, many come a batch a frame', () => {
+    expect(nextLimit(180, 200), 'all drawn').toBe(230)
+    expect(drawnCards(cards(181), 230), 'one more card shows at once').toHaveLength(181)
+    expect(drawnCards(cards(400), 230), 'many more come in batches').toHaveLength(230)
+    expect(nextLimit(400, 230)).toBe(255)
+    expect(nextLimit(10, 230), 'a filter that leaves ten').toBe(60)
+    expect(drawnCards(cards(400), 60), 'and clearing it').toHaveLength(60)
+  })
+})
+
 describe('a lane while a card is dragged', () => {
   const cards = [{ id: 'a' }, { id: 'x' }, { id: 'b' }]
   const keys = (items: ReturnType<typeof laneItems>) =>
@@ -160,6 +224,23 @@ describe('a lane while a card is dragged', () => {
     expect(keys(laneItems(cards, null, 1))).toEqual(['a', 'slot', 'x', 'b'])
     expect(keys(laneItems([], null, 0))).toEqual(['slot'])
     expect(laneItems([], null, 0)[0]!.key).toBe(SLOT)
+  })
+
+  it('keeps each card as it was when only the slot or the dragged card changes, so the page redraws just those', () => {
+    const before = laneItems(cards, null, null)
+    const lifted = laneItems(cards, 'x', 1)
+    const moved = laneItems(cards, 'x', 2)
+    const byKey = (items: ReturnType<typeof laneItems>, key: string) => items.find((i) => i.key === key)
+    for (const key of ['a', 'b']) {
+      expect(byKey(lifted, key), `${key} when the card lifts`).toBe(byKey(before, key))
+      expect(byKey(moved, key), `${key} when the slot moves`).toBe(byKey(before, key))
+    }
+    expect(byKey(moved, 'x'), 'the dragged card while the slot moves').toBe(byKey(lifted, 'x'))
+    expect(byKey(moved, SLOT), 'the slot').toBe(byKey(lifted, SLOT))
+    expect(byKey(lifted, 'x'), 'the dragged card is away now').not.toBe(byKey(before, 'x'))
+    expect(byKey(laneItems(cards, null, null), 'x'), 'and back when it lands').toBe(byKey(before, 'x'))
+    const renamed = [cards[0]!, { id: 'x' }, cards[2]!]
+    expect(byKey(laneItems(renamed, null, null), 'x'), 'a card that changed').not.toBe(byKey(before, 'x'))
   })
 })
 

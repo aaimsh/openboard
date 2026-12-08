@@ -9,7 +9,7 @@
 // cancel: the card glides home. The rules (which slot, what the server is told, how fast lists
 // scroll near their ends) are in board.ts; this file measures the page and moves things.
 import { tick } from 'svelte'
-import { edgeStep, indexAt, laneAt, moveFor, type Slot } from './board'
+import { edgeStep, indexAt, laneAt, moveFor, wheelStep, type Slot } from './board'
 import { reducedMotion } from './motion'
 import type { Op } from './state/ops'
 import type { TaskRecord } from './types/TaskRecord'
@@ -121,7 +121,6 @@ export class CardDrag {
     cancelAnimationFrame(this.#frame)
     this.#frame = 0
     this.#phase = 'idle'
-    document.documentElement.classList.remove('dragging')
   }
 
   #listen(on: boolean): void {
@@ -132,6 +131,7 @@ export class CardDrag {
       addEventListener('keydown', this.#onKey, true)
       addEventListener('blur', this.#onBlur)
       addEventListener('contextmenu', this.#onContextMenu)
+      addEventListener('wheel', this.#onWheel, { passive: false })
     } else {
       removeEventListener('pointermove', this.#onMove)
       removeEventListener('pointerup', this.#onUp)
@@ -139,6 +139,7 @@ export class CardDrag {
       removeEventListener('keydown', this.#onKey, true)
       removeEventListener('blur', this.#onBlur)
       removeEventListener('contextmenu', this.#onContextMenu)
+      removeEventListener('wheel', this.#onWheel)
     }
   }
 
@@ -187,6 +188,19 @@ export class CardDrag {
     if (this.#press?.touch || this.#phase === 'dragging') e.preventDefault()
   }
 
+  /** The lifted card is under the pointer, so the wheel turns over it: it scrolls the lane the
+   * pointer is over, and the board sideways, as it would with no card lifted; the slot follows. */
+  #onWheel = (e: WheelEvent): void => {
+    if (this.#phase !== 'dragging') return
+    e.preventDefault()
+    const { list } = this.#find(e.clientX, e.clientY)
+    const board = this.#host.board()
+    const step = wheelStep(e, board?.clientWidth ?? 0, list?.clientHeight ?? 0)
+    let scrolled = list !== null && scroll(list, 'scrollTop', step.y)
+    if (board !== null) scrolled = scroll(board, 'scrollLeft', step.x) || scrolled
+    if (scrolled) this.#schedule()
+  }
+
   /** The press becomes a drag. */
   #lift(): void {
     const p = this.#press
@@ -201,7 +215,6 @@ export class CardDrag {
     this.lifted = { task: p.task, width: box.width }
     this.dragged = p.task.id
     this.slot = p.from
-    document.documentElement.classList.add('dragging')
     getSelection()?.removeAllRanges()
     this.#schedule()
   }
@@ -284,7 +297,6 @@ export class CardDrag {
     this.landing = null
     this.#press = null
     this.#phase = 'idle'
-    document.documentElement.classList.remove('dragging')
   }
 
   /** A press that didn't become a drag. */

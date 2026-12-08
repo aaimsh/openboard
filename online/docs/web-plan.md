@@ -1,7 +1,7 @@
 # OpenBoard Online on the web: stack and plan
 
-Date: 2026-12-08. Status: W0 is done (`docs/w0-report.md`), built with Svelte 5 as proposed
-below; W1 is next.
+Date: 2026-12-08. Status: W0 and W1 are done (`docs/w0-report.md`, `docs/w1-report.md`), built
+with Svelte 5 as proposed below; W2 is next.
 
 You asked to drop the desktop app and make a web version, with performance first and the stack
 chosen on merit. The server, its rules and its tests stay; the app becomes a web page that the
@@ -19,9 +19,11 @@ same Rust server sends.
 - **The board's dragging is our own**, with pointer events and a live card that glides into its
   slot, as the Mac app learned: the browser's built-in drag and drop drops its picture on release,
   which reads as a jump.
-- **Long lists** (a channel's messages, a big board, search results) draw only the rows on screen,
-  with [virtua](https://github.com/inokawa/virtua) (about 3 KB; chat-style scrolling from the
-  bottom).
+- **Long lists** (a channel's messages, search results) draw only the rows on screen, with
+  [virtua](https://github.com/inokawa/virtua) (about 3 KB; chat-style scrolling from the bottom).
+  A big board keeps every card in the page instead, so Tab, screen readers and find in page reach
+  them all: the browser skips drawing the cards out of sight (`content-visibility`), and a long
+  lane draws in batches (W1: a board of 1,000 work items shows in about 40 ms).
 - **The page editor is [CodeMirror 6](https://codemirror.net)**, loaded only when a page is
   opened: it stays fast on very long documents, handles input methods, and reads each line's
   direction on its own, so Arabic and English lines sit together correctly.

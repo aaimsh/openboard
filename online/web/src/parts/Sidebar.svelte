@@ -61,9 +61,9 @@
        menus, with its shortcut. -->
   <div class="ws">
     <Menu {context} menus={PAGE_MENUS} look="wsb" onrun={onaction}>
-      <span class="logo" aria-hidden="true">{[...name.trim()][0]?.toUpperCase()}</span><b dir="auto">{name}</b><Icon
-        name="chev"
-      />
+      <span class="logo" aria-hidden="true">{[...name.trim()][0]?.toUpperCase()}</span><b class="line" dir="auto"
+        >{name}</b
+      ><Icon name="chev" />
     </Menu>
   </div>
   {#if snap !== null}
@@ -100,7 +100,7 @@
             <li>
               <a class={['it', p.id === project && 'on']} href={board(p.key)} aria-current={current(p.id === project)}>
                 <ProjectGlyph project={p} />
-                <span class="t" dir="auto">{p.name}</span>
+                <span class="t line" dir="auto">{p.name}</span>
                 {#if p.visibility === 'private'}
                   <span class="lock" role="img" title="Private" aria-label="Private"><Icon name="lock" /></span>
                 {/if}
@@ -111,7 +111,7 @@
             <li>
               <a class={['it', 'gone', p.id === project && 'on']} href={board(p.key)} aria-current={current(p.id === project)}>
                 <Icon name="archive" />
-                <span class="t" dir="auto">{p.name}</span>
+                <span class="t line" dir="auto">{p.name}</span>
                 <span class="cnt">archived</span>
               </a>
             </li>

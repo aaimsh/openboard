@@ -43,7 +43,7 @@
         <a class="card2" href={workspacePath(slug, ...pathOf({ kind: 'project', key: p.project.key, tab: 'board' }))}>
           <h3>
             <ProjectGlyph project={p.project} size={22} />
-            <span class="name" dir="auto">{p.project.name}</span>
+            <span class="name line" dir="auto">{p.project.name}</span>
             <span class={['role', level]}>{level}</span>
           </h3>
           <div class="bar"><i style:width="{p.percent}%" style:background={named(p.project.color)}></i></div>

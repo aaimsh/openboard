@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { laneItems, showsStatus } from '../../../lib/board'
+  import { untrack } from 'svelte'
+  import { drawnCards, FIRST_BATCH, laneItems, nextLimit, showsStatus } from '../../../lib/board'
   import type { CardDrag } from '../../../lib/drag.svelte'
-  import { glide } from '../../../lib/motion'
+  import { ListGlide } from '../../../lib/motion'
   import { STATUS_TITLES } from '../../../lib/state/model'
   import { refFor, type LaneView } from '../../../lib/state/query'
   import type { Snapshot } from '../../../lib/types/Snapshot'
@@ -31,6 +32,39 @@
   const away = $derived(drag.dragged !== null && view.cards.some((c) => c.id === drag.dragged) ? drag.dragged : null)
   const slot = $derived(drag.slot?.lane === id ? drag.slot.index : null)
   const items = $derived(laneItems(view.cards, away, slot))
+
+  // A long lane draws a batch of cards and a batch more each frame (board.ts), so a board of
+  // hundreds shows at once and fills in over the next frames. Each batch is drawn just after a
+  // frame shows, so it has the time until the next one.
+  let limit = $state(FIRST_BATCH)
+  const drawn = $derived(drawnCards(items, limit))
+  $effect(() => {
+    const next = nextLimit(items.length, limit)
+    if (items.length <= limit) {
+      if (next !== limit) limit = next
+      return
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const frame = requestAnimationFrame(() => (timer = setTimeout(() => (limit = next))))
+    return () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(timer)
+    }
+  })
+
+  // Cards a change moves slide to their new places: where those in sight show is noted before the
+  // list changes, and they slide once it has. Drawing more of a long lane moves no card, so it
+  // measures nothing.
+  let list = $state<HTMLOListElement | null>(null)
+  const glide = new ListGlide()
+  $effect.pre(() => {
+    void items
+    untrack(() => list !== null && glide.measure(list))
+  })
+  $effect(() => {
+    void items
+    untrack(() => list !== null && glide.play(list))
+  })
 </script>
 
 <section class="lane" data-lane={id} aria-labelledby="lane-{id}">
@@ -39,8 +73,8 @@
     {#if showsStatus(view.lane)}<span class="st">{STATUS_TITLES[view.lane.status]}</span>{/if}
     <span class="cnt">{view.total}</span>
   </h3>
-  <ol class="cards">
-    {#each items as item (item.key)}
+  <ol class="cards" bind:this={list}>
+    {#each drawn as item (item.key)}
       <li
         class={[
           item.task === null ? 'slot' : 'card',
@@ -53,7 +87,6 @@
         aria-hidden={item.task === null ? 'true' : undefined}
         style:height={item.task === null ? `${drag.height}px` : undefined}
         onpointerdown={editable && item.task !== null ? (e) => drag.down(e, item.task!, id) : undefined}
-        animate:glide
       >
         {#if item.task !== null}
           <CardFace

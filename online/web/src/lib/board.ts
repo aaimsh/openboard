@@ -94,13 +94,54 @@ export function edgeStep(pos: number, start: number, end: number): number {
   return 0
 }
 
+// --- The wheel while dragging ---
+
+/** How far a line of a wheel's turn scrolls, in pixels: a notch of three lines then scrolls about
+ * what a browser scrolls for a notch it counts in pixels. */
+export const WHEEL_LINE = 40
+
+/** How far a wheel's turn scrolls a lane's list `down` pixels tall and a board `across` wide, in
+ * pixels: lines and pages as pixels, and a turn with Shift held sideways, as the browser scrolls
+ * them when no card is dragged. */
+export function wheelStep(
+  e: { deltaX: number; deltaY: number; deltaMode: number; shiftKey: boolean },
+  across: number,
+  down: number,
+): { x: number; y: number } {
+  const unit = (page: number) => (e.deltaMode === 1 ? WHEEL_LINE : e.deltaMode === 2 ? page : 1)
+  const sideways = e.shiftKey && e.deltaX === 0
+  return { x: (sideways ? e.deltaY : e.deltaX) * unit(across), y: sideways ? 0 : e.deltaY * unit(down) }
+}
+
+// --- Drawing a long lane ---
+
+/** What a lane draws at once: more cards than the tallest screen shows. */
+export const FIRST_BATCH = 50
+/** What it draws more each frame after, until it has drawn them all: a batch small enough that
+ * the frames go on time, so a board of hundreds shows at once and fills in smoothly. */
+export const NEXT_BATCH = 25
+
+/** The cards a lane draws now, when it may draw `limit`. */
+export function drawnCards<T>(cards: readonly T[], limit: number): readonly T[] {
+  return cards.length <= limit ? cards : cards.slice(0, limit)
+}
+
+/** What a lane of `count` cards may draw on the next frame, having been allowed `limit`: a batch
+ * more while cards wait; once all are drawn, a first batch more than it holds, so a few new cards
+ * show at once and many come a batch a frame. */
+export function nextLimit(count: number, limit: number): number {
+  return count > limit ? limit + NEXT_BATCH : count + FIRST_BATCH
+}
+
 /** The slot's key among a lane's cards; card ids are UUIDs, so it is never one of theirs. */
 export const SLOT = 'slot'
 
 export type LaneItem<T> = { key: string; task: T; away: boolean } | { key: typeof SLOT; task: null; away: false }
 
 /** A lane's cards as drawn: the dragged card keeps its place in the page but is away (out of
- * sight, taking no room), and the slot opens before the `slot`-th of the other cards. */
+ * sight, taking no room), and the slot opens before the `slot`-th of the other cards. A card that
+ * hasn't changed is drawn from the same item as before (records that don't change keep their
+ * object), so as the slot moves the page redraws only it, not every card of the lane. */
 export function laneItems<T extends { id: string }>(
   cards: readonly T[],
   dragged: string | null,
@@ -111,13 +152,27 @@ export function laneItems<T extends { id: string }>(
   for (const task of cards) {
     const away = task.id === dragged
     if (!away) {
-      if (others === slot) items.push({ key: SLOT, task: null, away: false })
+      if (others === slot) items.push(SLOT_ITEM)
       others++
     }
-    items.push({ key: task.id, task, away })
+    items.push(itemOf(task, away))
   }
-  if (slot !== null && slot >= others) items.push({ key: SLOT, task: null, away: false })
+  if (slot !== null && slot >= others) items.push(SLOT_ITEM)
   return items
+}
+
+const SLOT_ITEM = Object.freeze({ key: SLOT, task: null, away: false } as const)
+const shown = new WeakMap<object, LaneItem<never>>()
+const away = new WeakMap<object, LaneItem<never>>()
+
+function itemOf<T extends { id: string }>(task: T, isAway: boolean): LaneItem<T> {
+  const made = isAway ? away : shown
+  let item = made.get(task) as LaneItem<T> | undefined
+  if (item === undefined) {
+    item = { key: task.id, task, away: isAway }
+    made.set(task, item as LaneItem<never>)
+  }
+  return item
 }
 
 // --- Lanes ---

@@ -206,7 +206,7 @@
       <button type="button" class="btn s" onclick={() => stopRename(record.id)}>Cancel</button>
     </form>
   {:else}
-    <span class="t" dir="auto">{record.name}</span>
+    <span class="t line" dir="auto">{record.name}</span>
     {@render extras?.()}
     {#if canEdit}
       <button
@@ -267,7 +267,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     unicode-bidi: plaintext;
-    text-align: match-parent;
   }
   .rename .in,
   .add .in {

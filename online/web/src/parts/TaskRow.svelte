@@ -24,7 +24,7 @@
 <a class="li" href={task.number > 0 ? itemHref(taskRef(snap, task)) : undefined}>
   <KindIcon kind={task.kind} />
   <span class="mono faint">{taskRef(snap, task)}</span>
-  <span class="t" dir="auto">{task.title}</span>
+  <span class="t line" dir="auto">{task.title}</span>
   {#if project}<span class="cnt">{project.key}</span>{/if}
   {#if task.due_date !== null}
     <span class={['cnt', isOverdue(snap, task, today) && 'late']}>{shortDate(task.due_date)}</span>

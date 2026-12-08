@@ -758,3 +758,130 @@ test('a card dragged to the side of the board scrolls it to the lanes out of sig
   expect(sent[0]).toEqual({ id: far.id, body: { lane_id: ln.done, after: null, before: null } })
   expect(problems).toEqual([])
 })
+
+test('while a card is dragged, the wheel scrolls the lane under it and the board sideways, and the slot follows', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  const p = await project(o, 'Wheel lanes', 'WHL')
+  const ln = await lanes(o, p)
+  for (let n = 1; n <= 24; n++) await task(o, p, { title: `Waiting ${n}`, lane_id: ln.backlog })
+  const carried = await task(o, p, { title: 'Carry me', lane_id: ln.todo })
+  const page = await (await browser.newContext({ viewport: { width: 900, height: 600 } })).newPage()
+  await page.goto('/')
+  await signIn(page, OWNER.email)
+  const problems = await watch(page)
+  const sent = moves(page)
+  await page.goto('/w/acme/p/WHL')
+  await expect(titles(lane(page, 'Backlog'))).toHaveCount(24)
+  const list = lane(page, 'Backlog').locator('.cards')
+  const scrolled = () => list.evaluate((l) => l.scrollTop)
+
+  // Pressing on a card to drag it selects none of its text, before it lifts or after.
+  const title = (await card(page, 'Carry me').locator('.ttl').boundingBox())!
+  await page.mouse.move(title.x + 4, title.y + title.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(title.x + 4 + 3, title.y + title.height / 2, { steps: 3 })
+  expect(await page.evaluate(() => String(getSelection()))).toBe('')
+  await page.mouse.move(title.x + 4 + 12, title.y + title.height / 2 + 4, { steps: 2 })
+  await expect(page.locator('.lifted')).toBeVisible()
+  const box = (await lane(page, 'Backlog').boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + 200, { steps: 6 })
+  await expect.poll(() => slotAt(lane(page, 'Backlog'))).toBeGreaterThan(0)
+  // The pointer is over the lifted card, which shows a closed hand, wherever it goes.
+  for (const [x, y] of [
+    [box.x + box.width / 2, box.y + 200],
+    [box.x + box.width / 2, box.y + 12],
+  ] as const) {
+    await page.mouse.move(x, y, { steps: 2 })
+    const under = await page.evaluate(([x, y]) => {
+      const el = document.elementFromPoint(x, y)
+      return { lifted: el?.closest('.lifted') != null, cursor: el === null ? '' : getComputedStyle(el).cursor }
+    }, [x, y] as const)
+    expect(under).toEqual({ lifted: true, cursor: 'grabbing' })
+  }
+  await page.mouse.move(box.x + box.width / 2, box.y + 200, { steps: 2 })
+  await expect.poll(() => slotAt(lane(page, 'Backlog'))).toBeGreaterThan(0)
+  const before = await slotAt(lane(page, 'Backlog'))
+  await page.mouse.wheel(0, 300)
+  await expect.poll(scrolled).toBeGreaterThanOrEqual(250)
+  // Without the pointer moving, the slot is where the pointer now is among the cards.
+  await expect.poll(() => slotAt(lane(page, 'Backlog'))).toBeGreaterThan(before + 3)
+  const at = await slotAt(lane(page, 'Backlog'))
+  await expect(page.locator('.lifted')).toBeVisible()
+
+  // Sideways, the board shows the lanes out of sight; the card stays under the pointer.
+  await expect(lane(page, 'Done')).not.toBeInViewport({ ratio: 1 })
+  await page.mouse.wheel(600, 0)
+  await expect(lane(page, 'Done')).toBeInViewport({ ratio: 1 })
+  await page.mouse.wheel(-600, 0)
+  await expect(lane(page, 'Backlog')).toBeInViewport({ ratio: 1 })
+  await expect.poll(() => slotAt(lane(page, 'Backlog'))).toBe(at)
+
+  // Carrying the card over text selects none of it.
+  expect(await page.evaluate(() => String(getSelection()))).toBe('')
+  await page.mouse.up()
+  await landed(page)
+  await expect(titles(lane(page, 'Backlog')).nth(at)).toHaveText('Carry me')
+  await expect.poll(() => sent.length).toBe(1)
+  expect(sent[0]).toMatchObject({ id: carried.id, body: { lane_id: ln.backlog } })
+  expect(problems).toEqual([])
+})
+
+test('cards a change moves slide to their new places, only those in sight, and none for less motion', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  const p = await project(o, 'Sliding cards', 'SLID')
+  const ln = await lanes(o, p)
+  for (let n = 1; n <= 30; n++) await task(o, p, { title: `Row ${n}`, lane_id: ln.todo, on_top: false })
+  for (const motion of ['no-preference', 'reduce'] as const) {
+    const page = await (await browser.newContext({ viewport: { width: 900, height: 600 }, reducedMotion: motion })).newPage()
+    await page.goto('/')
+    await signIn(page, OWNER.email)
+    const problems = await watch(page)
+    await page.goto('/w/acme/p/SLID')
+    await expect(titles(lane(page, 'To Do'))).toHaveCount(30)
+    await expect(connection(page)).toContainText('Connected')
+    const shown = () =>
+      lane(page, 'To Do')
+        .locator('.cards > li')
+        .evaluateAll((items) => items.map((i) => (i as HTMLElement).dataset.task!))
+    // What slides, from where, as the page asks it to.
+    await page.evaluate(() => {
+      const w = window as unknown as { slid: { id: string; from: string }[] }
+      w.slid = []
+      const animate = Element.prototype.animate
+      Element.prototype.animate = function (this: Element, frames, options) {
+        const id = (this as HTMLElement).dataset.task
+        const from = Array.isArray(frames) ? String(frames[0]?.transform) : ''
+        if (id !== undefined) w.slid.push({ id, from })
+        return animate.call(this, frames, options)
+      }
+    })
+
+    // Someone else moves the top card to the bottom: the others move up a place.
+    const before = await shown()
+    const moved = before[0]!
+    await call(o, 'POST', `/tasks/${moved}/move`, { lane_id: ln.todo, after: before.at(-1), before: null })
+    await expect.poll(shown).toEqual([...before.slice(1), moved])
+    const slid = await page.evaluate(() => (window as unknown as { slid: { id: string; from: string }[] }).slid)
+    if (motion === 'reduce') {
+      expect(slid, 'less motion: everything takes its place at once').toEqual([])
+    } else {
+      const ids = slid.map((s) => s.id)
+      expect(ids, 'the card leaves its place in sight').toContain(moved)
+      expect(ids, 'the cards in sight move up into its place').toEqual(expect.arrayContaining(before.slice(1, 6)))
+      for (const id of before.slice(16)) expect(ids, 'cards out of sight just take their place').not.toContain(id)
+      const up = slid.find((s) => s.id === before[1])!.from
+      expect(up, 'from a place lower down').toMatch(/^translate\(0px, (\d+(\.\d+)?)px\)$/)
+      expect(parseFloat(up.split(', ')[1]!)).toBeGreaterThan(30)
+    }
+    expect(problems).toEqual([])
+    await page.context().close()
+  }
+})

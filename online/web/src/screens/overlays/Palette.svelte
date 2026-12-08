@@ -146,14 +146,14 @@
     <Keys keys={item.action.keys[0]!} />
   {:else if item.kind === 'project'}
     <ProjectGlyph project={item.project} size={16} />
-    <span class="t" dir="auto">{item.project.name}</span>
+    <span class="t line" dir="auto">{item.project.name}</span>
   {:else if item.kind === 'task'}
     <KindIcon kind={item.task.kind} />
     <span class="mono faint">{item.ref}</span>
-    <span class="t" dir="auto">{item.task.title}</span>
+    <span class="t line" dir="auto">{item.task.title}</span>
   {:else}
     <Icon name="folder" />
-    <span class="t" dir="auto">{item.module.name}</span>
+    <span class="t line" dir="auto">{item.module.name}</span>
     <span class="faint" dir="auto">{item.project.name}</span>
   {/if}
 {/snippet}

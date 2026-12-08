@@ -94,12 +94,16 @@ ul.plain{list-style:none;margin:0;padding:0}
 .li .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:plaintext}
 .bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%}
 .empty{color:var(--mute);padding:30px;text-align:center}
-/* A name or title in the other script sits next to what comes before it (M2): it reads in its own
-   direction, but lines up as the page does. */
-.it .t,.li .t{text-align:match-parent}
+/* A name or title on one line in a row reads in its own direction (dir=auto) and, cut short,
+   keeps its beginning; it lines up with the row, as M2's did, so a list's titles start in one
+   column. Not match-parent: Chromium resolves it against the text's own direction. */
+:dir(ltr)>.line{text-align:left}:dir(rtl)>.line{text-align:right}
 
 /* Board (the prototype's), and what dragging adds: the slot a lane opens, the dragged card out of
-   sight in its lane, the lifted card under the pointer, and the card waiting for it to land. */
+   sight in its lane, the lifted card under the pointer, and the card waiting for it to land. The
+   lifted card stays under the pointer, so it shows the drag's cursor wherever it goes without a
+   change to every element on the page (which costs a frame on a board of 1,000), and what it
+   passes over doesn't light up; the wheel still scrolls the lane beneath (drag.svelte.ts). */
 .filters{padding:8px 20px 0;font-size:13px}
 .filters label{display:flex;align-items:center;gap:6px;color:var(--mute)}
 .filters select.in{width:auto;padding:3px 8px;font-size:13px;color:var(--ink)}
@@ -110,7 +114,9 @@ ul.plain{list-style:none;margin:0;padding:0}
 .lane h3 .cnt{margin-inline-start:auto}
 .cards{list-style:none;margin:0;padding:4px 8px 8px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;min-height:40px;position:relative}
 .card{background:var(--bg);border:1px solid var(--line);border-radius:9px;box-shadow:0 1px 1px rgb(0 0 0/.04);position:relative;flex:none}
-.card>.open{display:block;padding:8px 10px;color:inherit;text-decoration:none;border-radius:8px}
+/* A card out of sight isn't laid out or drawn until it nears the screen, so a lane of hundreds
+   costs little; it keeps the height it last had, and before it first shows, a usual card's. */
+.card>.open{display:block;padding:8px 10px;color:inherit;text-decoration:none;border-radius:8px;content-visibility:auto;contain-intrinsic-block-size:auto 80px}
 .card>a.open:focus-visible{outline-offset:-1px}
 .card:hover{border-color:var(--faint)}
 .card[data-drag]{cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
@@ -128,10 +134,8 @@ ul.plain{list-style:none;margin:0;padding:0}
 .card.away{display:none}
 .card.landing{visibility:hidden}
 .slot{border:1.5px dashed var(--faint);border-radius:9px;background:var(--hover);flex:none}
-.lifted{position:fixed;left:0;top:0;z-index:40;pointer-events:none;will-change:transform}
+.lifted{position:fixed;left:0;top:0;z-index:40;cursor:grabbing;will-change:transform}
 .lifted .card{box-shadow:var(--shadow);border-color:var(--faint)}
-html.dragging{user-select:none;-webkit-user-select:none}
-html.dragging,html.dragging *{cursor:grabbing!important}
 
 /* Overlays: one at a time */
 .scrim{position:absolute;inset:0;background:rgb(0 0 0/.25);display:flex;z-index:20}
@@ -158,7 +162,7 @@ textarea.in{resize:vertical;min-height:80px;line-height:1.6;unicode-bidi:plainte
 .pal .g{font-size:11px;font-weight:600;color:var(--faint);padding:8px 10px 2px}
 .pal .o{display:flex;gap:10px;align-items:center;padding:6px 10px;border-radius:7px;cursor:pointer}
 .pal .o:hover{background:var(--hover)}.pal .o.on{background:var(--sel)}
-.pal .o .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:plaintext;text-align:match-parent}
+.pal .o .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:plaintext}
 .pal .o.off .t{color:var(--mute)}
 .pal .foot{border-top:1px solid var(--line);padding:6px 12px;font-size:12px;color:var(--mute)}
 
@@ -204,7 +208,8 @@ textarea.in{resize:vertical;min-height:80px;line-height:1.6;unicode-bidi:plainte
 .md>:last-child{margin-bottom:0}
 .md h1{font-size:22px}.md h2{font-size:18px}.md h3{font-size:15px}
 .md blockquote{border-inline-start:3px solid var(--faint);padding-inline-start:12px;color:var(--mute);margin-inline:0}
-.md code{font-family:"IBM Plex Mono",monospace;font-size:.88em;background:var(--side);border-radius:4px;padding:1px 4px}
+/* IBM Plex Mono has no Arabic: Arabic in code takes the app's Arabic face, not the system's. */
+.md code{font-family:"IBM Plex Mono","IBM Plex Sans Arabic",monospace;font-size:.88em;background:var(--side);border-radius:4px;padding:1px 4px}
 .md pre{background:var(--side);border-radius:8px;padding:10px;overflow-x:auto;direction:ltr;text-align:left}
 .md pre code{background:none;padding:0}
 .md ul,.md ol{padding-inline-start:1.4em}
