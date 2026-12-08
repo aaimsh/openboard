@@ -300,6 +300,25 @@ describe('the live session', () => {
     expect(h.sockets).toHaveLength(10)
   })
 
+  it('says when it will try again, and forgets it once it tries', async () => {
+    const h = await live()
+    expect(h.store.retryAt).toBeNull()
+    let at = Date.now()
+    h.last().drop()
+    await h.settle()
+    expect(h.store.conn).toBe('offline')
+    expect(h.store.retryAt).toBe(at + 1000)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(h.store.conn).toBe('connecting')
+    expect(h.store.retryAt).toBeNull()
+    at = Date.now()
+    h.last().drop()
+    await h.settle()
+    expect(h.store.retryAt).toBe(at + 2000)
+    h.session.retryNow()
+    expect(h.store.retryAt).toBeNull()
+  })
+
   it('comes back at once when the server found it too slow', async () => {
     const h = await live()
     h.last().drop(CLOSE_SLOW)

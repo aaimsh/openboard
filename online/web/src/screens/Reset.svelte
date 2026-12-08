@@ -3,6 +3,7 @@
   import { checkLink, type Back, type Checked, type ResetPreview } from '../lib/auth'
   import { deviceName } from '../lib/device'
   import type { Me } from '../lib/me'
+  import { toasts } from '../lib/toasts'
   import type { ResetBody } from '../lib/types/ResetBody'
   import AuthCard from '../parts/AuthCard.svelte'
 
@@ -33,7 +34,9 @@
     error = ''
     try {
       const body: ResetBody = { password, device: deviceName(navigator.userAgent), cookie: true }
-      onSignedIn(await api<Me>('POST', `/password-resets/${token}`, body))
+      const me = await api<Me>('POST', `/password-resets/${token}`, body)
+      toasts.show('Password saved. The reset link no longer works.')
+      onSignedIn(me)
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
     } finally {

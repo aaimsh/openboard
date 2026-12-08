@@ -15,6 +15,8 @@ const server = process.env.OB_DEV_SERVER ?? 'http://127.0.0.1:8787'
 export default defineConfig({
   plugins: [svelte()],
   define: { __APP_VERSION__: JSON.stringify(version) },
+  // Fonts stay files: the Content-Security-Policy refuses fonts written into the page (data: URLs).
+  build: { assetsInlineLimit: (file) => (/\.woff2?$/.test(file) ? false : undefined) },
   server: { proxy: { '/api': { target: server, ws: true } } },
   test: { include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'], environment: 'node' },
 })

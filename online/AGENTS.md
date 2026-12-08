@@ -114,17 +114,20 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   keep it in step with the tools. `tests/` run the tools and the binary against a real server.
 - `web/` the web app: Svelte 5 and TypeScript, built by Vite into `web/dist/`, which the server
   sends (`OB_WEB_DIR`, `crates/ob-server/src/http/web.rs`). `src/lib/` the code without screens
-  (`api.ts` requests, `session.ts` the live session: the snapshot, the WebSocket, resuming,
-  retries, changes sent in order; `route.ts` the addresses, `/w/<workspace>/…` and the links'
-  `/join#TOKEN`, and `router.svelte.ts` following them without loading the page again; `auth.ts`
-  what the sign-in screens ask the server), `src/lib/state/` the client's state, ported
-  from `ob-client` and `ob-shared` with their tests (the replica, changes shown at once, queries,
-  the access rule, Arabic folding, positions), `src/lib/types/` generated from the Rust types
-  (never edit: `scripts/web-types.sh`), `src/screens/` the screens, `src/parts/` pieces they
-  share. `tests/spec/` the cases the Rust rules answer (`crates/ob-shared/tests/web_spec.rs`),
-  which the ports must answer alike. `scripts/` compresses the build and checks its size budget.
-  `tests/e2e/` the browser tests (Playwright), run against a real ob-server on a database of their
-  own (`tests/e2e/server.mjs`).
+  (`api.ts` requests, `session.ts` the live session: the snapshot, the WebSocket, resuming, retries,
+  changes sent in order; `route.ts` the addresses, `/w/<workspace>/…` and the links' `/join#TOKEN`,
+  and `router.svelte.ts` following them without loading the page again; `view.ts` a workspace's
+  screens and their addresses; `auth.ts` what the sign-in screens ask the server; `shell.ts` the
+  shell's words, `toasts.ts` the toasts), `src/lib/state/` the client's state, ported from
+  `ob-client` and `ob-shared` with their tests (the replica, changes shown at once, queries, the
+  access rule, Arabic folding, positions), `src/lib/types/` generated from the Rust types (never
+  edit: `scripts/web-types.sh`), `src/screens/` the screens (`Shell.svelte` the signed-in page: the
+  session, the sidebar and the screens in `screens/shell/`), `src/parts/` pieces they share,
+  `src/fonts/` IBM Plex Sans Arabic and IBM Plex Mono (OFL), served by the server itself.
+  `tests/spec/` the cases the Rust rules answer (`crates/ob-shared/tests/web_spec.rs`), which the
+  ports must answer alike. `scripts/` compresses the build and checks its size budget. `tests/e2e/`
+  the browser tests (Playwright), run against a real ob-server on a database of their own
+  (`tests/e2e/server.mjs`).
 
 ## Build and check
 
@@ -167,7 +170,8 @@ and leaves it behind; `scripts/pg-dev.sh clean` drops them.
   agree on every combination. Hidden things answer 404.
 - Every action has a menu item, a shortcut and a command. One thing open over the page at a time.
 - The web app stays small and fast: at most 100 KB of scripts and 25 KB of styles, compressed,
-  on first load (`web/scripts/budget.mjs`); code for the editor and chat loads when first used.
+  and 50 KB of preloaded fonts on first load (`web/scripts/budget.mjs`); code for the editor and
+  chat loads when first used.
 - No inline scripts and nothing from other sites: the Content-Security-Policy allows only the
   server's own files. Browsers sign in with an HttpOnly cookie, so the page never holds a token.
 - Pages and API answers come from the same address; the server refuses changes and live

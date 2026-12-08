@@ -1,0 +1,88 @@
+<script lang="ts">
+  import { workspacePath } from '../lib/route'
+  import { connection } from '../lib/shell'
+  import { assignedToMe, me as meIn, pinned, projects } from '../lib/state/query'
+  import type { Conn } from '../lib/state/store'
+  import type { Snapshot } from '../lib/types/Snapshot'
+  import type { User } from '../lib/types/User'
+  import type { WorkspaceRef } from '../lib/types/WorkspaceRef'
+  import { pathOf, type Place, type View } from '../lib/view'
+  import Avatar from './Avatar.svelte'
+  import Icon from './Icon.svelte'
+  import ProjectGlyph from './ProjectGlyph.svelte'
+
+  interface Props {
+    /** Null until the workspace is loaded: then only the workspace and the person show. */
+    snap: Snapshot | null
+    user: User
+    workspace: WorkspaceRef
+    conn: Conn
+    view: View
+    /** The project on screen. */
+    project: string | null
+    onSignOut: () => void
+  }
+
+  let { snap, user, workspace, conn, view, project, onSignOut }: Props = $props()
+  // What the snapshot says wins: names and roles change while the page is open.
+  const person = $derived((snap && meIn(snap)) ?? { ...user, role: workspace.role })
+  const name = $derived(snap?.workspace.name ?? workspace.name)
+  const [active, archived] = $derived(snap === null ? [[], []] : projects(snap))
+  const href = (to: Place) => workspacePath(workspace.slug, ...pathOf(to))
+  const board = (key: string) => href({ kind: 'project', key, tab: 'board' })
+  const current = (on: boolean) => (on ? 'page' : undefined)
+</script>
+
+<nav class="side" aria-label="Workspace">
+  <div class="ws"><span class="logo" aria-hidden="true">{[...name.trim()][0]?.toUpperCase()}</span><b dir="auto">{name}</b></div>
+  <div class="nav">
+    {#if snap !== null}
+      {@render item('home', 'Home', null)}
+      {@render item('assigned', 'Assigned to me', assignedToMe(snap).length)}
+      {@render item('pinned', 'Pinned', pinned(snap).length)}
+      <div class="sec" id="projects-title">Projects</div>
+      {#if active.length + archived.length === 0}
+        <div class="note">No projects you can see.</div>
+      {:else}
+        <ul class="plain" aria-labelledby="projects-title">
+          {#each active as p (p.id)}
+            <li>
+              <a class={['it', p.id === project && 'on']} href={board(p.key)} aria-current={current(p.id === project)}>
+                <ProjectGlyph project={p} />
+                <span class="t" dir="auto">{p.name}</span>
+                {#if p.visibility === 'private'}
+                  <span class="lock" role="img" title="Private" aria-label="Private"><Icon name="lock" /></span>
+                {/if}
+              </a>
+            </li>
+          {/each}
+          {#each archived as p (p.id)}
+            <li>
+              <a class={['it', 'gone', p.id === project && 'on']} href={board(p.key)} aria-current={current(p.id === project)}>
+                <Icon name="archive" />
+                <span class="t" dir="auto">{p.name}</span>
+                <span class="cnt">archived</span>
+              </a>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    {/if}
+  </div>
+  <div class="me">
+    <Avatar name={person.name} color={person.color} />
+    <span class="t">
+      <bdi>{person.name}</bdi>
+      <small><span class={['pres', conn === 'live' && 'on']}></span> {connection(conn)} · {person.role}</small>
+    </span>
+    <button type="button" class="x" title="Sign out" aria-label="Sign out" onclick={onSignOut}><Icon name="out" /></button>
+  </div>
+</nav>
+
+{#snippet item(kind: 'home' | 'assigned' | 'pinned', title: string, count: number | null)}
+  <a class={['it', view.kind === kind && 'on']} href={href({ kind })} aria-current={current(view.kind === kind)}>
+    <Icon name={kind === 'home' ? 'home' : kind === 'assigned' ? 'user' : 'pin'} />
+    <span class="t">{title}</span>
+    {#if count !== null}<span class="cnt">{count}</span>{/if}
+  </a>
+{/snippet}

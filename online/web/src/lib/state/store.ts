@@ -35,7 +35,8 @@ export type Conn = 'connecting' | 'live' | 'offline' | 'signed-out'
 
 /** From the live session to the store. Times are milliseconds since 1970. */
 export type Update =
-  | { type: 'status'; conn: Conn }
+  /** `retryAt`: when an offline session tries again. */
+  | { type: 'status'; conn: Conn; retryAt?: number }
   | { type: 'snapshot'; snapshot: Snapshot }
   /** Events in order: one, or a burst that is shown once. */
   | { type: 'events'; events: readonly EventEnvelope[] }
@@ -88,6 +89,7 @@ export class Store {
   #shown: Snapshot | null = null
   #pending: Pending[] = []
   #conn: Conn = 'connecting'
+  #retryAt: number | null = null
   #notices: Notice[] = []
   #nextOp = 0
   #listeners = new Set<() => void>()
@@ -106,6 +108,11 @@ export class Store {
 
   get conn(): Conn {
     return this.#conn
+  }
+
+  /** When the session tries to connect again, while offline. */
+  get retryAt(): number | null {
+    return this.#retryAt
   }
 
   /** Changes can be made only while live. */
@@ -158,6 +165,7 @@ export class Store {
     switch (update.type) {
       case 'status':
         this.#conn = update.conn
+        this.#retryAt = update.retryAt ?? null
         this.#changed()
         break
       case 'snapshot':

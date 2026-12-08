@@ -347,11 +347,11 @@ export class Session {
     // A bundle or reload the store asked for and didn't get: start from a snapshot.
     if (conn.owed > 0) this.#cursor = null
     this.#end(conn)
-    this.#update({ type: 'status', conn: 'offline' })
     if (wait === null) {
       wait = this.#backoff * 1000
       this.#backoff = Math.min(this.#backoff * 2, MAX_BACKOFF)
     }
+    this.#update({ type: 'status', conn: 'offline', retryAt: Date.now() + wait })
     this.#retry = setTimeout(() => this.#connect(), wait)
   }
 

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { OWNER, PASSWORD, WORKSPACE } from './people.ts'
+import { connection, greeting } from './team.ts'
 import { watch } from './watch.ts'
 
 async function signIn(page: Page, email = OWNER.email, password = PASSWORD) {
@@ -18,11 +19,11 @@ test('signs in with a cookie scripts can’t read, goes live, and signs out', as
   await expect(page.getByRole('link', { name: 'First-time setup' })).toHaveCount(0)
 
   await signIn(page)
-  await expect(page.getByRole('heading', { name: 'Signed in' })).toBeVisible()
+  await expect(greeting(page)).toBeVisible()
   await expect(page).toHaveURL('/w/acme')
   await expect(page.getByText(OWNER.name)).toBeVisible()
   await expect(page.getByText(WORKSPACE)).toBeVisible()
-  await expect(page.getByText('Live', { exact: true })).toBeVisible()
+  await expect(connection(page)).toContainText('Connected')
 
   const cookies = await context.cookies()
   const session = cookies.find((c) => c.name === 'ob_session')
@@ -31,10 +32,10 @@ test('signs in with a cookie scripts can’t read, goes live, and signs out', as
 
   // The browser keeps the sign-in: a reload, or the app in a new tab, is signed in.
   await page.reload()
-  await expect(page.getByText('Live', { exact: true })).toBeVisible()
+  await expect(connection(page)).toContainText('Connected')
   const tab = await context.newPage()
   await tab.goto('/w/acme')
-  await expect(tab.getByRole('heading', { name: 'Signed in' })).toBeVisible()
+  await expect(greeting(tab)).toBeVisible()
   await tab.close()
 
   await page.getByRole('button', { name: 'Sign out' }).click()
@@ -59,7 +60,7 @@ test('signing out says nothing of an ended session, though the server ends the l
   const socket = page.waitForEvent('websocket')
   await page.goto('/')
   await signIn(page)
-  await expect(page.getByText('Live', { exact: true })).toBeVisible()
+  await expect(connection(page)).toContainText('Connected')
   const live = await socket
   const closed = new Promise<void>((resolve) => live.on('close', () => resolve()))
   // The answer to signing out arrives after the server has closed the live connection.
@@ -90,7 +91,7 @@ test('a session that ends elsewhere sends the page back to sign-in, which says w
 }) => {
   await page.goto('/')
   await signIn(page)
-  await expect(page.getByText('Live', { exact: true })).toBeVisible()
+  await expect(connection(page)).toContainText('Connected')
   // Sign out with the same cookie from outside the page, as Account > Sessions elsewhere would.
   const cookie = (await context.cookies()).find((c) => c.name === 'ob_session')!
   const out = await request.post('/api/v1/auth/logout', { headers: { cookie: `ob_session=${cookie.value}` } })
@@ -102,7 +103,7 @@ test('a session that ends elsewhere sends the page back to sign-in, which says w
   // Signing in again opens the workspace where it was, and the note goes.
   await expect(page).toHaveURL('/w/acme')
   await signIn(page)
-  await expect(page.getByRole('heading', { name: 'Signed in' })).toBeVisible()
+  await expect(greeting(page)).toBeVisible()
   await expect(page).toHaveURL('/w/acme')
   await expect(page.getByRole('status')).toHaveCount(0)
 })
@@ -110,7 +111,7 @@ test('a session that ends elsewhere sends the page back to sign-in, which says w
 test('the note on an ended session goes once another screen opens', async ({ page, context, request }) => {
   await page.goto('/')
   await signIn(page)
-  await expect(page.getByText('Live', { exact: true })).toBeVisible()
+  await expect(connection(page)).toContainText('Connected')
   const cookie = (await context.cookies()).find((c) => c.name === 'ob_session')!
   await request.post('/api/v1/auth/logout', { headers: { cookie: `ob_session=${cookie.value}` } })
   await expect(page.getByRole('status')).toBeVisible({ timeout: 15_000 })

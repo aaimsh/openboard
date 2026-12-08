@@ -7,6 +7,8 @@ describe('the first-load budget', () => {
     <script type="module" crossorigin src="/assets/index-a1.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/vendor-b2.js">
     <link rel="stylesheet" crossorigin href="/assets/index-c3.css">
+    <link rel="preload" href="/assets/plex-latin-400-d4.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/assets/later-e5.js" as="fetch" crossorigin>
   </head><body><div id="app"></div></body>`
 
   it('counts what the page fetches at once', () => {
@@ -14,6 +16,7 @@ describe('the first-load budget', () => {
       ['script', '/assets/index-a1.js'],
       ['script', '/assets/vendor-b2.js'],
       ['style', '/assets/index-c3.css'],
+      ['font', '/assets/plex-latin-400-d4.woff2'],
     ])
   })
 

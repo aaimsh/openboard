@@ -4,6 +4,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { call, owner, type Owner } from './owner.ts'
 import { OWNER, PASSWORD, WORKSPACE } from './people.ts'
+import { connection, greeting } from './team.ts'
 import { watch } from './watch.ts'
 
 const invite = (o: Owner, role: string, projects: { project_id: string; role: string }[] = []) =>
@@ -51,10 +52,10 @@ test('a pasted invite link says who invites to what, and joining signs in to the
   await page.getByLabel('Email').fill('jude.joiner@example.com')
   await page.getByLabel('Password (at least 10 characters)').fill(PASSWORD)
   await page.getByRole('button', { name: `Join ${WORKSPACE}` }).click()
-  await expect(page.getByRole('heading', { name: 'Signed in' })).toBeVisible()
+  await expect(greeting(page)).toBeVisible()
   await expect(page).toHaveURL('/w/acme')
   await expect(page.getByText('Jude Joiner')).toBeVisible()
-  await expect(page.getByText('Live', { exact: true })).toBeVisible()
+  await expect(connection(page)).toContainText('Connected')
   await expect(page.getByRole('list', { name: 'Projects' }).getByText('Invite site')).toBeVisible()
   await stillHere(page)
 
@@ -153,10 +154,14 @@ test('a reset link sets a new password, signs in here and out everywhere else', 
   ).toBeVisible()
   await page.getByLabel('New password (at least 10 characters)').fill('a whole new password')
   await page.getByRole('button', { name: 'Save and sign in' }).click()
-  await expect(page.getByRole('heading', { name: 'Signed in' })).toBeVisible()
+  await expect(greeting(page)).toBeVisible()
+  const saved = page.getByRole('button', { name: 'Password saved. The reset link no longer works.' })
+  await expect(saved).toBeVisible()
+  await saved.click()
+  await expect(saved, 'a click puts the note away').toHaveCount(0)
   await expect(page).toHaveURL('/w/acme')
   await expect(page.getByText('Rana Reset')).toBeVisible()
-  await expect(page.getByText('Live', { exact: true })).toBeVisible()
+  await expect(connection(page)).toContainText('Connected')
   expect((await elsewhere.get('/api/v1/me')).status()).toBe(401)
   await elsewhere.dispose()
   expect(problems).toEqual([])
@@ -170,16 +175,20 @@ test('a reset link sets a new password, signs in here and out everywhere else', 
 
 test('a link into the workspace opens there after signing in; back and forward move between screens', async ({
   page,
+  playwright,
+  baseURL,
 }) => {
   const problems = await watch(page)
-  await page.goto('/w/acme/p/WEB')
+  const o = await owner(playwright, baseURL!)
+  await call(o, 'POST', `/workspaces/${o.ws}/projects`, { name: 'Deep link', key: 'DEEP' })
+  await page.goto('/w/acme/p/DEEP')
   await mark(page)
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
   await page.getByLabel('Email').fill(OWNER.email)
   await page.getByLabel('Password').fill(PASSWORD)
   await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page.getByRole('heading', { name: 'Signed in' })).toBeVisible()
-  await expect(page).toHaveURL('/w/acme/p/WEB')
+  await expect(page.getByRole('heading', { level: 1, name: 'Deep link' })).toBeVisible()
+  await expect(page).toHaveURL('/w/acme/p/DEEP')
 
   // A workspace that isn't yours, and an address that is nothing, are not found.
   await page.goto('/w/elsewhere')
@@ -188,17 +197,17 @@ test('a link into the workspace opens there after signing in; back and forward m
   await expect(page.getByText("This doesn't exist, or you don't have access.")).toBeVisible()
   await page.getByRole('link', { name: `Back to ${WORKSPACE}` }).click()
   await expect(page).toHaveURL('/w/acme')
-  await expect(page.getByRole('heading', { name: 'Signed in' })).toBeVisible()
+  await expect(greeting(page)).toBeVisible()
   await page.goBack()
   await expect(page.getByRole('heading', { name: 'Not found' })).toBeVisible()
   await page.goForward()
-  await expect(page.getByRole('heading', { name: 'Signed in' })).toBeVisible()
+  await expect(greeting(page)).toBeVisible()
   await stillHere(page)
 
   // Signed in, the app's own address opens the workspace in its place.
   await page.goto('/')
   await expect(page).toHaveURL('/w/acme')
-  await expect(page.getByRole('heading', { name: 'Signed in' })).toBeVisible()
+  await expect(greeting(page)).toBeVisible()
   await page.goto('/nope')
   await expect(page.getByRole('heading', { name: 'Not found' })).toBeVisible()
   expect(problems).toEqual([])

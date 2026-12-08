@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { named } from './colors'
+import { glyphColors, named } from './colors'
+import { project } from './state/fixtures'
 
 describe('colors', () => {
   it('give the stored names their colors (M2’s palette)', () => {
@@ -13,5 +14,14 @@ describe('colors', () => {
     for (const odd of ['', 'gray', 'Blue', '#fff', '#12345g', 'red; background: url(x)']) {
       expect(named(odd), odd).toBe('#868e96')
     }
+  })
+
+  it('draw a project’s glyph in its theme’s first two colors, else in its own color', () => {
+    const p = project(1, 'WEB', 'Website', 'open', 'a')
+    expect(glyphColors(p)).toEqual(['#5f3dc4', '#5f3dc4'])
+    p.theme.colors = ['#6E5BF0']
+    expect(glyphColors(p)).toEqual(['#6E5BF0', '#6E5BF0'])
+    p.theme.colors = ['#6E5BF0', '#C45BD8', '#2F9E44']
+    expect(glyphColors(p)).toEqual(['#6E5BF0', '#C45BD8'])
   })
 })

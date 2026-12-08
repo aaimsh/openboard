@@ -2,6 +2,7 @@
 // workspace and owner the other browser tests use.
 import { expect, test as setup } from '@playwright/test'
 import { OWNER, PASSWORD, SETUP_TOKEN, WORKSPACE } from './people.ts'
+import { connection, greeting } from './team.ts'
 import { watch } from './watch.ts'
 
 setup('a new server opens on setup, which makes the workspace and its owner', async ({ page }) => {
@@ -31,16 +32,16 @@ setup('a new server opens on setup, which makes the workspace and its owner', as
 
   await page.getByLabel('Setup token (from the server log)').fill(` ${SETUP_TOKEN} `)
   await page.getByRole('button', { name: 'Create workspace' }).click()
-  await expect(page.getByRole('heading', { name: 'Signed in' })).toBeVisible()
+  await expect(greeting(page)).toBeVisible()
   await expect(page).toHaveURL('/w/acme')
   await expect(page.getByText(OWNER.name)).toBeVisible()
-  await expect(page.getByText('Live', { exact: true })).toBeVisible()
+  await expect(connection(page)).toContainText('Connected')
 
   // Setup runs once.
   await page.goto('/setup')
   await expect(page.getByRole('heading', { name: 'This server is already set up' })).toBeVisible()
   await page.getByRole('link', { name: `Back to ${WORKSPACE}` }).click()
   await expect(page).toHaveURL('/w/acme')
-  await expect(page.getByRole('heading', { name: 'Signed in' })).toBeVisible()
+  await expect(greeting(page)).toBeVisible()
   expect(problems).toEqual([])
 })

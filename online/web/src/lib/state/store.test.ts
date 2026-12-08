@@ -138,6 +138,15 @@ describe('the store', () => {
     expect(title(s, 11), 'the last state stays shown, read-only').toBe('Header')
   })
 
+  it('keeps when the session tries again while offline, for the page to count down', () => {
+    const s = new Store()
+    expect(s.retryAt).toBeNull()
+    s.receive({ type: 'status', conn: 'offline', retryAt: T0 + 2000 }, T0)
+    expect(s.retryAt).toBe(T0 + 2000)
+    s.receive({ type: 'status', conn: 'connecting' }, T0)
+    expect(s.retryAt).toBeNull()
+  })
+
   it('refuses a viewer’s change before anything is sent', () => {
     let s = live(VIEWER)
     expect(s.begin(rename(11, 'x'), T0)).toBe('not-allowed')

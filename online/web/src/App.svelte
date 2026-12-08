@@ -4,12 +4,13 @@
   import type { Me } from './lib/me'
   import { parseRoute, workspacePath } from './lib/route'
   import { followAddresses, go, here } from './lib/router.svelte'
-  import Home from './screens/Home.svelte'
+  import Toasts from './parts/Toasts.svelte'
   import Join from './screens/Join.svelte'
   import Link from './screens/Link.svelte'
   import NotFound from './screens/NotFound.svelte'
   import Reset from './screens/Reset.svelte'
   import Setup from './screens/Setup.svelte'
+  import Shell from './screens/Shell.svelte'
   import SignIn from './screens/SignIn.svelte'
 
   /** What sign-in says when the server ended the session (M2's wording). */
@@ -121,7 +122,8 @@
     <NotFound {back} />
   {:else}
     {#key workspace.id}
-      <Home {me} {workspace} onSignedOut={signedOut} />
+      <Shell {me} {workspace} path={route.path} onSignedOut={signedOut} />
     {/key}
   {/if}
 {/if}
+<Toasts />

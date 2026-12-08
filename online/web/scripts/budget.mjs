@@ -1,17 +1,17 @@
 // The first-load budget: what a browser fetches before the app can draw (the page, its entry
-// script with the scripts it preloads, and its styles), compressed as ob-server sends it, must
-// stay within 100 KB of scripts and 25 KB of styles (docs/web-plan.md). It also checks that the
-// page has no inline script, which the server's Content-Security-Policy would block.
+// script with the scripts it preloads, its styles, and the fonts it preloads), compressed as
+// ob-server sends it, must stay within 100 KB of scripts and 25 KB of styles (docs/web-plan.md),
+// and 50 KB of fonts. It also checks that the page has no inline script, which the server's
+// Content-Security-Policy would block.
 //
 //   node scripts/budget.mjs dist
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { gzipSync } from 'node:zlib'
 
-/** @typedef {'script' | 'style'} Kind */
+/** @typedef {'script' | 'style' | 'font'} Kind */
 
 /** @type {Record<Kind, number>} */
-export const BUDGET = { script: 100 * 1024, style: 25 * 1024 }
+export const BUDGET = { script: 100 * 1024, style: 25 * 1024, font: 50 * 1024 }
 
 /**
  * What index.html makes the browser fetch at once.
@@ -29,6 +29,7 @@ export function firstLoad(html) {
     if (!url) continue
     if (tag.startsWith('<script') || rel === 'modulepreload') found.push(['script', url])
     else if (rel === 'stylesheet') found.push(['style', url])
+    else if (rel === 'preload' && attr('as') === 'font') found.push(['font', url])
   }
   return found
 }
@@ -39,20 +40,20 @@ export function inlineScripts(html) {
 }
 
 /**
- * The compressed size the browser downloads: the .br copy if there is one, else gzip.
+ * What the browser downloads: the .br copy if there is one, else the .gz copy, else the file as it
+ * is (compress.mjs leaves out copies that wouldn't be smaller, such as fonts, already compressed).
  * @param {string} path
  */
 function sent(path) {
-  if (existsSync(`${path}.br`)) return readFileSync(`${path}.br`).length
-  if (existsSync(`${path}.gz`)) return readFileSync(`${path}.gz`).length
-  return gzipSync(readFileSync(path), { level: 9 }).length
+  for (const copy of [`${path}.br`, `${path}.gz`, path]) if (existsSync(copy)) return readFileSync(copy).length
+  throw new Error(`index.html names ${path}, which the build didn't make`)
 }
 
 /** @param {string} dir */
 function main(dir) {
   const html = readFileSync(join(dir, 'index.html'), 'utf8')
   /** @type {Record<Kind, number>} */
-  const totals = { script: 0, style: 0 }
+  const totals = { script: 0, style: 0, font: 0 }
   const lines = []
   for (const [kind, url] of firstLoad(html)) {
     const size = sent(join(dir, url))
@@ -62,7 +63,7 @@ function main(dir) {
   console.log('First load, compressed:')
   console.log(lines.join('\n'))
   let ok = true
-  for (const kind of /** @type {Kind[]} */ (['script', 'style'])) {
+  for (const kind of /** @type {Kind[]} */ (['script', 'style', 'font'])) {
     const within = totals[kind] <= BUDGET[kind]
     ok &&= within
     console.log(
