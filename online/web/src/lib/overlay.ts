@@ -16,3 +16,6 @@ export type Overlay =
   /** New work item, in `lane` or the project's first To Do lane. */
   | { kind: 'new-task'; project: string; lane: string | null }
   | ({ kind: 'notes-conflict' } & NotesConflict)
+  | { kind: 'new-project' }
+  /** Deleting a label or module that work items use asks first. */
+  | { kind: 'delete'; what: 'label' | 'module'; id: string }

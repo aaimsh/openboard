@@ -76,6 +76,14 @@ function message(ev: EventEnvelope): MessageRecord {
 }
 
 /** Rust's order of member rows: by project, then person, then role as declared. */
+/** `m` in place of the person's row in the project's member list, if they had one. */
+export function setProjectMember(snap: Snapshot, m: ProjectMemberRecord): void {
+  snap.project_members = snap.project_members
+    .filter((x) => !(x.project_id === m.project_id && x.user_id === m.user_id))
+    .concat(m)
+    .sort(compareProjectMembers)
+}
+
 function compareProjectMembers(a: ProjectMemberRecord, b: ProjectMemberRecord): number {
   return (
     compareAscii(a.project_id, b.project_id) ||
@@ -137,14 +145,9 @@ function applyKind(snap: Snapshot, ev: EventEnvelope): Applied {
     case 'project.deleted':
       removeProject(snap, data<{ id: string }>(ev, RECORD).id)
       return DONE
-    case 'project.member_set': {
-      const m = data<ProjectMemberRecord>(ev, ['project_id', 'user_id', 'role'])
-      snap.project_members = snap.project_members
-        .filter((x) => !(x.project_id === m.project_id && x.user_id === m.user_id))
-        .concat(m)
-        .sort(compareProjectMembers)
+    case 'project.member_set':
+      setProjectMember(snap, data<ProjectMemberRecord>(ev, ['project_id', 'user_id', 'role']))
       return DONE
-    }
     case 'project.member_removed': {
       const m = data<{ user_id: string; project_id: string }>(ev, ACCESS)
       snap.project_members = snap.project_members.filter(

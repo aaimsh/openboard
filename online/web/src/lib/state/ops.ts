@@ -13,7 +13,7 @@ import type { Theme } from '../types/Theme'
 import type { Visibility } from '../types/Visibility'
 import { DEFAULT_PROJECT_ICON, DEFAULT_THEME_INTENSITY } from './model'
 import { keyBetween, place } from './position'
-import { deleteLabel, deleteModule, deleteTask, removeProject } from './replica'
+import { deleteLabel, deleteModule, deleteTask, removeProject, setProjectMember } from './replica'
 import { normalizedIcon, normalizedKey, normalizedThemeColors, suggestedKey } from './rules'
 import { own } from './snapshot'
 import { compareAscii, trim } from './text'
@@ -336,6 +336,17 @@ export function applyOp(op: Op, snap: Snapshot, now: string): void {
       return
     case 'CreateProject': {
       const p = op.project
+      // A member who makes a private project manages it, as the server makes it (the owner and
+      // admins manage every project); until the server's row is here too, this one shows, or the
+      // project would hide. (Not in ob-client, whose app found projects by id; the web app finds
+      // them by key, and so does a person.)
+      const role = snap.people[snap.me]?.role
+      const row = snap.project_members.some((m) => m.project_id === p.id && m.user_id === snap.me)
+      if (p.visibility === 'private' && role !== 'owner' && role !== 'admin' && !row) {
+        setProjectMember(snap, { project_id: p.id, user_id: snap.me, role: 'manager' })
+      }
+      // Its event can come before the server's answer: then the server's record shows.
+      if (p.id in snap.projects) return
       own(snap, 'projects')[p.id] = {
         id: p.id,
         key: trim(p.key) === '' ? suggestedKey(p.name) : trim(p.key).toUpperCase(),

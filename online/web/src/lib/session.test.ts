@@ -11,6 +11,7 @@ import {
   type Requester,
 } from './session'
 import { event, GUEST, OWNER, SECRET, T0, task, TODO, uid, world } from './state/fixtures'
+import type { Op } from './state/ops'
 import { ACK_WAIT, Store, type Conn } from './state/store'
 import type { ClientFrame } from './types/ClientFrame'
 import type { ProjectBundle } from './types/ProjectBundle'
@@ -482,13 +483,15 @@ describe('the live session', () => {
         Promise.reject(new ApiError(422, 'invalid', 'A title has at most 200 characters.')),
       [`PATCH /tasks/${uid(12)}`]: () => Promise.reject(unreachable()),
     })
-    h.session.change({ type: 'UpdateTask', id: uid(11), patch: { title: 'x'.repeat(201) } })
-    h.session.change({ type: 'UpdateTask', id: uid(12), patch: { title: 'Footer v2' } })
+    const long: Op = { type: 'UpdateTask', id: uid(11), patch: { title: 'x'.repeat(201) } }
+    const lost: Op = { type: 'UpdateTask', id: uid(12), patch: { title: 'Footer v2' } }
+    h.session.change(long)
+    h.session.change(lost)
     await h.settle()
     expect([title(h.store.shown, 11), title(h.store.shown, 12)]).toEqual(['Header', 'Footer'])
     expect(h.store.takeNotices()).toEqual([
-      { type: 'refused', message: 'A title has at most 200 characters.' },
-      { type: 'refused', message: 'The server could not be reached; the change was not saved.' },
+      { type: 'refused', message: 'A title has at most 200 characters.', op: long },
+      { type: 'refused', message: 'The server could not be reached; the change was not saved.', op: lost },
     ])
   })
 

@@ -10,7 +10,9 @@
   import { pathOf, type Tab } from '../../lib/view'
   import Icon from '../../parts/Icon.svelte'
   import ProjectGlyph from '../../parts/ProjectGlyph.svelte'
+  import Archive from './project/Archive.svelte'
   import Board from './project/Board.svelte'
+  import Structure from './project/Structure.svelte'
 
   interface Props {
     snap: Snapshot
@@ -68,8 +70,8 @@
 </div>
 {#if tab === 'board'}
   <Board {snap} {project} {today} {canEdit} {editable} {reveal} />
+{:else if tab === 'archive'}
+  <Archive {snap} {project} {today} {canEdit} {live} />
 {:else}
-  <div class="body">
-    <div class="pad"><p class="note">The archive and the labels and modules come in the next step.</p></div>
-  </div>
+  <Structure {snap} {project} {canEdit} {live} />
 {/if}

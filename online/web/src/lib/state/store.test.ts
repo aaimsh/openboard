@@ -103,7 +103,7 @@ describe('the store', () => {
     const cmd = begun(s, rename(11, 'Nope'))
     s.receive({ type: 'failed', op: cmd.op, error: apiError(422, 'invalid') }, T0)
     expect(title(s, 11)).toBe('Header')
-    expect(s.takeNotices()).toEqual([{ type: 'refused', message: 'No.' }])
+    expect(s.takeNotices()).toEqual([{ type: 'refused', message: 'No.', op: rename(11, 'Nope') }])
     expect(s.takeNotices(), 'each notice is told once').toEqual([])
   })
 
@@ -112,7 +112,7 @@ describe('the store', () => {
     const cmd = begun(s, rename(11, 'Nope'))
     s.receive({ type: 'failed', op: cmd.op, error: new ApiError(0, 'offline', 'Can’t reach the server.') }, T0)
     expect(s.takeNotices()).toEqual([
-      { type: 'refused', message: 'The server could not be reached; the change was not saved.' },
+      { type: 'refused', message: 'The server could not be reached; the change was not saved.', op: rename(11, 'Nope') },
     ])
   })
 

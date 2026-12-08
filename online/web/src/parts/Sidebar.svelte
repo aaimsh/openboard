@@ -2,7 +2,7 @@
   import { workspacePath } from '../lib/route'
   import { connection } from '../lib/shell'
   import { assignedToMe, me as meIn, pinned, projects } from '../lib/state/query'
-  import type { Conn } from '../lib/state/store'
+  import { REFUSALS, type Conn } from '../lib/state/store'
   import type { Snapshot } from '../lib/types/Snapshot'
   import type { User } from '../lib/types/User'
   import type { WorkspaceRef } from '../lib/types/WorkspaceRef'
@@ -22,10 +22,11 @@
     project: string | null
     /** Something is open over the page: the sidebar can't be used meanwhile. */
     inert?: boolean
+    onNewProject: () => void
     onSignOut: () => void
   }
 
-  let { snap, user, workspace, conn, view, project, inert = false, onSignOut }: Props = $props()
+  let { snap, user, workspace, conn, view, project, inert = false, onNewProject, onSignOut }: Props = $props()
   // What the snapshot says wins: names and roles change while the page is open.
   const person = $derived((snap && meIn(snap)) ?? { ...user, role: workspace.role })
   const name = $derived(snap?.workspace.name ?? workspace.name)
@@ -42,7 +43,18 @@
       {@render item('home', 'Home', null)}
       {@render item('assigned', 'Assigned to me', assignedToMe(snap).length)}
       {@render item('pinned', 'Pinned', pinned(snap).length)}
-      <div class="sec" id="projects-title">Projects</div>
+      <div class="sec">
+        <span id="projects-title">Projects</span>
+        {#if person.role !== 'guest'}
+          <button
+            type="button"
+            title={conn === 'live' ? 'New project' : REFUSALS.offline}
+            aria-label="New project"
+            disabled={conn !== 'live'}
+            onclick={onNewProject}><Icon name="plus" /></button
+          >
+        {/if}
+      </div>
       {#if active.length + archived.length === 0}
         <div class="note">No projects you can see.</div>
       {:else}

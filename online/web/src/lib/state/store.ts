@@ -60,7 +60,7 @@ export type Cmd =
 /** Something to tell the person. */
 export type Notice =
   /** A change was refused; it has been taken back. */
-  | { type: 'refused'; message: string }
+  | { type: 'refused'; message: string; op: Op }
   /** Someone saved the notes while this person's save was on its way. Both texts are kept. */
   | { type: 'notes-conflict'; task: string; mine: string; theirs: string; theirsVersion: number }
 
@@ -310,7 +310,7 @@ function refusalNotice(op: Op, e: ApiError): Notice {
     }
   }
   const message = e.status === 0 ? 'The server could not be reached; the change was not saved.' : e.message
-  return { type: 'refused', message }
+  return { type: 'refused', message, op }
 }
 
 /** A call's failure in words: the server's own message for a refusal. */

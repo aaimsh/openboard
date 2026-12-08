@@ -3,6 +3,7 @@ import type { Snapshot } from '../types/Snapshot'
 import {
   channel,
   docsWorld,
+  event,
   GUEST,
   MEMBER,
   module,
@@ -16,9 +17,10 @@ import {
   WEB_CHANNEL,
   world,
 } from './fixtures'
+import { Level } from './access'
 import { DEFAULT_PROJECT_ICON, DEFAULT_THEME_INTENSITY } from './model'
 import { request, type NewTask, type Op } from './ops'
-import { board, pinned, projects, taskRef } from './query'
+import { board, level, pinned, projects, taskRef } from './query'
 import { Store, type PerformCmd } from './store'
 
 function live(snap: Snapshot): Store {
@@ -177,6 +179,54 @@ describe('changes', () => {
       path: `/workspaces/${WS}/projects`,
       body: { id: uid(500), name: ' Mobile ', key: '', visibility: 'open', color: 'teal' },
     })
+  })
+
+  it('show a private project its maker manages, as the server makes it; the owner and admins need no row', () => {
+    const made = (visibility: 'open' | 'private'): Op => ({
+      type: 'CreateProject',
+      project: { id: uid(500), name: 'Plans', key: 'PLN', visibility, color: 'teal' },
+    })
+    let s = live(world(MEMBER))
+    begun(s, made('private'))
+    expect(level(s.shown!, uid(500))).toBe(Level.Manage)
+    expect(projects(s.shown!)[0].map((x) => x.key)).toEqual(['WEB', 'PLN'])
+    expect(s.shown!.project_members.filter((m) => m.project_id === uid(500))).toEqual([
+      { project_id: uid(500), user_id: uid(MEMBER), role: 'manager' },
+    ])
+    s = live(world(MEMBER))
+    begun(s, made('open'))
+    expect(level(s.shown!, uid(500))).toBe(Level.Edit)
+    expect(s.shown!.project_members.filter((m) => m.project_id === uid(500))).toEqual([])
+    s = live(world(OWNER))
+    begun(s, made('private'))
+    expect(level(s.shown!, uid(500))).toBe(Level.Manage)
+    expect(s.shown!.project_members.filter((m) => m.project_id === uid(500))).toEqual([])
+  })
+
+  it('show a new project as the server made it once its event is in, even before the answer', () => {
+    const s = live(world(OWNER))
+    begun(s, {
+      type: 'CreateProject',
+      project: { id: uid(500), name: 'Plans', key: 'PLN', visibility: 'open', color: 'teal' },
+    })
+    const record = { ...project(500, 'PLN', 'Plans', 'open', 'm'), color: 'teal', created_at: '2026-12-05T09:00:01Z' }
+    s.receive({ type: 'events', events: [event(11, OWNER, 'project.created', record)] }, T0)
+    expect(s.shown!.projects[uid(500)]).toEqual(record)
+  })
+
+  it('keep a private project its maker manages shown until the server says so too', () => {
+    const s = live(world(MEMBER))
+    begun(s, {
+      type: 'CreateProject',
+      project: { id: uid(500), name: 'Plans', key: 'PLN', visibility: 'private', color: 'teal' },
+    })
+    // The project's event comes before the row that lets its maker see it.
+    const record = { ...project(500, 'PLN', 'Plans', 'private', 'm'), color: 'teal' }
+    s.receive({ type: 'events', events: [event(11, MEMBER, 'project.created', record)] }, T0)
+    expect(level(s.shown!, uid(500))).toBe(Level.Manage)
+    const row = { project_id: uid(500), user_id: uid(MEMBER), role: 'manager' as const }
+    s.receive({ type: 'events', events: [event(12, MEMBER, 'project.member_set', row)] }, T0)
+    expect(s.shown!.project_members.filter((m) => m.project_id === uid(500))).toEqual([row])
   })
 
   it('make, rename and delete labels and modules at once', () => {

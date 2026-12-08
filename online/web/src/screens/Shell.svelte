@@ -4,6 +4,7 @@
   import { filters } from '../lib/filters.svelte'
   import type { Me, WorkspaceRef } from '../lib/me'
   import type { NotesConflict as Conflict, Overlay } from '../lib/overlay'
+  import { workspacePath } from '../lib/route'
   import { closeItem, go } from '../lib/router.svelte'
   import { Session } from '../lib/session'
   import { setShellContext } from '../lib/shell-context'
@@ -13,9 +14,11 @@
   import { localDate } from '../lib/state/time'
   import { toasts } from '../lib/toasts'
   import type { Snapshot } from '../lib/types/Snapshot'
-  import { findProject, findTask, itemHref, itemOf, viewOf } from '../lib/view'
+  import { findProject, findTask, itemHref, itemOf, pathOf, viewOf } from '../lib/view'
   import Banner from '../parts/Banner.svelte'
   import Sidebar from '../parts/Sidebar.svelte'
+  import ConfirmDelete from './overlays/ConfirmDelete.svelte'
+  import NewProject from './overlays/NewProject.svelte'
   import NewTask from './overlays/NewTask.svelte'
   import NotesConflict from './overlays/NotesConflict.svelte'
   import TaskSheet from './overlays/TaskSheet.svelte'
@@ -64,6 +67,7 @@
   // A work item's sheet shows when nothing else is open.
   let overlay = $state<Overlay | null>(null)
   let opener: Element | null = null
+  let fallback: HTMLElement | null = null
   const covered = $derived(overlay !== null || task !== undefined)
   // Notes conflicts wait until nothing else is open.
   let conflicts = $state<Conflict[]>([])
@@ -71,19 +75,21 @@
   let reveal = $state<string | null>(null)
   let revealing: ReturnType<typeof setTimeout> | undefined
 
-  function open(next: Overlay) {
-    if (overlay === null) opener = document.activeElement
+  function open(next: Overlay, instead: HTMLElement | null = null) {
+    if (overlay === null) {
+      opener = document.activeElement
+      fallback = instead
+    }
     overlay = next
   }
 
   function close() {
     if (overlay === null) return
     overlay = null
-    const back = opener
+    const back = [opener, fallback]
     opener = null
-    void tick().then(() => {
-      if (back instanceof HTMLElement && back.isConnected) back.focus()
-    })
+    fallback = null
+    void tick().then(() => back.find((e): e is HTMLElement => e instanceof HTMLElement && e.isConnected)?.focus())
   }
 
   /** Shows the change at once and sends it, or tells the person why it can't be made. */
@@ -93,6 +99,19 @@
     if (refused === null) return true
     toasts.show(REFUSALS[refused])
     return false
+  }
+
+  /** A new project opens at its board. */
+  function projectMade(key: string) {
+    go(workspacePath(slug, ...pathOf({ kind: 'project', key, tab: 'board' })))
+    close()
+  }
+
+  /** The server refused a new project: from its board, which shows nothing now, the person goes
+   * back to where they made it. The toast says why. */
+  function unmade(key: string) {
+    const board = workspacePath(slug, ...pathOf({ kind: 'project', key, tab: 'board' }))
+    if (location.pathname === board && (history.state as { from?: string } | null)?.from !== undefined) history.back()
   }
 
   function made(id: string) {
@@ -118,6 +137,12 @@
   })
   $effect(() => {
     if (overlay?.kind === 'new-task' && snap !== null && !(overlay.project in snap.projects)) untrack(close)
+  })
+  // Nothing to delete any more: someone else did.
+  $effect(() => {
+    if (overlay?.kind !== 'delete' || snap === null) return
+    const table = overlay.what === 'label' ? snap.labels : snap.modules
+    if (!(overlay.id in table)) untrack(close)
   })
   $effect(() => {
     if (overlay !== null || conflicts.length === 0) return
@@ -158,8 +183,10 @@
         conn = store.conn
         retryAt = store.retryAt
         for (const notice of store.takeNotices()) {
-          if (notice.type === 'refused') toasts.show(notice.message)
-          else {
+          if (notice.type === 'refused') {
+            toasts.show(notice.message)
+            if (notice.op.type === 'CreateProject') unmade(notice.op.project.key)
+          } else {
             const { task, mine, theirs, theirsVersion } = notice
             conflicts = [...conflicts, { task, mine, theirs, theirsVersion }]
           }
@@ -242,6 +269,7 @@
   {view}
   project={project?.id ?? null}
   inert={covered}
+  onNewProject={() => open({ kind: 'new-project' })}
   onSignOut={signOut}
 />
 <main class="main" inert={covered}>
@@ -278,6 +306,10 @@
 {:else if overlay?.kind === 'notes-conflict'}
   {@const conflict = overlay}
   <NotesConflict {snap} {conflict} {change} onpicked={() => picked(conflict.task)} onclose={close} />
+{:else if overlay?.kind === 'new-project'}
+  <NewProject {snap} {change} onclose={close} onmade={projectMade} />
+{:else if overlay?.kind === 'delete'}
+  <ConfirmDelete {snap} what={overlay.what} id={overlay.id} {change} onclose={close} />
 {:else if task !== undefined}
   {#key task.id}
     <TaskSheet {snap} {task} {live} {now} {change} onclose={closeItem} />
