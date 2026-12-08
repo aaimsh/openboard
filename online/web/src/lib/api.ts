@@ -1,0 +1,56 @@
+// The server's API, under /api/v1: JSON in and out. The browser's sign-in is a cookie its scripts
+// can't read, which the browser sends by itself; nothing here ever holds a token.
+
+export const APP_VERSION = __APP_VERSION__
+
+/** What the server says went wrong: `{"error": {"code", "message", "field"?}}`. */
+export class ApiError extends Error {
+  readonly status: number
+  readonly code: string
+  readonly field: string | undefined
+
+  constructor(status: number, code: string, message: string, field?: string) {
+    super(message)
+    this.status = status
+    this.code = code
+    this.field = field
+  }
+
+  /** Nobody is signed in in this browser (or the session ended). */
+  get signedOut(): boolean {
+    return this.status === 401
+  }
+}
+
+type Fetch = (input: string, init: RequestInit) => Promise<Response>
+
+export async function api<T>(method: string, path: string, body?: unknown, fetcher: Fetch = fetch): Promise<T> {
+  const headers: Record<string, string> = { 'x-ob-client': APP_VERSION }
+  if (body !== undefined) headers['content-type'] = 'application/json'
+  let response: Response
+  try {
+    response = await fetcher(`/api/v1${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: 'same-origin',
+    })
+  } catch {
+    throw new ApiError(0, 'offline', "Can't reach the server. Check the connection and try again.")
+  }
+  const text = await response.text()
+  let data: unknown
+  try {
+    data = text ? JSON.parse(text) : undefined
+  } catch {
+    data = undefined
+  }
+  if (!response.ok) {
+    const error = (data as { error?: { code?: unknown; message?: unknown; field?: unknown } } | undefined)?.error
+    const code = typeof error?.code === 'string' ? error.code : `http_${response.status}`
+    const message =
+      typeof error?.message === 'string' ? error.message : `The server answered ${response.status}. Try again.`
+    throw new ApiError(response.status, code, message, typeof error?.field === 'string' ? error.field : undefined)
+  }
+  return data as T
+}
