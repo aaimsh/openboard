@@ -1,7 +1,8 @@
 //! Setup, sign-in, sessions, password change and reset links.
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -23,9 +24,25 @@ pub struct User {
 
 #[derive(Debug, Serialize)]
 pub struct SignedIn {
-    pub token: String,
+    /// The session's secret, for apps and `ob`. A browser that asked for a cookie gets that
+    /// instead, and no token here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
     pub user: User,
     pub workspaces: Vec<WorkspaceRef>,
+}
+
+impl SignedIn {
+    /// The answer to a sign-in. With `cookie` (the web app asks for it), the session goes in a
+    /// cookie that the page's scripts can't read, so a script that got into the page can't copy
+    /// it.
+    pub fn answer(mut self, status: StatusCode, cookie: bool, headers: &HeaderMap, state: &AppState) -> Response {
+        if cookie && let Some(token) = self.token.take() {
+            let set = crate::auth::sign_in_cookie(headers, &token, state.config.session_lifetime);
+            return (status, [(header::SET_COOKIE, set)], Json(self)).into_response();
+        }
+        (status, Json(self)).into_response()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, sqlx::FromRow)]
@@ -108,6 +125,9 @@ pub struct SetupBody {
     pub password: String,
     #[serde(default)]
     pub device: String,
+    /// Sign a browser in with a cookie instead of returning the token.
+    #[serde(default)]
+    pub cookie: bool,
 }
 
 /// A session's label: the device the app said it runs on, or how the session began.
@@ -118,8 +138,9 @@ pub fn session_label<'a>(device: &'a str, otherwise: &'a str) -> &'a str {
 
 pub async fn setup(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(body): Json<SetupBody>,
-) -> ApiResult<(StatusCode, Json<SignedIn>)> {
+) -> ApiResult<Response> {
     let expected = state.config.setup_token.as_deref().filter(|t| !t.is_empty());
     let given = token_hash(&body.setup_token);
     if expected.is_none_or(|t| token_hash(t) != given) {
@@ -164,7 +185,7 @@ pub async fn setup(
     let user = user(&mut tx, user_id).await?;
     let workspaces = workspaces(&mut tx, user_id).await?;
     tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(SignedIn { token, user, workspaces })))
+    Ok(SignedIn { token: Some(token), user, workspaces }.answer(StatusCode::CREATED, body.cookie, &headers, &state))
 }
 
 fn slug(name: &str) -> String {
@@ -189,9 +210,16 @@ pub struct LoginBody {
     pub password: String,
     #[serde(default)]
     pub device: String,
+    /// Sign a browser in with a cookie instead of returning the token.
+    #[serde(default)]
+    pub cookie: bool,
 }
 
-pub async fn login(State(state): State<AppState>, Json(body): Json<LoginBody>) -> ApiResult<Json<SignedIn>> {
+pub async fn login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<LoginBody>,
+) -> ApiResult<Response> {
     let email = email_norm(&body.email);
     let window_start = Utc::now() - state.config.login_failure_window;
     let failures: i64 = sqlx::query_scalar("SELECT count(*) FROM login_failure WHERE email_norm = $1 AND at > $2")
@@ -229,7 +257,7 @@ pub async fn login(State(state): State<AppState>, Json(body): Json<LoginBody>) -
     let token = new_session(&mut tx, &state, user_id, body.device.trim()).await?;
     let user = user(&mut tx, user_id).await?;
     tx.commit().await?;
-    Ok(Json(SignedIn { token, user, workspaces }))
+    Ok(SignedIn { token: Some(token), user, workspaces }.answer(StatusCode::OK, body.cookie, &headers, &state))
 }
 
 /// An Argon2id hash of a random string, used to spend the same time on unknown emails.
@@ -238,13 +266,18 @@ async fn dummy_hash() -> ApiResult<String> {
     DUMMY.get_or_try_init(|| hash_password(new_token())).await.cloned()
 }
 
-pub async fn logout(State(state): State<AppState>, session: Session) -> ApiResult<StatusCode> {
+/// Ends this session; a browser's cookie is removed too.
+pub async fn logout(State(state): State<AppState>, headers: HeaderMap, session: Session) -> ApiResult<Response> {
     sqlx::query("UPDATE auth_token SET revoked_at = now() WHERE id = $1")
         .bind(session.token_id)
         .execute(&state.pool)
         .await?;
     state.hub.recheck(session.user_id);
-    Ok(StatusCode::NO_CONTENT)
+    if session.cookie {
+        let clear = crate::auth::signed_out_cookie(&headers);
+        return Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear)]).into_response());
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 // --- Me ---
@@ -441,6 +474,9 @@ pub struct ResetBody {
     pub password: String,
     #[serde(default)]
     pub device: String,
+    /// Sign a browser in with a cookie instead of returning the token.
+    #[serde(default)]
+    pub cookie: bool,
 }
 
 fn link_used() -> ApiError {
@@ -466,8 +502,9 @@ pub async fn show_reset(
 pub async fn use_reset(
     State(state): State<AppState>,
     Path(token): Path<String>,
+    headers: HeaderMap,
     Json(body): Json<ResetBody>,
-) -> ApiResult<Json<SignedIn>> {
+) -> ApiResult<Response> {
     check_password_rules(&body.password)?;
     let hash = hash_password(body.password).await?;
     let mut tx = state.pool.begin().await?;
@@ -499,5 +536,5 @@ pub async fn use_reset(
     let user = user(&mut tx, user_id).await?;
     tx.commit().await?;
     state.hub.recheck(user_id);
-    Ok(Json(SignedIn { token, user, workspaces }))
+    Ok(SignedIn { token: Some(token), user, workspaces }.answer(StatusCode::OK, body.cookie, &headers, &state))
 }

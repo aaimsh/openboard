@@ -120,6 +120,10 @@ brings the new version of the web app.
   the database and Caddy's certificates: only when you mean to start over.
 - `ob` is in the server's image as well, handy for a quick look with a token:
   `docker compose exec -e OB_SERVER=http://localhost:8787 -e OB_TOKEN=obo_… server ob projects`.
+- Another proxy in front instead of Caddy (nginx, a load balancer): it must pass the `Host` and
+  `Origin` headers through unchanged and set `X-Forwarded-Proto: https`. The server checks them
+  to refuse requests that other sites' pages make in someone's name, and keeps browsers' sign-in
+  to HTTPS with them.
 
 ## When something goes wrong
 
@@ -127,6 +131,8 @@ brings the new version of the web app.
 - **The browser can't reach the server**: check the address (`http://` without HTTPS), that
   `docker compose ps` shows the server healthy, and that the port is open
   (`curl http://<machine>:8787/api/v1/meta` answers with JSON).
+- **Every change in the browser says "This request came from another site."**: a proxy in front
+  rewrites the `Host` header. Have it pass `Host` through unchanged.
 - **HTTPS doesn't work**: `docker compose logs caddy`. The domain's DNS must point at this
   machine and ports 80 and 443 must reach it, or Let's Encrypt can't check the domain.
 - **The setup token is refused**: use the one from the latest start (`docker compose logs server`

@@ -1,4 +1,5 @@
 //! Shared server state.
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,6 +26,8 @@ pub struct Config {
     pub session_lifetime: chrono::Duration,
     pub login_failures_allowed: i64,
     pub login_failure_window: chrono::Duration,
+    /// The built web app (`index.html` and `assets/`), sent to browsers. None: the API only.
+    pub web_dir: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -42,6 +45,7 @@ impl Default for Config {
             session_lifetime: chrono::Duration::days(90),
             login_failures_allowed: 5,
             login_failure_window: chrono::Duration::minutes(15),
+            web_dir: None,
         }
     }
 }

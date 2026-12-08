@@ -1,4 +1,6 @@
-//! The HTTP API under `/api/v1`.
+//! The HTTP API under `/api/v1`, and the web app's files for everything else.
+pub mod web;
+
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::StatusCode;
@@ -46,11 +48,13 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/v1", api)
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(readyz))
-        .fallback(|| async { ApiError::not_found() })
+        .fallback(web::fallback)
         .layer(middleware::from_fn_with_state(state.clone(), client_version))
+        .layer(middleware::from_fn(web::same_origin))
         .layer(middleware::from_fn(committed_seq))
         .layer(DefaultBodyLimit::max(state.config.body_limit))
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, state.config.request_timeout))
+        .layer(middleware::from_fn(web::security_headers))
         .with_state(state)
 }
 

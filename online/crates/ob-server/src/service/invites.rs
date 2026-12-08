@@ -2,7 +2,8 @@
 //! account, the membership and the project rows in one transaction.
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
 use chrono::Utc;
 use ob_shared::access::check_project_role;
 use ob_shared::model::{ProjectRole, WorkspaceRole};
@@ -226,13 +227,17 @@ pub struct AcceptBody {
     pub password: String,
     #[serde(default)]
     pub device: String,
+    /// Sign a browser in with a cookie instead of returning the token.
+    #[serde(default)]
+    pub cookie: bool,
 }
 
 pub async fn accept(
     State(state): State<AppState>,
     Path(token): Path<String>,
+    headers: HeaderMap,
     Json(body): Json<AcceptBody>,
-) -> ApiResult<(StatusCode, Json<SignedIn>)> {
+) -> ApiResult<Response> {
     let name = check_name(&body.name)?;
     let email = check_email(&body.email)?;
     check_password_rules(&body.password)?;
@@ -341,5 +346,5 @@ pub async fn accept(
         role: role.as_str().into(),
     }];
     events.commit(tx, &state).await?;
-    Ok((StatusCode::CREATED, Json(SignedIn { token, user, workspaces })))
+    Ok(SignedIn { token: Some(token), user, workspaces }.answer(StatusCode::CREATED, body.cookie, &headers, &state))
 }

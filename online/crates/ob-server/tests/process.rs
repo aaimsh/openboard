@@ -5,6 +5,7 @@
 #![cfg(unix)]
 
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -25,16 +26,24 @@ fn free_port() -> u16 {
 }
 
 fn start(url: &str, bind: &str, setup_token: Option<&str>) -> Server {
+    start_with(url, bind, setup_token, None)
+}
+
+fn start_with(url: &str, bind: &str, setup_token: Option<&str>, web_dir: Option<&Path>) -> Server {
     let mut command = Command::new(BIN);
     command
         .env("DATABASE_URL", url)
         .env("OB_BIND", bind)
         .env("RUST_LOG", "info")
         .env_remove("OB_SETUP_TOKEN")
+        .env_remove("OB_WEB_DIR")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(token) = setup_token {
         command.env("OB_SETUP_TOKEN", token);
+    }
+    if let Some(dir) = web_dir {
+        command.env("OB_WEB_DIR", dir);
     }
     let mut child = command.spawn().expect("ob-server starts");
     let log = Arc::new(Mutex::new(Vec::new()));
@@ -138,4 +147,31 @@ async fn a_server_given_a_setup_token_says_where_it_is_and_never_prints_it() {
     assert!(log.iter().all(|l| !l.contains("chosen-by-me-0123456789")), "{log:?}");
     assert!(log.iter().any(|l| l.contains("OB_SETUP_TOKEN")), "{log:?}");
     assert!(log.iter().all(|l| !l.contains('\u{1b}')), "color codes in a log that is not a terminal: {log:?}");
+}
+
+#[tokio::test]
+async fn the_server_sends_the_web_app_from_ob_web_dir_and_stops_when_the_folder_lacks_it() {
+    // A folder without the app is a mistake worth stopping for, before anything else.
+    let dir = std::env::temp_dir().join(format!("ob-web-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = Command::new(BIN)
+        .env("DATABASE_URL", "postgres://nobody@127.0.0.1:1/nothing")
+        .env("OB_WEB_DIR", &dir)
+        .output()
+        .expect("ob-server runs");
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains(&format!("OB_WEB_DIR has no index.html: {}", dir.display())), "{err}");
+
+    std::fs::write(dir.join("index.html"), "<!doctype html><div id=app></div>").unwrap();
+    let (_pool, name) = ob_server::testing::empty_database().await;
+    let url = ob_server::testing::url_for(&name);
+    let bind = format!("127.0.0.1:{}", free_port());
+    let server = start_with(&url, &bind, None, Some(&dir));
+    wait_ready(&server);
+    let page = reqwest::get(format!("http://{bind}/w/team")).await.unwrap();
+    assert_eq!(page.status(), 200);
+    assert!(page.text().await.unwrap().contains("id=app"));
+    let log = stop(server);
+    assert!(log.iter().any(|l| l.contains("serving the web app")), "{log:?}");
 }

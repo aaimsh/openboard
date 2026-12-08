@@ -5,12 +5,15 @@
 //! - `OB_SETUP_TOKEN`: needed once, to create the owner and the workspace. Without it, a server
 //!   that isn't set up makes one and prints it in its log.
 //! - `OB_DB_POOL` (default 20): database connections.
+//! - `OB_WEB_DIR`: the built web app (`index.html` and `assets/`), sent to browsers. Without it the
+//!   server answers the API only (`ob` and the SDK need nothing else).
 //! - `RUST_LOG` (default `info`) and `NO_COLOR`: the log, which has colors only on a terminal.
 //!
 //! `ob-server check` asks the server at `OB_BIND` whether it is ready (for Docker's health
 //! check): exit code 0 when it is.
 use std::future::IntoFuture;
 use std::io::IsTerminal;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use ob_server::state::{AppState, Config};
@@ -37,6 +40,7 @@ async fn main() {
 
 async fn run() -> Result<(), String> {
     let url = std::env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is not set.".to_string())?;
+    let web_dir = web_dir()?;
     let bind = std::env::var("OB_BIND").unwrap_or_else(|_| DEFAULT_BIND.into());
     let pool_size = match std::env::var("OB_DB_POOL") {
         Ok(v) => v.parse().map_err(|_| format!("OB_DB_POOL is not a number: {v}"))?,
@@ -65,7 +69,7 @@ async fn run() -> Result<(), String> {
             Some(token)
         }
     };
-    let config = Config { setup_token, ..Config::default() };
+    let config = Config { setup_token, web_dir, ..Config::default() };
     let state = AppState::new(pool.clone(), config);
 
     // Events older than the retention go once an hour; a cursor before them gets `resync`.
@@ -103,6 +107,19 @@ async fn run() -> Result<(), String> {
     }
     tracing::info!("stopped");
     Ok(())
+}
+
+/// `OB_WEB_DIR`, which must hold the web app.
+fn web_dir() -> Result<Option<PathBuf>, String> {
+    let Some(dir) = std::env::var_os("OB_WEB_DIR").filter(|d| !d.is_empty()).map(PathBuf::from) else {
+        tracing::info!("no OB_WEB_DIR: serving the API only");
+        return Ok(None);
+    };
+    if !dir.join("index.html").is_file() {
+        return Err(format!("OB_WEB_DIR has no index.html: {}", dir.display()));
+    }
+    tracing::info!(dir = %dir.display(), "serving the web app");
+    Ok(Some(dir))
 }
 
 /// Ctrl-C, or SIGTERM (how Docker and service managers stop a program).

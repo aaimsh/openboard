@@ -20,7 +20,7 @@ chrono = { version = "0.4", default-features = false, features = ["serde", "cloc
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal"] }
 axum = { version = "0.8.9", features = ["ws", "macros"] }
 tower = "0.5"
-tower-http = { version = "0.7.1", features = ["limit", "timeout", "trace"] }
+tower-http = { version = "0.7.1", features = ["limit", "timeout", "trace", "fs"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "migrate", "macros"] }
 futures-util = "0.3"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
