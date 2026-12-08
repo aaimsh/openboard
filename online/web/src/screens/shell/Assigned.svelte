@@ -3,7 +3,7 @@
   import type { Snapshot } from '../../lib/types/Snapshot'
   import TaskRow from '../../parts/TaskRow.svelte'
 
-  let { snap, today, slug }: { snap: Snapshot; today: string; slug: string } = $props()
+  let { snap, today }: { snap: Snapshot; today: string } = $props()
   const tasks = $derived(assignedToMe(snap))
 </script>
 
@@ -11,7 +11,7 @@
 <div class="body">
   <div class="pad">
     {#each tasks as task (task.id)}
-      <TaskRow {snap} {task} {today} {slug} />
+      <TaskRow {snap} {task} {today} />
     {:else}
       <div class="empty">Nothing is assigned to you.</div>
     {/each}

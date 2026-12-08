@@ -116,19 +116,26 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   sends (`OB_WEB_DIR`, `crates/ob-server/src/http/web.rs`). `src/lib/` the code without screens
   (`api.ts` requests, `session.ts` the live session: the snapshot, the WebSocket, resuming, retries,
   changes sent in order; `route.ts` the addresses, `/w/<workspace>/…` and the links' `/join#TOKEN`,
-  and `router.svelte.ts` following them without loading the page again; `view.ts` a workspace's
-  screens and their addresses; `auth.ts` what the sign-in screens ask the server; `shell.ts` the
-  shell's words, `toasts.ts` the toasts; `board.ts` the board's rules: where a dropped card goes and
-  what the server is told, the slot, scrolling near edges, the filters' choices, a new work item;
-  `drag.svelte.ts` dragging cards with the pointer, as the Mac app's `BoardDrag.swift` does (it
-  measures the page and moves things; the rules stay in `board.ts`); `filters.svelte.ts` each
-  project's filters), `src/lib/state/` the client's state, ported from `ob-client` and `ob-shared`
-  with their tests (the replica, changes shown at once, queries, the access rule, Arabic folding,
-  positions), `src/lib/types/` generated from the Rust types (never edit: `scripts/web-types.sh`),
-  `src/screens/` the screens (`Shell.svelte` the signed-in page: the session, the sidebar, the
-  screens in `screens/shell/` with the board in `screens/shell/project/`, and the one thing open
-  over the page, from `screens/overlays/` in `parts/Overlay.svelte`), `src/parts/` pieces they
-  share, `src/fonts/` IBM Plex Sans Arabic and IBM Plex Mono (OFL), served by the server itself.
+  and `router.svelte.ts` following them without loading the page again (`closeItem` closes a work
+  item's sheet: Back when the app opened it, else the address without it); `view.ts` a workspace's
+  screens and their addresses, and `?item=WEB-12`, the work item open over any of them; `auth.ts`
+  what the sign-in screens ask the server; `shell.ts` the shell's words, `toasts.ts` the toasts;
+  `board.ts` the board's rules: where a dropped card goes and what the server is told, the slot,
+  scrolling near edges, the filters' choices, a new work item; `drag.svelte.ts` dragging cards with
+  the pointer, as the Mac app's `BoardDrag.swift` does (it measures the page and moves things; the
+  rules stay in `board.ts`); `filters.svelte.ts` each project's filters; `sheet.ts` the work item
+  sheet's rules: when a field's text is saved, the choices it offers, its history's words;
+  `markdown.ts` notes as HTML (markdown-it with HTML off: each block's direction from its first
+  letter, checklists, links that open outside, work item ids that open their sheet), loaded the
+  first time notes show, by `notes.svelte.ts`), `src/lib/state/` the client's state, ported from
+  `ob-client` and `ob-shared` with their tests (the replica, changes shown at once, queries, the
+  access rule, Arabic folding, positions), `src/lib/types/` generated from the Rust types (never
+  edit: `scripts/web-types.sh`), `src/screens/` the screens (`Shell.svelte` the signed-in page: the
+  session, the sidebar, the screens in `screens/shell/` with the board in `screens/shell/project/`,
+  and the one thing open over the page, from `screens/overlays/` in `parts/Overlay.svelte`:
+  `TaskSheet.svelte` the work item, which saves its fields when they are left and when it closes,
+  `NotesConflict.svelte` a notes save that crossed someone else's), `src/parts/` pieces they share,
+  `src/fonts/` IBM Plex Sans Arabic and IBM Plex Mono (OFL), served by the server itself.
   `tests/spec/` the cases the Rust rules answer (`crates/ob-shared/tests/web_spec.rs`), which the
   ports must answer alike. `scripts/` compresses the build and checks its size budget. `tests/e2e/`
   the browser tests (Playwright), run against a real ob-server on a database of their own

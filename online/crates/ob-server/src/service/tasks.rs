@@ -352,7 +352,9 @@ pub async fn by_ref(
     Ok(Json(repo::task(&mut conn, id).await?))
 }
 
+/// One entry of a task's history: what changed, from what to what, by whom and when.
 #[derive(Serialize, sqlx::FromRow)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, rename = "TaskChange"))]
 pub struct Change {
     pub at: DateTime<Utc>,
     pub actor_id: Option<Uuid>,

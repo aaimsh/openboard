@@ -300,10 +300,14 @@ export function applyOp(op: Op, snap: Snapshot, now: string): void {
       const t = snap.tasks[op.id]
       if (t === undefined) return
       const p = op.patch
+      // New notes get the next version, as the server gives them, so an edit begun before the
+      // server's event comes starts from it. (ob-client kept the old one until then.)
+      const notesChange = p.notes !== undefined && p.notes !== t.notes
       own(snap, 'tasks')[op.id] = {
         ...t,
         title: p.title !== undefined ? trim(p.title) : t.title,
         notes: p.notes ?? t.notes,
+        notes_version: notesChange ? t.notes_version + 1 : t.notes_version,
         kind: p.kind ?? t.kind,
         priority: p.priority ?? t.priority,
         due_date: p.due_date !== undefined ? p.due_date : t.due_date,

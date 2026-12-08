@@ -122,7 +122,7 @@
     <NotFound {back} />
   {:else}
     {#key workspace.id}
-      <Shell {me} {workspace} path={route.path} onSignedOut={signedOut} />
+      <Shell {me} {workspace} path={route.path} search={here.search} onSignedOut={signedOut} />
     {/key}
   {/if}
 {/if}

@@ -3,8 +3,9 @@
   import type { CardDrag } from '../../../lib/drag.svelte'
   import { glide } from '../../../lib/motion'
   import { STATUS_TITLES } from '../../../lib/state/model'
-  import type { LaneView } from '../../../lib/state/query'
+  import { refFor, type LaneView } from '../../../lib/state/query'
   import type { Snapshot } from '../../../lib/types/Snapshot'
+  import { itemHref } from '../../../lib/view'
   import CardFace from '../../../parts/CardFace.svelte'
   import Icon from '../../../parts/Icon.svelte'
 
@@ -63,6 +64,7 @@
             {projectKey}
             {done}
             {today}
+            href={item.task.number > 0 ? itemHref(refFor(projectKey, item.task.number)) : undefined}
           />
         {/if}
       </li>

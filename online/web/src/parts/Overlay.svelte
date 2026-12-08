@@ -4,22 +4,29 @@
 
   interface Props {
     /** The heading, which names the dialog. */
-    heading: Snippet
-    /** The prototype's wide sheet (the work item). */
+    heading?: Snippet
+    /** In place of a heading, what the top bar shows (the work item's type, id and project, and
+     * its Pin button); `name` names the dialog then. */
+    bar?: Snippet
+    name?: string
+    /** The prototype's wide sheet. */
     wide?: boolean
+    /** The work item's sheet: tall, and its body lays itself out (`.detail`). */
+    tall?: boolean
     onclose: () => void
     children: Snippet
     /** The buttons along the bottom. */
     footer?: Snippet
   }
 
-  let { heading, wide = false, onclose, children, footer }: Props = $props()
+  let { heading, bar, name, wide = false, tall = false, onclose, children, footer }: Props = $props()
   const id = $props.id()
   let sheet: HTMLElement
   let pressedOutside = false
 
-  // Opening puts the keyboard in the first field. (Closing gives it back to whatever had it: the
-  // shell knows that, from before the page under the sheet went inert.)
+  // Opening puts the keyboard in the first field of a form, or on the sheet itself. (Closing gives
+  // it back to whatever had it: the shell knows that, from before the page under the sheet went
+  // inert.)
   $effect(() => {
     ;(sheet.querySelector<HTMLElement>('.sb :is(input, textarea, select, button)') ?? sheet).focus()
   })
@@ -46,18 +53,27 @@
   }}
 >
   <div
-    class={['sheet', wide && 'wide']}
+    class={['sheet', wide && 'wide', tall && 'tall']}
     role="dialog"
     aria-modal="true"
-    aria-labelledby="{id}-title"
+    aria-labelledby={heading ? `${id}-title` : undefined}
+    aria-label={heading ? undefined : name}
     tabindex="-1"
     bind:this={sheet}
   >
     <div class="sh">
-      <h2 id="{id}-title" dir="auto">{@render heading()}</h2>
+      {#if heading}
+        <h2 id="{id}-title" dir="auto">{@render heading()}</h2>
+      {:else if bar}
+        {@render bar()}
+      {/if}
       <button type="button" class="x" title="Close" aria-label="Close" onclick={onclose}><Icon name="x" /></button>
     </div>
-    <div class="sb">{@render children()}</div>
+    {#if tall}
+      {@render children()}
+    {:else}
+      <div class="sb">{@render children()}</div>
+    {/if}
     {#if footer}<div class="sf">{@render footer()}</div>{/if}
   </div>
 </div>

@@ -700,13 +700,16 @@ test('a finger holds a card a moment to drag it; a quick swipe doesn’t', async
   const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
   const target = await spot(lane(page, 'Done'), 0, card(page, 'Hold me'))
 
-  // A finger that slides before the moment is up is the page's, not a drag, however long it stays.
+  // A finger that slides before the moment is up is the page's, not a drag, however long it stays;
+  // nor a tap that opens the card.
   await touch('touchStart', at)
-  for (let i = 1; i <= 4; i++) await touch('touchMove', { x: at.x + 3 * i, y: at.y })
+  for (let i = 1; i <= 4; i++) await touch('touchMove', { x: at.x + 6 * i, y: at.y })
   await page.waitForTimeout(600)
   await frames(page)
   await expect(page.locator('.lifted')).toHaveCount(0)
   await touch('touchEnd')
+  await frames(page)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
 
   // Held still a moment, the card lifts, and then follows the finger.
   await touch('touchStart', at)

@@ -1,6 +1,18 @@
 // What can be open over the page. One thing at a time: opening one closes the other, and the
-// page under it can't be used until it closes.
+// page under it can't be used until it closes. (A work item's sheet has an address of its own,
+// `?item=WEB-12`, and shows when nothing else is open.)
+
+/** Someone saved a work item's notes while this person's save was on its way. */
+export interface NotesConflict {
+  task: string
+  /** What this person typed. */
+  mine: string
+  /** What is saved now, and its version. */
+  theirs: string
+  theirsVersion: number
+}
 
 export type Overlay =
   /** New work item, in `lane` or the project's first To Do lane. */
-  { kind: 'new-task'; project: string; lane: string | null }
+  | { kind: 'new-task'; project: string; lane: string | null }
+  | ({ kind: 'notes-conflict' } & NotesConflict)

@@ -10,10 +10,16 @@
 // Anything else is Not found, and so is a project the person can't see, as the server answers:
 // an address can't tell whether a hidden project exists. A project's key can change, so an old
 // link to it finds nothing, like an old `WEB-12` mention.
+//
+// A work item opens over whichever screen is open: `?item=WEB-12` after any of them. An item that
+// isn't there, or that the person can't see, is Not found in the same way.
 import type { ProjectRecord } from './types/ProjectRecord'
 import type { Snapshot } from './types/Snapshot'
+import type { TaskRecord } from './types/TaskRecord'
 import { Level } from './state/access'
 import { level } from './state/query'
+import { parseRef } from './state/rules'
+import { trim } from './state/text'
 
 export type Tab = 'board' | 'archive' | 'labels'
 
@@ -58,4 +64,23 @@ export function pathOf(view: Place): string[] {
 export function findProject(snap: Snapshot, key: string): ProjectRecord | undefined {
   const wanted = key.replace(/[a-z]/g, (c) => c.toUpperCase())
   return Object.values(snap.projects).find((p) => p.key === wanted && level(snap, p.id) > Level.None)
+}
+
+/** The work item the address opens over its screen (`?item=WEB-12`), as written. */
+export function itemOf(search: string): string | null {
+  const item = trim(new URLSearchParams(search).get('item') ?? '')
+  return item === '' ? null : item
+}
+
+/** The address that opens a work item over the screen that is open. */
+export function itemHref(ref: string): string {
+  return `?item=${encodeURIComponent(ref)}`
+}
+
+/** The work item an id (`WEB-12`) names, archived ones too, if the person can see it. */
+export function findTask(snap: Snapshot, ref: string): TaskRecord | undefined {
+  const parsed = parseRef(ref)
+  const project = parsed === null ? undefined : findProject(snap, parsed[0])
+  if (parsed === null || project === undefined) return undefined
+  return Object.values(snap.tasks).find((t) => t.project_id === project.id && t.number === parsed[1])
 }

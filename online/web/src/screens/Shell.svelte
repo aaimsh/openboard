@@ -3,18 +3,22 @@
   import { api, ApiError } from '../lib/api'
   import { filters } from '../lib/filters.svelte'
   import type { Me, WorkspaceRef } from '../lib/me'
-  import type { Overlay } from '../lib/overlay'
+  import type { NotesConflict as Conflict, Overlay } from '../lib/overlay'
+  import { closeItem, go } from '../lib/router.svelte'
   import { Session } from '../lib/session'
   import { setShellContext } from '../lib/shell-context'
   import type { Op } from '../lib/state/ops'
+  import { taskRef } from '../lib/state/query'
   import { REFUSALS, Store, type Conn } from '../lib/state/store'
   import { localDate } from '../lib/state/time'
   import { toasts } from '../lib/toasts'
   import type { Snapshot } from '../lib/types/Snapshot'
-  import { findProject, viewOf } from '../lib/view'
+  import { findProject, findTask, itemHref, itemOf, viewOf } from '../lib/view'
   import Banner from '../parts/Banner.svelte'
   import Sidebar from '../parts/Sidebar.svelte'
   import NewTask from './overlays/NewTask.svelte'
+  import NotesConflict from './overlays/NotesConflict.svelte'
+  import TaskSheet from './overlays/TaskSheet.svelte'
   import Assigned from './shell/Assigned.svelte'
   import Home from './shell/Home.svelte'
   import NotFound from './shell/NotFound.svelte'
@@ -27,11 +31,13 @@
     workspace: WorkspaceRef
     /** The rest of the address, after `/w/<workspace>`. */
     path: string[]
+    /** The address's query: `?item=WEB-12` opens that work item over the screen. */
+    search: string
     /** Signed out: `ended` when the server ended the session, not the person. */
     onSignedOut: (ended: boolean) => void
   }
 
-  let { me, workspace, path, onSignedOut }: Props = $props()
+  let { me, workspace, path, search, onSignedOut }: Props = $props()
   const store = new Store()
   // The store is plain TypeScript, and what it shows is a new snapshot after each change.
   let snap = $state.raw<Snapshot | null>(null)
@@ -39,6 +45,8 @@
   let retryAt = $state<number | null>(null)
   let session: Session | null = null
   let leaving = false
+  // The shell is going (signed out, another workspace): what closes with it saves nothing.
+  let ending = false
   // Home's greeting and what is overdue follow the clock.
   let now = $state(new Date())
 
@@ -47,10 +55,18 @@
   const today = $derived(localDate(now))
   const slug = $derived(workspace.slug)
   const live = $derived(conn === 'live')
+  const item = $derived(itemOf(search))
+  const task = $derived(snap !== null && item !== null ? findTask(snap, item) : undefined)
+  /** The address names a work item that isn't there, or that this person can't see. */
+  const lost = $derived(snap !== null && item !== null && task === undefined)
 
   // One thing open over the page at a time. The keyboard goes back to where it was when it closes.
+  // A work item's sheet shows when nothing else is open.
   let overlay = $state<Overlay | null>(null)
   let opener: Element | null = null
+  const covered = $derived(overlay !== null || task !== undefined)
+  // Notes conflicts wait until nothing else is open.
+  let conflicts = $state<Conflict[]>([])
   // A work item just made shows where it went for a moment (the prototype's flash).
   let reveal = $state<string | null>(null)
   let revealing: ReturnType<typeof setTimeout> | undefined
@@ -72,6 +88,7 @@
 
   /** Shows the change at once and sends it, or tells the person why it can't be made. */
   function change(op: Op): boolean {
+    if (ending) return false
     const refused = session === null ? 'not-loaded' : session.change(op)
     if (refused === null) return true
     toasts.show(REFUSALS[refused])
@@ -84,16 +101,52 @@
     revealing = setTimeout(() => (reveal = null), 1700)
   }
 
+  /** A choice was made in a notes conflict: the item's sheet opens, to see or merge the notes. */
+  function picked(id: string) {
+    close()
+    const t = snap?.tasks[id]
+    if (snap !== null && t !== undefined) go(itemHref(taskRef(snap, t)))
+  }
+
   setShellContext({ change, open })
 
-  // Another screen closes what was open over this one, and so does its project going.
-  const where = $derived(path.join('/'))
+  // Another address closes what was open over the screen, and so does its project going.
+  const where = $derived(`${path.join('/')}${search}`)
   $effect(() => {
     void where
     untrack(close)
   })
   $effect(() => {
-    if (overlay !== null && snap !== null && !(overlay.project in snap.projects)) untrack(close)
+    if (overlay?.kind === 'new-task' && snap !== null && !(overlay.project in snap.projects)) untrack(close)
+  })
+  $effect(() => {
+    if (overlay !== null || conflicts.length === 0) return
+    const [next, ...rest] = conflicts
+    untrack(() => {
+      conflicts = rest
+      open({ kind: 'notes-conflict', ...next! })
+    })
+  })
+
+  // A work item's sheet gives the keyboard back to what opened it, or else to the item's card or
+  // row: the link the browser didn't focus when it was clicked, or that the page has drawn again.
+  let sheetFrom: { element: Element | null; ref: string } | null = null
+  $effect.pre(() => {
+    const ref = snap !== null && task !== undefined ? taskRef(snap, task) : null
+    untrack(() => {
+      if (ref !== null) {
+        if (sheetFrom === null) sheetFrom = { element: document.activeElement, ref }
+        else sheetFrom.ref = ref
+      } else if (sheetFrom !== null) {
+        const from = sheetFrom
+        sheetFrom = null
+        void tick().then(() => {
+          const back = from.element
+          const usable = back instanceof HTMLElement && back.isConnected && back.closest('[inert]') === null
+          ;(usable ? back : document.querySelector<HTMLElement>(`main a[href="${itemHref(from.ref)}"]`))?.focus()
+        })
+      }
+    })
   })
 
   $effect(() => {
@@ -104,7 +157,13 @@
         snap = store.shown
         conn = store.conn
         retryAt = store.retryAt
-        for (const notice of store.takeNotices()) if (notice.type === 'refused') toasts.show(notice.message)
+        for (const notice of store.takeNotices()) {
+          if (notice.type === 'refused') toasts.show(notice.message)
+          else {
+            const { task, mine, theirs, theirsVersion } = notice
+            conflicts = [...conflicts, { task, mine, theirs, theirsVersion }]
+          }
+        }
         if (store.conn === 'signed-out' && !leaving) onSignedOut(true)
       })
       const started = new Session({ workspace: id, store })
@@ -116,6 +175,7 @@
       addEventListener('online', online)
       addEventListener('offline', offline)
       return () => {
+        ending = true
         removeEventListener('online', online)
         removeEventListener('offline', offline)
         started.stop()
@@ -141,11 +201,15 @@
     const here =
       snap === null
         ? null
-        : view.kind !== 'project'
-          ? titles[view.kind]
-          : project === undefined
+        : task !== undefined
+          ? `${taskRef(snap, task)} ${task.title}`
+          : lost
             ? titles['not-found']
-            : `${tabs[view.tab]}${project.name}`
+            : view.kind !== 'project'
+              ? titles[view.kind]
+              : project === undefined
+                ? titles['not-found']
+                : `${tabs[view.tab]}${project.name}`
     document.title = here === null ? name : `${here} · ${name}`
     return () => {
       document.title = 'OpenBoard Online'
@@ -177,17 +241,19 @@
   {conn}
   {view}
   project={project?.id ?? null}
-  inert={overlay !== null}
+  inert={covered}
   onSignOut={signOut}
 />
-<main class="main" inert={overlay !== null}>
+<main class="main" inert={covered}>
   <Banner {conn} loaded={snap !== null} {retryAt} />
   {#if snap === null}
     <div class="body"><div class="pad"><p class="note">Loading the workspace…</p></div></div>
+  {:else if lost}
+    <NotFound {slug} />
   {:else if view.kind === 'home'}
     <Home {snap} {today} hour={now.getHours()} {slug} />
   {:else if view.kind === 'assigned'}
-    <Assigned {snap} {today} {slug} />
+    <Assigned {snap} {today} />
   {:else if view.kind === 'pinned'}
     <Pinned {snap} {today} {slug} />
   {:else if view.kind === 'project' && project !== undefined}
@@ -196,13 +262,24 @@
     <NotFound {slug} />
   {/if}
 </main>
-{#if overlay !== null && snap !== null && snap.projects[overlay.project] !== undefined}
-  <NewTask
-    {snap}
-    project={snap.projects[overlay.project]!}
-    lane={overlay.lane}
-    {change}
-    onclose={close}
-    onmade={made}
-  />
+{#if snap === null}
+  <!-- Nothing opens over the page before it has loaded. -->
+{:else if overlay?.kind === 'new-task'}
+  {#if snap.projects[overlay.project] !== undefined}
+    <NewTask
+      {snap}
+      project={snap.projects[overlay.project]!}
+      lane={overlay.lane}
+      {change}
+      onclose={close}
+      onmade={made}
+    />
+  {/if}
+{:else if overlay?.kind === 'notes-conflict'}
+  {@const conflict = overlay}
+  <NotesConflict {snap} {conflict} {change} onpicked={() => picked(conflict.task)} onclose={close} />
+{:else if task !== undefined}
+  {#key task.id}
+    <TaskSheet {snap} {task} {live} {now} {change} onclose={closeItem} />
+  {/key}
 {/if}

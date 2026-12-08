@@ -58,7 +58,7 @@
   <section class="card2" aria-label={title}>
     <h3><Icon name={icon} /> {title} <span class="cnt">{list.length}</span></h3>
     {#each list.slice(0, 8) as task (task.id)}
-      <TaskRow {snap} {task} {today} {slug} />
+      <TaskRow {snap} {task} {today} />
     {:else}
       <div class="note">{empty}</div>
     {/each}

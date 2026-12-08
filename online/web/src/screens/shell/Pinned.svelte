@@ -18,7 +18,7 @@
   <div class="pad">
     {#each pins as p (p.pin.id)}
       {#if p.kind === 'task'}
-        <TaskRow {snap} task={p.task} {today} {slug} />
+        <TaskRow {snap} task={p.task} {today} />
       {:else}
         {@const key = snap.projects[p.module.project_id]?.key ?? ''}
         <a class="li" href={workspacePath(slug, ...pathOf({ kind: 'project', key, tab: 'labels' }))}>

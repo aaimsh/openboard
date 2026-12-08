@@ -211,6 +211,20 @@ describe('changes', () => {
     expect(shown.tasks[uid(12)]!.updated_at).toBe(new Date(T0).toISOString())
   })
 
+  it('show changed notes with the version the server will give them, so the next edit starts there', () => {
+    // A deliberate difference from ob-client, which kept the old version until the event came: an
+    // edit begun meanwhile started from it, and its save conflicted with the person's own.
+    const s = live(world(OWNER))
+    const t = uid(11)
+    expect(s.shown!.tasks[t]!.notes_version).toBe(0)
+    begun(s, { type: 'UpdateTask', id: t, patch: { notes: 'First', notes_version: 0 } })
+    expect(s.shown!.tasks[t]).toMatchObject({ notes: 'First', notes_version: 1 })
+    begun(s, { type: 'UpdateTask', id: t, patch: { notes: 'First', notes_version: 1 } })
+    expect(s.shown!.tasks[t]!.notes_version, 'the same text is no change, as on the server').toBe(1)
+    begun(s, { type: 'UpdateTask', id: t, patch: { title: 'Renamed' } })
+    expect(s.shown!.tasks[t]!.notes_version, 'other fields leave it').toBe(1)
+  })
+
   it('archive, restore and delete work items at once', () => {
     const snap = world(OWNER)
     snap.pins[uid(901)] = pin(901, WEB, 12, 'task', 'a')

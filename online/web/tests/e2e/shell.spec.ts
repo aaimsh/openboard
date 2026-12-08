@@ -120,10 +120,15 @@ test('Home shows the person’s work, what is overdue and due this week, and eac
   await progress.click()
   await expect(page).toHaveURL('/w/acme/p/HOMEC')
 
-  // A row leads to its project.
+  // A row opens its item over Home; closing it is Home again.
   await sidebar(page).getByRole('link', { name: 'Home', exact: true }).click()
   await card('Overdue').getByRole('link', { name: /Late invoice/ }).click()
-  await expect(page).toHaveURL('/w/acme/p/HOMEC')
+  await expect(page).toHaveURL('/w/acme?item=HOMEC-1')
+  await expect(page.getByRole('dialog', { name: 'HOMEC-1 Late invoice' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page).toHaveURL('/w/acme')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(card('Overdue').getByRole('link', { name: /Late invoice/ })).toBeFocused()
 
   // What someone else changes shows at once: the item is done, so it is no one's open work.
   await sidebar(page).getByRole('link', { name: /^Assigned to me/ }).click()

@@ -1,10 +1,9 @@
 <script lang="ts">
-  import { workspacePath } from '../lib/route'
   import { shortDate } from '../lib/shell'
   import { isOverdue, taskRef } from '../lib/state/query'
   import type { Snapshot } from '../lib/types/Snapshot'
   import type { TaskRecord } from '../lib/types/TaskRecord'
-  import { pathOf } from '../lib/view'
+  import { itemHref } from '../lib/view'
   import Avatar from './Avatar.svelte'
   import KindIcon from './KindIcon.svelte'
 
@@ -13,17 +12,16 @@
     task: TaskRecord
     /** Where this browser is, for what is overdue. */
     today: string
-    /** The workspace's address. */
-    slug: string
   }
 
-  let { snap, task, today, slug }: Props = $props()
+  let { snap, task, today }: Props = $props()
   const project = $derived(snap.projects[task.project_id])
   const assignee = $derived(task.assignee_id === null ? undefined : snap.people[task.assignee_id])
 </script>
 
-<!-- One work item as a row (the prototype's taskRow): type, id, title, project, due date, assignee. -->
-<a class="li" href={project && workspacePath(slug, ...pathOf({ kind: 'project', key: project.key, tab: 'board' }))}>
+<!-- One work item as a row (the prototype's taskRow): type, id, title, project, due date, assignee.
+     It opens the item over the screen it is on, once the server has numbered it. -->
+<a class="li" href={task.number > 0 ? itemHref(taskRef(snap, task)) : undefined}>
   <KindIcon kind={task.kind} />
   <span class="mono faint">{taskRef(snap, task)}</span>
   <span class="t" dir="auto">{task.title}</span>

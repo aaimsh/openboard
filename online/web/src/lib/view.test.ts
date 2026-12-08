@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { MEMBER, OWNER, SECRET, uid, WEB, world } from './state/fixtures'
-import { findProject, pathOf, viewOf, type Place } from './view'
+import { MEMBER, OWNER, SECRET, uid, VIEWER, WEB, world } from './state/fixtures'
+import { findProject, findTask, itemHref, itemOf, pathOf, viewOf, type Place } from './view'
 
 describe('a workspace’s addresses', () => {
   it('name its screens', () => {
@@ -44,5 +44,38 @@ describe('a workspace’s addresses', () => {
     expect(findProject(snap, 'wess')?.id).toBe(uid(WEB))
     // 'ß' is 'SS' in capitals, but no key has it.
     expect(findProject(snap, 'weß')).toBeUndefined()
+  })
+})
+
+describe('a work item’s address', () => {
+  it('opens it over the screen that is open', () => {
+    expect(itemOf('?item=WEB-12')).toBe('WEB-12')
+    expect(itemOf('?other=1&item=web-3')).toBe('web-3')
+    expect(itemOf('?item=%20WEB-2%20'), 'spaces around it are dropped').toBe('WEB-2')
+    for (const search of ['', '?', '?item=', '?item=%20', '?other=WEB-1']) {
+      expect(itemOf(search), search).toBeNull()
+    }
+    expect(itemHref('WEB-12')).toBe('?item=WEB-12')
+    expect(itemOf(itemHref('WEB-12'))).toBe('WEB-12')
+  })
+
+  it('finds the item by its project’s key and number, in any case, archived too', () => {
+    const snap = world(OWNER)
+    expect(findTask(snap, 'WEB-2')?.id).toBe(uid(12))
+    expect(findTask(snap, 'web-2')?.id).toBe(uid(12))
+    expect(findTask(snap, 'SEC-1')?.id).toBe(uid(21))
+    snap.tasks[uid(12)]!.archived_at = '2026-12-05T09:00:00Z'
+    expect(findTask(snap, 'WEB-2')?.id, 'an archived item still opens').toBe(uid(12))
+  })
+
+  it('finds nothing the person can’t see, nothing that isn’t there, and nothing that isn’t an id', () => {
+    expect(findTask(world(MEMBER), 'SEC-1'), 'a private project the member is not in').toBeUndefined()
+    expect(findTask(world(VIEWER), 'WEB-1')?.id, 'a viewer sees the item').toBe(uid(11))
+    for (const ref of ['WEB-9', 'NOPE-1', 'WEB-0', 'WEB', 'WEB-', '-2', 'WEB-2x', '12']) {
+      expect(findTask(world(OWNER), ref), ref).toBeUndefined()
+    }
+    const snap = world(OWNER)
+    snap.tasks[uid(12)]!.number = 0
+    expect(findTask(snap, 'WEB-0'), 'an item the server hasn’t numbered yet has no address').toBeUndefined()
   })
 })
