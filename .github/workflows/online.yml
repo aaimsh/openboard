@@ -1,5 +1,5 @@
-# OpenBoard Online (online/): the server against Postgres 16, and the desktop client on Linux,
-# macOS and Windows. Runs only when online/ or this file changes; ci.yml covers the Mac app's core.
+# OpenBoard Online (online/): the server and `ob` against Postgres 16, Docker Compose, and try.sh
+# on a Mac. Runs only when online/ or this file changes; ci.yml covers the Mac app's core.
 name: Online
 
 on:
@@ -43,81 +43,9 @@ jobs:
       - name: Formatting
         run: cargo fmt --all --check
       - name: Lints
-        run: cargo clippy --locked --workspace --exclude ob-app --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Tests
-        run: cargo test --locked --workspace --exclude ob-app
-      - name: User text goes through the wrappers
-        run: scripts/check-text-wrappers.sh
-
-  app:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: online
-          key: app
-      - name: GPUI system packages
-        if: runner.os == 'Linux'
-        run: scripts/gpui-deps.sh
-      - name: Lints
-        shell: bash
-        run: cargo clippy --locked -p ob-app --all-targets -- -D warnings
-      - name: Logic and text-system tests
-        shell: bash
-        run: cargo test --locked --no-fail-fast -p ob-app
-      - name: Render tests (screenshots)
-        shell: bash
-        env:
-          OB_RTL_SHOTS: ${{ github.workspace }}/online/target/rtl-shots
-        run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run -a cargo test --locked -p ob-app --test rtl_shots --test screen_shots -- --ignored --test-threads=1
-          else
-            cargo test --locked -p ob-app --test rtl_shots --test screen_shots -- --ignored --test-threads=1
-          fi
-      - name: Build the Arabic lab app
-        shell: bash
-        run: cargo build --locked -p ob-app --example rtl_lab --release
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: rtl-${{ runner.os }}
-          path: |
-            online/target/rtl-shots
-            online/target/release/examples/rtl_lab
-            online/target/release/examples/rtl_lab.exe
-          if-no-files-found: ignore
-
-  # The guest flow end to end (crates/ob-app/tests/guest_flow.rs): two app windows, the owner's and
-  # a guest's, against the real server and Postgres.
-  e2e:
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
-    env:
-      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
-    steps:
-      - uses: actions/checkout@v5
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: online
-          key: e2e
-      - name: GPUI system packages
-        run: scripts/gpui-deps.sh
-      - name: The guest flow through two app windows
-        run: cargo test --locked -p ob-app --test guest_flow -- --ignored
+        run: cargo test --locked --workspace
 
   # Docker Compose end to end (scripts/compose-check.sh): the server image builds and runs without
   # privileges, setup through the API, `ob` in the image with an API token, a backup made, the
@@ -129,9 +57,9 @@ jobs:
       - name: Compose, backups and restore
         run: scripts/compose-check.sh
 
-  # scripts/try.sh on a Mac, as someone trying the app runs it: Postgres 16 from Homebrew, a build
-  # with the Command Line Tools only (no Xcode), the demo workspace, the app opened, then the API
-  # as the demo people, a restart that keeps the data, and a reset.
+  # scripts/try.sh on a Mac, as someone trying it runs it: Postgres 16 from Homebrew, a build with
+  # the Command Line Tools only (no Xcode), the demo workspace, then the API as the demo people, a
+  # restart that keeps the data, and a reset.
   try:
     runs-on: macos-latest
     env:
@@ -152,13 +80,6 @@ jobs:
           fi
           xcode-select -p; xcrun --show-sdk-path
           scripts/try.sh
-      - name: The app stays open
-        run: |
-          sleep 20
-          ps -p "$(cat "$OB_TRY_DIR/app-maya/app.pid")" -o args= | grep openboard-online
-          if grep -i panic "$OB_TRY_DIR"/app-maya.log; then exit 1; fi
-          mkdir -p "$OUT"
-          screencapture -x "$OUT/screen.png" || echo "no screenshot"
       - name: The demo people see what the prototype shows them
         run: |
           api=http://127.0.0.1:8787/api/v1
@@ -212,9 +133,10 @@ jobs:
         run: |
           scripts/try.sh stop
           if curl -fs http://127.0.0.1:8787/readyz; then exit 1; fi
-          OB_TRY_SKIP_BUILD=1 OB_TRY_NO_APP=1 scripts/try.sh | tee "$OB_TRY_DIR/again.txt"
+          OB_TRY_SKIP_BUILD=1 scripts/try.sh | tee "$OB_TRY_DIR/again.txt"
           grep -q "Filling" "$OB_TRY_DIR/again.txt" && exit 1
           grep -q "maya@acme.test" "$OB_TRY_DIR/again.txt"
+          mkdir -p "$OUT"
           cp "$OB_TRY_DIR"/*.log "$OB_TRY_DIR"/*.txt "$OUT/"
           scripts/try.sh reset
           test ! -e "$OB_TRY_DIR"

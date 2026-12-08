@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# Try OpenBoard Online on this computer: starts a Postgres 16 and the server of its own, fills them
-# with the requirements prototype's demo workspace (Acme Studio: seven people, five projects), and
-# opens the desktop app at its sign-in screen.
+# Try OpenBoard Online on this computer: starts a Postgres 16 and the server of its own and fills
+# them with the requirements prototype's demo workspace (Acme Studio: seven people, five projects).
+# The desktop app was removed on 2026-12-08; the web app that replaces it comes next, and this
+# script will open it in your browser. Until then it starts the server for `ob` and its MCP server.
 #
-#   online/scripts/try.sh              build, start, fill, and open the app as Maya (the owner)
-#   online/scripts/try.sh open EMAIL   open another window as someone else, e.g. lina@acme.test
+#   online/scripts/try.sh              build, start and fill; prints the address and who can sign in
 #   online/scripts/try.sh people       list who can sign in
-#   online/scripts/try.sh stop         close those windows, stop the server and the database
+#   online/scripts/try.sh stop         stop the server and the database
 #   online/scripts/try.sh reset        stop, then delete the demo data (the next start makes it anew)
 #
 # Needs Postgres 16 (on a Mac: brew install postgresql@16) and Rust (rustup). The first start
-# builds the server and the app, which takes several minutes. Nothing is installed: data and logs
-# stay in ~/.openboard-online-try. Everything listens on 127.0.0.1 only.
+# builds the server, which takes a few minutes. Nothing is installed: data and logs stay in
+# ~/.openboard-online-try. Everything listens on 127.0.0.1 only.
 #
 # Settings: OB_TRY_DIR (data folder), OB_TRY_PORT (server, 8787), OB_TRY_PG_PORT (database, 55433),
-# PGBIN (Postgres programs), OB_TRY_NO_APP=1 (server only), OB_TRY_SKIP_BUILD=1, OB_TRY_EMPTY=1
-# (no demo data: set the server up yourself in the app with the setup token it prints).
+# PGBIN (Postgres programs), OB_TRY_SKIP_BUILD=1, OB_TRY_EMPTY=1 (no demo data: the server prints
+# a setup token to set it up with).
 set -euo pipefail
 
 ONLINE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -126,19 +126,15 @@ start_postgres() {
 build() {
   [ "${OB_TRY_SKIP_BUILD:-}" = 1 ] && return 0
   use_rust || die "Rust is needed: install rustup (https://rustup.rs, or brew install rustup)."
-  say "Building (the first time takes several minutes)..."
+  say "Building (the first time takes a few minutes)..."
   # online/rust-toolchain.toml names the Rust version; rustup fetches it the first time.
   if ! (cd "$ONLINE" && cargo --version >/dev/null 2>&1); then
     (cd "$ONLINE" && rustup toolchain install) ||
       die "Couldn't install the Rust version online/rust-toolchain.toml names."
   fi
-  # `ob` too: the app's API token dialog shows where it is (beside the app).
-  local what=(--bin ob-server --example demo --bin ob) packages=(-p ob-server -p ob-sdk -p ob-cli)
-  if [ "${OB_TRY_NO_APP:-}" != 1 ]; then
-    what+=(--bin openboard-online)
-    packages+=(-p ob-app)
-  fi
-  (cd "$ONLINE" && cargo build --locked --profile try "${packages[@]}" --features ob-sdk/demo "${what[@]}")
+  # `ob` too: agents use it with an API token.
+  (cd "$ONLINE" && cargo build --locked --profile try -p ob-server -p ob-sdk -p ob-cli --features ob-sdk/demo \
+    --bin ob-server --example demo --bin ob)
 }
 
 # --- Server ---
@@ -199,7 +195,7 @@ fill() {
     return 0
   fi
   if [ "${OB_TRY_EMPTY:-}" = 1 ]; then
-    say "The server is empty. In the app, choose to set up a new server with this setup token:"
+    say "The server is empty. Set it up with this setup token:"
     say "  $(setup_token)"
     return 0
   fi
@@ -219,68 +215,7 @@ people() {
   fi
 }
 
-# --- App ---
-
-open_app() {
-  local email="$1" name dir
-  [ "${OB_TRY_NO_APP:-}" = 1 ] && return 0
-  [ -x "$BIN/openboard-online" ] || die "The app isn't built yet: run $0 first."
-  # A first name will do: "lina" is lina@acme.test.
-  case "$email" in
-    *@*) ;;
-    *)
-      email="$(awk -v n="$1@" '{ for (i = 1; i <= NF; i++) if (index($i, n) == 1) { print $i; exit } }' \
-        "$DIR/people.txt" 2>/dev/null)"
-      [ -n "$email" ] || die "No one called $1 in the demo; $0 people lists them."
-      ;;
-  esac
-  name="$(printf '%s' "${email%%@*}" | tr -c 'A-Za-z0-9._-' '_')"
-  dir="$DIR/app-$name"
-  if alive "$(cat "$dir/app.pid" 2>/dev/null)" openboard-online; then
-    say "The app for $email is already open."
-    return 0
-  fi
-  mkdir -p "$dir"
-  # The sign-in screen starts with this server and email; after signing in the app remembers the
-  # session here, apart from each other person's.
-  if [ ! -f "$dir/session.json" ]; then
-    (umask 077 && printf '{"server":"%s","email":"%s"}\n' "$SERVER" "$email" >"$dir/session.json")
-  fi
-  OB_APP_DIR="$dir" nohup "$BIN/openboard-online" >>"$DIR/app-$name.log" 2>&1 &
-  echo $! >"$dir/app.pid"
-  if grep -q '"token": *"' "$dir/session.json" 2>/dev/null; then
-    say "Opened the app for $email, still signed in."
-  elif grep -qF -- " $email " "$DIR/people.txt" 2>/dev/null; then
-    say "Opened the app for $email (password: openboard-demo)."
-  else
-    # Someone new, such as a guest to invite: they join with a link someone gives them.
-    say "Opened the app for $email: join with an invite link (I have an invite or reset link)."
-  fi
-}
-
-# Closes this script's app windows. With "rebuilt", only those opened before the app was last
-# built. Prints the email of each window it closed.
-close_windows() {
-  local f pid dir
-  for f in "$DIR"/app-*/app.pid; do
-    [ -f "$f" ] || continue
-    pid="$(cat "$f")"
-    if ! alive "$pid" openboard-online; then
-      rm -f "$f"
-      continue
-    fi
-    [ "${1:-}" = rebuilt ] && [ ! "$BIN/openboard-online" -nt "$f" ] && continue
-    kill "$pid" 2>/dev/null || true
-    for _ in $(seq 1 40); do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
-    rm -f "$f"
-    dir="$(dirname "$f")"
-    sed -n 's/.*"email": *"\([^"]*\)".*/\1/p' "$dir/session.json" 2>/dev/null || true
-  done
-  return 0
-}
-
 stop_all() {
-  close_windows >/dev/null
   stop_server
   if [ -f "$PGDATA/PG_VERSION" ] && find_postgres && pg_running; then
     "$PG/pg_ctl" -D "$PGDATA" -m fast -w stop >/dev/null
@@ -299,20 +234,8 @@ case "${1:-start}" in
     say ""
     people
     say ""
-    # Windows from before a rebuild open again on the new build, still signed in.
-    reopen="$(close_windows rebuilt)"
-    open_app maya@acme.test
-    for email in $reopen; do
-      [ "$email" = maya@acme.test ] || open_app "$email"
-    done
-    say "A second window as someone else: $0 open lina"
+    say "The server is at $SERVER (the web app comes next)."
     say "When you're done: $0 stop"
-    ;;
-  open)
-    [ -n "${2:-}" ] || die "usage: $0 open EMAIL (or a first name, such as lina)"
-    server_pid >/dev/null || die "The server isn't running: run $0 first."
-    bin_dir
-    open_app "$2"
     ;;
   people) people ;;
   stop) stop_all ;;
@@ -324,5 +247,5 @@ case "${1:-start}" in
       say "Deleted $DIR. The next start makes the demo workspace again."
     fi
     ;;
-  *) die "usage: $0 [start | open EMAIL | people | stop | reset]" ;;
+  *) die "usage: $0 [start | people | stop | reset]" ;;
 esac

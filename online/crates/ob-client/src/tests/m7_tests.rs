@@ -1,7 +1,5 @@
-//! M7 in the client: the API token calls, knowing when everything typed has reached the server
-//! (Quit, Sign Out and closing the window wait for it), and where this app's `ob` is.
-use std::path::{Path, PathBuf};
-
+//! M7 in the client: the API token calls, and knowing when everything typed has reached the
+//! server (leaving waits for it).
 use chrono::Duration;
 use ob_sdk::SdkError;
 use ob_shared::model::TokenScope;
@@ -10,7 +8,6 @@ use serde_json::json;
 use super::*;
 use crate::calls::Call;
 use crate::ops::{Op, TaskPatch};
-use crate::place::{System, ob_beside, ob_word};
 use crate::store::{Cmd, Conn, Store, Update};
 
 fn live(snap: ob_shared::records::Snapshot) -> Store {
@@ -129,62 +126,4 @@ fn a_page_left_offline_is_edited_again_when_the_person_stays_its_typed_text_kept
     let e = s.doc_editing(doc).expect("edited");
     assert_eq!((e.text.as_str(), e.dirty()), ("Offline words", true));
     assert!(!s.start_editing(uid(ONBOARDING), t0()), "a page not being edited isn't taken up offline");
-}
-
-/// A file at `path`, with its folders.
-fn touch(path: &Path) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, b"").unwrap();
-}
-
-#[test]
-fn the_apps_ob_is_in_the_bundles_helpers_on_a_mac_and_beside_the_app_elsewhere() {
-    assert_eq!(
-        ob_beside(Path::new("/Applications/OpenBoard Online.app/Contents/MacOS/OpenBoard Online"), System::Mac),
-        PathBuf::from("/Applications/OpenBoard Online.app/Contents/Helpers/ob")
-    );
-    // Run from a build folder (try.sh), not a bundle.
-    assert_eq!(
-        ob_beside(Path::new("/Users/lina/openboard/online/target/try/openboard-online"), System::Mac),
-        PathBuf::from("/Users/lina/openboard/online/target/try/ob")
-    );
-    assert_eq!(
-        ob_beside(Path::new("C:/Users/lina/AppData/Local/OpenBoard Online/OpenBoard Online.exe"), System::Windows),
-        PathBuf::from("C:/Users/lina/AppData/Local/OpenBoard Online/ob.exe")
-    );
-    assert_eq!(
-        ob_beside(Path::new("/opt/openboard-online/openboard-online"), System::Other),
-        PathBuf::from("/opt/openboard-online/ob")
-    );
-}
-
-#[test]
-fn ob_is_typed_by_name_when_the_path_finds_this_one_else_by_its_whole_path_quoted() {
-    let root = std::env::temp_dir().join(format!("ob-word-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let app = root.join("OpenBoard Online.app/Contents/Helpers");
-    let ours = app.join("ob");
-    touch(&ours);
-    let other = root.join("bin/ob");
-    touch(&other);
-    let path = |dirs: &[&Path]| Some(std::env::join_paths(dirs).unwrap());
-    let quoted = format!("'{}'", ours.display());
-
-    assert_eq!(ob_word(&ours, path(&[Path::new("/nowhere"), &app]).as_deref(), System::Mac), "ob");
-    // Another `ob` comes first: typing `ob` would run that one.
-    assert_eq!(ob_word(&ours, path(&[&root.join("bin"), &app]).as_deref(), System::Mac), quoted);
-    assert_eq!(ob_word(&ours, None, System::Mac), quoted, "no PATH");
-    assert_eq!(ob_word(&ours, path(&[Path::new("/nowhere")]).as_deref(), System::Other), quoted);
-    // No space, nothing to quote.
-    assert_eq!(ob_word(&other, None, System::Other), other.display().to_string());
-    // An apostrophe in a quoted path is closed, escaped and reopened, as sh needs.
-    let odd = root.join("Lina's apps/ob");
-    touch(&odd);
-    assert_eq!(ob_word(&odd, None, System::Mac), format!("'{}/Lina'\\''s apps/ob'", root.display()));
-    // Windows: double quotes, which cmd and PowerShell both take around a path.
-    let win = root.join("Open Board/ob.exe");
-    touch(&win);
-    assert_eq!(ob_word(&win, None, System::Windows), format!("\"{}\"", win.display()));
-    assert_eq!(ob_word(&win, path(&[&root.join("Open Board")]).as_deref(), System::Windows), "ob");
-    let _ = std::fs::remove_dir_all(&root);
 }

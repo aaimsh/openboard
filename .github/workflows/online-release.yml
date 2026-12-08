@@ -1,8 +1,8 @@
 # OpenBoard Online releases. On a tag online-v<version> (the version in online/Cargo.toml): the
-# Online checks first, then the macOS and Windows packages, `ob` alone for macOS, Windows and Linux,
-# the server image on GitHub's container registry, and a GitHub release with the files.
+# Online checks first, then `ob` for macOS, Windows and Linux, the server image on GitHub's
+# container registry, and a GitHub release with the files. The web app comes with the server.
 #
-# Run by hand, or when the packaging changes, it builds and checks every package and keeps the
+# Run by hand, or when the release files change, it builds and checks everything and keeps the
 # files as the run's artifacts: no image is pushed and no release is made.
 name: Online release
 
@@ -12,14 +12,10 @@ on:
     tags: ["online-v*"]
     branches: ["**"]
     paths:
-      - "online/packaging/**"
-      - "online/crates/ob-app/build.rs"
       - "online/deploy/Dockerfile"
       - ".github/workflows/online-release.yml"
   pull_request:
     paths:
-      - "online/packaging/**"
-      - "online/crates/ob-app/build.rs"
       - "online/deploy/Dockerfile"
       - ".github/workflows/online-release.yml"
   workflow_dispatch:
@@ -62,37 +58,51 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/online-v')
     uses: ./.github/workflows/online.yml
 
-  macos:
+  # `ob` alone for macOS 12 or newer: Apple silicon and Intel in one file, signed ad hoc.
+  ob-macos:
     needs: [version, checks]
     if: ${{ !cancelled() && needs.version.result == 'success' && (needs.checks.result == 'success' || needs.checks.result == 'skipped') }}
     runs-on: macos-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+      CARGO_PROFILE_RELEASE_STRIP: symbols
     steps:
       - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: online
-          key: package-macos
-      - name: The app, its DMG and ob
-        run: packaging/macos/package.sh
-      - name: Installed and opened as a person would
-        env:
-          SHOTS: ${{ github.workspace }}/online/target/package-shots
-        run: packaging/macos/check.sh
+          key: package-ob-macos
+      - name: ob for both kinds of Mac
+        run: |
+          toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$toolchain" --profile minimal
+          rustup target add --toolchain "$toolchain" aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --locked --release -p ob-cli --bin ob --target aarch64-apple-darwin --target x86_64-apple-darwin
+          mkdir -p target/package/macos
+          ob=target/package/macos/ob
+          lipo -create -output "$ob" target/aarch64-apple-darwin/release/ob target/x86_64-apple-darwin/release/ob
+          lipo "$ob" -verify_arch arm64 x86_64
+          for arch in arm64 x86_64; do
+            minos=$(otool -arch "$arch" -l "$ob" | awk '/LC_BUILD_VERSION/{b=1} b && $1=="minos"{print $2; exit}')
+            [ "$minos" = 12.0 ] || { echo "::error::ob ($arch) needs macOS ${minos:-?}, not 12.0"; exit 1; }
+          done
+          codesign --force --sign - --identifier online.openboard.ob "$ob"
+          codesign --verify --strict "$ob"
+          [ "$("$ob" --version)" = "ob $VERSION" ]
+          "$ob" help > help.txt
+          grep -q "OpenBoard Online" help.txt
+          COPYFILE_DISABLE=1 tar -czf "target/package/ob-$VERSION-macos.tar.gz" -C target/package/macos ob
+          tar -tzf "target/package/ob-$VERSION-macos.tar.gz" > list.txt
+          [ "$(cat list.txt)" = ob ]
       - uses: actions/upload-artifact@v4
         with:
-          name: online-macos
-          path: |
-            online/target/package/*.dmg
-            online/target/package/*.tar.gz
+          name: online-ob-macos
+          path: online/target/package/*.tar.gz
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: shots-macos
-          path: online/target/package-shots
-          if-no-files-found: ignore
 
-  windows:
+  # `ob` alone for Windows 10 or 11 (x64).
+  ob-windows:
     needs: [version, checks]
     if: ${{ !cancelled() && needs.version.result == 'success' && (needs.checks.result == 'success' || needs.checks.result == 'skipped') }}
     runs-on: windows-latest
@@ -100,33 +110,36 @@ jobs:
       run:
         shell: pwsh
         working-directory: online
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      CARGO_PROFILE_RELEASE_STRIP: symbols
     steps:
       - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: online
-          key: package-windows
-      - name: Inno Setup
-        run: choco install innosetup --no-progress -y
-      - name: The installer, the zip and ob
-        run: ./packaging/windows/package.ps1
-      - name: Installed, opened and uninstalled as a person would
-        env:
-          SHOTS: ${{ github.workspace }}\online\target\package-shots
-        run: ./packaging/windows/check.ps1
+          key: package-ob-windows
+      - name: ob
+        run: |
+          cargo build --locked --release -p ob-cli --bin ob
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $said = & ./target/release/ob.exe --version
+          if ($said -ne "ob $env:VERSION") { throw "ob --version says '$said'" }
+          $help = (& ./target/release/ob.exe help) -join "`n"
+          if (-not $help.Contains("OpenBoard Online")) { throw "ob help doesn't name OpenBoard Online" }
+          New-Item -ItemType Directory -Force -Path target/package | Out-Null
+          $zip = "target/package/ob-$env:VERSION-windows.zip"
+          Compress-Archive -Path target/release/ob.exe -DestinationPath $zip -Force
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $opened = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip))
+          $names = ($opened.Entries | ForEach-Object { $_.FullName }) -join ","
+          $opened.Dispose()
+          if ($names -ne "ob.exe") { throw "the zip holds '$names'" }
       - uses: actions/upload-artifact@v4
         with:
-          name: online-windows
-          path: |
-            online/target/package/*.exe
-            online/target/package/*.zip
+          name: online-ob-windows
+          path: online/target/package/*.zip
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: shots-windows
-          path: online/target/package-shots
-          if-no-files-found: ignore
 
   # `ob` alone for Linux, built on Ubuntu 22.04 so it runs on glibc 2.35 or newer.
   ob-linux:
@@ -233,7 +246,7 @@ jobs:
         working-directory: .
 
   release:
-    needs: [version, macos, windows, ob-linux, image-tags]
+    needs: [version, ob-macos, ob-windows, ob-linux, image-tags]
     if: startsWith(github.ref, 'refs/tags/online-v')
     runs-on: ubuntu-latest
     permissions:
@@ -258,10 +271,8 @@ jobs:
           cat > notes.md <<EOF
           OpenBoard Online $VERSION.
 
-          - **macOS** 12 or newer, Apple silicon and Intel: \`OpenBoard-Online-$VERSION-macOS.dmg\`. Signed ad hoc, not notarized: the first time, macOS won't open it; choose Open Anyway in System Settings > Privacy & Security.
-          - **Windows** 10 or 11, x64: \`OpenBoard-Online-$VERSION-Windows-Setup.exe\` installs it for you, no administrator needed, with \`ob\` on your PATH; or take the zip. Not signed: if SmartScreen stops it, choose More info > Run anyway.
-          - **\`ob\` alone**, for agents and scripts: \`ob-$VERSION-macos.tar.gz\`, \`ob-$VERSION-windows.zip\`, \`ob-$VERSION-linux-x86_64.tar.gz\`, \`ob-$VERSION-linux-aarch64.tar.gz\`.
-          - **Server**: \`$image:$VERSION\` (or \`latest\`), for amd64 and arm64. See online/docs/self-hosting.md.
+          - **Server**, with the web app: \`$image:$VERSION\` (or \`latest\`), for amd64 and arm64. Run it with Docker Compose (online/docs/self-hosting.md), then open its address in a browser.
+          - **\`ob\`**, for agents and scripts: \`ob-$VERSION-macos.tar.gz\` (macOS 12 or newer, Apple silicon and Intel), \`ob-$VERSION-windows.zip\` (Windows 10 or 11, x64), \`ob-$VERSION-linux-x86_64.tar.gz\` and \`ob-$VERSION-linux-aarch64.tar.gz\` (glibc 2.35 or newer).
 
           SHA256SUMS.txt has each file's checksum.
           EOF

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Puts a backup back, replacing everything the database holds now:
 #   ./restore.sh backups/openboard-2026-12-06-030000.dump
-# The server stops, the database is made again from the file, and the server starts; the apps
+# The server stops, the database is made again from the file, and the server starts; open pages
 # reconnect on their own. Make a backup first (./backup.sh) if what is there now matters.
 set -eu
 cd "$(dirname "$0")"

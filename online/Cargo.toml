@@ -1,8 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ob-shared", "crates/ob-server", "crates/ob-sdk", "crates/ob-client", "crates/ob-app", "crates/ob-cli", "vendor/gpui-bidi"]
-# The server, SDK and command build without the GUI system packages.
-default-members = ["crates/ob-shared", "crates/ob-server", "crates/ob-sdk", "crates/ob-client", "crates/ob-cli"]
+members = ["crates/ob-shared", "crates/ob-server", "crates/ob-sdk", "crates/ob-client", "crates/ob-cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -36,10 +34,8 @@ argon2 = "0.6.0"
 sha2 = "0.10"
 rand = "0.9"
 base64 = "0.22"
-unicode-bidi = "0.3.18"
 unicode-normalization = "0.1"
 emojis = "0.9.1"
-pulldown-cmark = { version = "0.13.6", default-features = false }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
@@ -55,10 +51,3 @@ lto = "thin"
 inherits = "release"
 codegen-units = 16
 lto = false
-
-# gpui-bidi 0.1.2 (MIT) with OpenBoard's patches; see vendor/README.md.
-[patch.crates-io]
-gpui-bidi = { path = "vendor/gpui-bidi" }
-gpui-base = { path = "vendor/gpui-base" }
-gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
-gpui-pre-apple = { path = "vendor/gpui-pre-apple" }

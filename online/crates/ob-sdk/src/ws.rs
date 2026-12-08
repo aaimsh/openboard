@@ -1,5 +1,5 @@
 //! The WebSocket side: one live connection to a workspace. Reconnecting with backoff is the
-//! caller's loop (see `ob-app`'s transport); this type is one connection.
+//! caller's loop; this type is one connection.
 use futures_util::{SinkExt, StreamExt};
 use ob_shared::wire::{ClientFrame, ServerFrame};
 use tokio::net::TcpStream;

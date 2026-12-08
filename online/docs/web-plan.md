@@ -1,0 +1,127 @@
+# OpenBoard Online on the web: stack and plan
+
+Date: 2026-12-08. A proposal: nothing has been rewritten yet.
+
+You asked to drop the desktop app and make a web version, with performance first and the stack
+chosen on merit. The server, its rules and its tests stay; the app becomes a web page that the
+same Rust server sends.
+
+## The stack
+
+- **Svelte 5 with TypeScript**, built by Vite into plain static files. Svelte compiles each
+  component into direct DOM updates: when a work item, a message or a page changes, only the
+  nodes that show it are touched, with no virtual DOM to compare.
+- **Served by the Rust server itself**, from the same address as the API: no Node.js in
+  production, still one server and one Docker image. Files are named by their content, so a
+  browser keeps them for a year and only downloads what changed in a release, and they are
+  sent compressed (brotli).
+- **The board's dragging is our own**, with pointer events and a live card that glides into its
+  slot, as the Mac app learned: the browser's built-in drag and drop drops its picture on release,
+  which reads as a jump.
+- **Long lists** (a channel's messages, a big board, search results) draw only the rows on screen,
+  with [virtua](https://github.com/inokawa/virtua) (about 3 KB; chat-style scrolling from the
+  bottom).
+- **The page editor is [CodeMirror 6](https://codemirror.net)**, loaded only when a page is
+  opened: it stays fast on very long documents, handles input methods, and reads each line's
+  direction on its own, so Arabic and English lines sit together correctly.
+- **Markdown** for notes, chat and pages: [markdown-it](https://github.com/markdown-it/markdown-it)
+  with raw HTML turned off, plus our chips for people, work items and pages.
+- **The look is the prototype's**: it is already HTML and CSS, so its styles move over almost as
+  they are, split per component (Svelte scopes each component's CSS), with CSS logical properties
+  so layouts mirror correctly around Arabic text.
+- **Types come from Rust**: the TypeScript types for the API are generated from the server's own
+  Rust types ([ts-rs](https://github.com/Aleph-Alpha/ts-rs)), and CI fails if they drift.
+- **Tests**: Vitest for the client's store and rules (the Rust client's tests ported as the spec,
+  as `ob` ported the Mac app's), and Playwright for end-to-end runs and screenshots in Chromium,
+  Firefox and WebKit (Safari's engine).
+
+## Why this one
+
+| | Svelte 5 | SolidJS 2 | Rust in the browser (Leptos) | React 19 | Pages from the server (htmx) |
+|---|---|---|---|---|---|
+| Download before app code | a few KB to about 15 KB | a few KB | WebAssembly: several times larger than the JS options | about 60 KB | about 15 KB |
+| Speed of updates | close to hand-written JS | close to hand-written JS, a little ahead | close, but every DOM change crosses from WebAssembly to JS | slower: compares a virtual DOM | each click waits for the server |
+| Live chat, board, typing | only the changed nodes update | only the changed nodes update | only the changed nodes update | re-renders components | needs a server round trip per change; no instant (optimistic) changes |
+| Arabic | the browser's own shaping and direction | same | same | same | same |
+| Maturity | stable since October 2024 (5.57 in September 2026) | 2.0 came out on 19 November 2026; its libraries are still catching up | before 1.0 | very mature | mature |
+| Reuses our Rust client code | no: ported, types generated | no: ported, types generated | yes | no | partly |
+
+Svelte 5 gives near the best speed with small downloads and two years of stable releases. Solid 2
+would be a little smaller and faster, but it is three weeks old and few of its libraries support
+it yet. Leptos would reuse our Rust client code but makes the first visit download much more and
+builds much slower. React is the common choice and the heaviest. Server-rendered pages can't keep
+a board, a chat and an editor live and instant. Vue's new mode without a virtual DOM (Vapor) is
+still a release candidate.
+
+What decides speed in practice is mostly outside the framework, and the plan covers it: send
+little (the editor and chat code load on first use), draw only what is on screen, keep the
+workspace in memory and patch it from the live connection, and never wait for the server to show
+a change (changes appear at once and settle when the server answers, as in the desktop app).
+
+## What carries over
+
+- **The server, unchanged in its rules**: every API, access rule, event, import, API token, the
+  setup token, Docker Compose, backups, HTTPS through Caddy, and its tests (373 with `ob`'s).
+  Added for browsers: sign-in with a cookie that scripts can't read, checks that refuse requests
+  from other sites, and serving the web app's files.
+- **`ob` and its MCP server**, as they are. The token dialog shows `ob login <your server>` and
+  where to download `ob`; releases keep `ob` for Mac, Windows and Linux.
+- **The Rust types and rules** (`ob-shared`), the Rust client (`ob-sdk`, used by `ob`, the demo
+  and the tests), the demo workspace and `try.sh` (which will open the browser).
+- **Every product decision** from M2 to M7: the screens, defaults and differences in the reports.
+  The features the Mac app inspired (list view, Overview, pins, themes, icons, settings, import)
+  come to the web too, since the server keeps them.
+
+## What goes
+
+- **The desktop app** (`crates/ob-app`, built on GPUI), its vendored GPUI patches for Arabic, the
+  Arabic lab app, its 222 tests and 48 screenshot tests (redone in Playwright), and the Mac and
+  Windows app packages (DMG, installer, app icon files) with their release jobs.
+- **Desktop-only behavior**: the menu bar (the app gets its own menus in the page, and Cmd-K),
+  waiting on Quit (a tab asks before closing with unsaved typing, and sends it as it closes), the
+  Dock icon and window tint.
+
+## What changes for people
+
+- **Open a link instead of installing**: `https://board.example.com`. Chrome and Edge can also
+  install it as its own window, and Safari can add it to the Dock.
+- **Shortcuts**: the browser keeps Cmd-N, Cmd-T, Cmd-W, Cmd-Q, Cmd-1 to 9 and several Cmd-Option
+  keys (Cmd-Option-U shows the page source in Chrome). So the web app uses Cmd-K for everything
+  plus single keys when you aren't typing (for example C for a new work item, / to search), and
+  every action stays in a menu.
+- **Arabic** in titles, notes, chat and pages takes its direction paragraph by paragraph, as in
+  the desktop app; the browser draws harakat and mixed text itself.
+
+## Speed targets, checked in CI
+
+- First load, from sign-in to the board: at most 100 KB of JavaScript and 25 KB of CSS,
+  compressed. The editor and chat load when first opened.
+- A change made by someone else shows within 50 ms of reaching the browser.
+- A board with 1,000 work items draws in under 150 ms, and dragging keeps the display's frame rate.
+- A channel with 10,000 messages scrolls smoothly.
+
+Playwright measures these on the demo workspace and on a generated large one; a build that misses
+one fails.
+
+## Milestones
+
+| | What | Like |
+|---|---|---|
+| W0 | The desktop app removed; the server serves the web app and signs browsers in with a cookie; the web project, generated types, tests and speed checks in CI | |
+| W1 | Sign in, join, setup and reset links; sidebar; Kanban board with dragging; work item details; new work item; labels and modules; filters; search and Cmd-K; Home; archive; live updates; Arabic | M2 |
+| W2 | Members, invites, roles, access, assignees, Assigned to me | M3 |
+| W3 | Chat: channels, direct messages, Markdown, unread and mentions, presence, search | M4 |
+| W4 | Docs: page tree, editor with autosave, one editor at a time, live view, history, conflicts | M5 |
+| W5 | List view, Overview, pins, themes and icons, settings, manage projects, import | M6 |
+| W6 | API tokens, safe closing, installable app, `try.sh`, self-hosting guide, release; report | M7 |
+
+Each milestone ends with a report, as before: a test first for every rule, the hand run, and what
+couldn't be checked.
+
+## Risks
+
+- The screens are rebuilt from M2 to M7. The server, the rules and their tests don't change, so
+  each milestone is mostly the web page.
+- This environment has Chromium only; Firefox and WebKit run in GitHub Actions, which is off for
+  the repository at the moment.
+- The browser's own shortcuts limit the shortcut scheme, as above.

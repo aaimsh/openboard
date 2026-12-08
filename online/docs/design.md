@@ -1,8 +1,13 @@
 # OpenBoard Online: design reference
 
 The approved plan for OpenBoard Online, a team version of OpenBoard with members, project access,
-Docs and Chat, on a Rust + Postgres server and a GPUI desktop client. The clickable prototype that
-fixed the screens, wording and behaviour is the reference for anything this file leaves open.
+Docs and Chat, on a Rust + Postgres server and a web client. The clickable prototype that fixed the
+screens, wording and behaviour is the reference for anything this file leaves open.
+
+On 2026-12-08 the person dropped the desktop client (GPUI, built in M2 to M7) for a web version,
+with performance first and the stack chosen on merit: `docs/web-plan.md` has the stack, what
+carries over and the web milestones (W0 to W6). Below, what describes the desktop client is the
+record of M2 to M7; the web client keeps the same screens and rules.
 
 ## Decisions
 
@@ -11,8 +16,9 @@ fixed the screens, wording and behaviour is the reference for anything this file
 | Where | Folder `online/`, its own Cargo workspace. The Mac app and `core/` stay untouched |
 | Audience | One team, self-hosted with Docker Compose. First account is the owner; others join by invite link; no email service. Data is modelled per workspace |
 | Docs | Markdown pages that autosave; one editor at a time; others see changes live and who is editing. Real-time co-editing later, on the same data model |
-| Arabic | Essential. Keep GPUI, prove it first (the Arabic gate in M0) |
-| Platforms | macOS and Windows. Linux is only where it is built and tested |
+| Arabic | Essential. The browser shapes Arabic and sets each paragraph's direction (until 2026-12-08: GPUI, proved by the Arabic gate in M0) |
+| Platforms | A web app for current Chrome, Edge, Firefox and Safari, sent by the server (Docker, Linux). `ob` for macOS, Windows and Linux (until 2026-12-08: macOS and Windows desktop apps) |
+| Client | Web, performance first, stack chosen on merit (2026-12-08; `docs/web-plan.md`) |
 | Order | Foundation, then members and access, Chat, Docs, then the Mac app's extras, then agents and shipping |
 
 Defaults:
@@ -22,9 +28,10 @@ Defaults:
   role: manager, editor or viewer.
 - **Assignee:** one per task.
 - **Sign-in:** email and password. An admin creates a one-time reset link for someone who forgot theirs.
-- **Font:** IBM Plex Sans Arabic bundled in the app (it covers Latin too).
+- **Font:** IBM Plex Sans Arabic, sent with the web app (it covers Latin too).
 - **Interface:** English, left to right. Text direction is per paragraph, from its first strong letter.
-- **Names:** product "OpenBoard Online"; binaries `ob-server`, `openboard-online`, and `ob`.
+- **Names:** product "OpenBoard Online"; binaries `ob-server` and `ob` (the desktop app's
+  `openboard-online` went with it).
 - **Not included:** task comments, threads, reactions, attachments, notifications, real-time
   co-editing, an Arabic interface, Linux packaging, cycles.
 
@@ -54,7 +61,7 @@ Each one gets tests before the code that depends on it.
 5. **Creates carry their id.** The client makes the UUID, so a retry returns the same row.
 6. **All user text goes through five wrappers** in `ob-app/src/text/` (label, wrapped text, field,
    Markdown view, Markdown editor). No screen passes user text to a kit component directly, and a CI
-   check enforces it.
+   check enforces it. (Desktop client; the web client's rule is in `docs/web-plan.md`.)
 
 ## Schema (migrations in order)
 
@@ -177,7 +184,7 @@ and the server's end-to-end tests drive two real clients (`ob-server/tests/clien
   `session.rs` (snapshot, WebSocket, resume, backoff 1–30 s, 4401 or 401 signs out, changes sent in
   order). `fixtures` (feature `fixtures`) is the small workspace the tests share.
 
-`crates/ob-app/src/` draws it:
+`crates/ob-app/src/` drew it, until the desktop client was removed on 2026-12-08:
 
 - `app.rs` the window's root: sign-in screens until a session exists, then the shell. A saved token
   is tried first; offline, the shell opens and keeps trying.
@@ -207,6 +214,9 @@ and the server's end-to-end tests drive two real clients (`ob-server/tests/clien
 | M5 | Docs | Page tree, viewer, editor with autosave, one-editor lease, live view, revisions. A second client sees typing within 2 s; a forced conflict keeps both texts |
 | M6 | Mac app extras | List view, Overview stats, pins, project themes, icon picker, display options, manage projects, settings, import from the UI |
 | M7 | Agents and shipping | `ob` command and MCP with API tokens; Docker Compose with backup; macOS and Windows packages; release workflow on `online-v*` tags |
+
+M2 to M7 were built with the desktop client. From 2026-12-08 the web milestones W0 to W6 in
+`docs/web-plan.md` rebuild their screens on the web; the server parts stand as they are.
 
 ### M1 steps (from the approved plan)
 
