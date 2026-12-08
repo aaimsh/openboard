@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
-# Try OpenBoard Online on this computer: starts a Postgres 16 and the server of its own and fills
-# them with the requirements prototype's demo workspace (Acme Studio: seven people, five projects).
-# The desktop app was removed on 2026-12-08; the web app that replaces it comes next, and this
-# script will open it in your browser. Until then it starts the server for `ob` and its MCP server.
+# Try OpenBoard Online on this computer: starts a Postgres 16 and the server of its own, fills
+# them with the requirements prototype's demo workspace (Acme Studio: seven people, five projects)
+# and opens the web app in your browser.
 #
-#   online/scripts/try.sh              build, start and fill; prints the address and who can sign in
+#   online/scripts/try.sh              build, start and fill; prints who can sign in, opens the browser
+#   online/scripts/try.sh open         open the web app in your browser again
 #   online/scripts/try.sh people       list who can sign in
 #   online/scripts/try.sh stop         stop the server and the database
 #   online/scripts/try.sh reset        stop, then delete the demo data (the next start makes it anew)
 #
-# Needs Postgres 16 (on a Mac: brew install postgresql@16) and Rust (rustup). The first start
-# builds the server, which takes a few minutes. Nothing is installed: data and logs stay in
-# ~/.openboard-online-try. Everything listens on 127.0.0.1 only.
+# Needs Postgres 16 (on a Mac: brew install postgresql@16), Rust (rustup) and Node.js 22.12 or
+# newer (brew install node). The first start builds the server, which takes a few minutes, and
+# the web app. Nothing is installed: data and logs stay in ~/.openboard-online-try, the web app's
+# packages in online/web/node_modules. Everything listens on 127.0.0.1 only.
 #
 # Settings: OB_TRY_DIR (data folder), OB_TRY_PORT (server, 8787), OB_TRY_PG_PORT (database, 55433),
 # PGBIN (Postgres programs), OB_TRY_SKIP_BUILD=1, OB_TRY_EMPTY=1 (no demo data: the server prints
-# a setup token to set it up with).
+# a setup token to set it up with), OB_TRY_NO_BROWSER=1.
 set -euo pipefail
 
 ONLINE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -24,6 +25,7 @@ DIR="${OB_TRY_DIR:-$HOME/.openboard-online-try}"
 PORT="${OB_TRY_PORT:-8787}"
 PG_PORT="${OB_TRY_PG_PORT:-55433}"
 PGDATA="$DIR/postgres"
+WEB="$ONLINE/web"
 SERVER="http://127.0.0.1:$PORT"
 DATABASE_URL="postgres://openboard@127.0.0.1:$PG_PORT/openboard"
 
@@ -50,6 +52,12 @@ bin_dir() {
       sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
   fi
   BIN="${target:-${CARGO_TARGET_DIR:-$ONLINE/target}}/try"
+}
+
+# The data folder, marked as this script's so `reset` deletes only it.
+make_dir() {
+  mkdir -p "$DIR"
+  touch "$DIR/.openboard-try"
 }
 
 # --- Postgres ---
@@ -90,8 +98,7 @@ pg_running() { [ -n "${PG:-}" ] && "$PG/pg_ctl" -D "$PGDATA" status >/dev/null 2
 
 start_postgres() {
   need_postgres
-  mkdir -p "$DIR"
-  touch "$DIR/.openboard-try"
+  make_dir
   if [ ! -f "$PGDATA/PG_VERSION" ]; then
     [ "$(id -u)" != 0 ] || die "Postgres won't run as root; run this as your own user."
     local locale=C.UTF-8
@@ -123,9 +130,34 @@ start_postgres() {
 
 # --- Build ---
 
+use_node() {
+  local d
+  for d in /opt/homebrew/bin /usr/local/bin; do
+    [ -d "$d" ] && PATH="$PATH:$d"
+  done
+  command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1
+}
+
+need_node() {
+  use_node || die "Node.js is needed for the web app. On a Mac: brew install node"
+  node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 12) ? 0 : 1)' ||
+    die "The web app needs Node.js 22.12 or newer; this is $(node --version). On a Mac: brew upgrade node"
+}
+
+# The web app into online/web/dist, which the server sends. Its packages are installed again only
+# when package-lock.json changed.
+build_web() {
+  say "Building the web app..."
+  if [ ! -f "$WEB/node_modules/.package-lock.json" ] || [ "$WEB/package-lock.json" -nt "$WEB/node_modules/.package-lock.json" ]; then
+    (cd "$WEB" && npm ci --no-audit --no-fund) || die "Installing the web app's packages failed (above)."
+  fi
+  (cd "$WEB" && npm run build) || die "The web app didn't build (above)."
+}
+
 build() {
   [ "${OB_TRY_SKIP_BUILD:-}" = 1 ] && return 0
   use_rust || die "Rust is needed: install rustup (https://rustup.rs, or brew install rustup)."
+  need_node
   say "Building (the first time takes a few minutes)..."
   # online/rust-toolchain.toml names the Rust version; rustup fetches it the first time.
   if ! (cd "$ONLINE" && cargo --version >/dev/null 2>&1); then
@@ -135,6 +167,7 @@ build() {
   # `ob` too: agents use it with an API token.
   (cd "$ONLINE" && cargo build --locked --profile try -p ob-server -p ob-sdk -p ob-cli --features ob-sdk/demo \
     --bin ob-server --example demo --bin ob)
+  build_web
 }
 
 # --- Server ---
@@ -173,7 +206,7 @@ start_server() {
   curl -s -o /dev/null --max-time 2 "$SERVER/healthz" || code=$?
   [ "$code" = 7 ] || die "Port $PORT is taken by another program. Set OB_TRY_PORT to another port."
   say "Starting the server at $SERVER"
-  DATABASE_URL="$DATABASE_URL" OB_BIND="127.0.0.1:$PORT" OB_SETUP_TOKEN="$(setup_token)" \
+  DATABASE_URL="$DATABASE_URL" OB_BIND="127.0.0.1:$PORT" OB_SETUP_TOKEN="$(setup_token)" OB_WEB_DIR="$WEB/dist" \
     nohup "$BIN/ob-server" >>"$DIR/server.log" 2>&1 &
   local pid=$!
   echo "$pid" >"$DIR/server.pid"
@@ -215,6 +248,16 @@ people() {
   fi
 }
 
+# The web app in the default browser (not with OB_TRY_NO_BROWSER=1, or without a screen).
+open_browser() {
+  [ "${OB_TRY_NO_BROWSER:-}" = 1 ] && return 0
+  if [ "$(uname)" = Darwin ]; then
+    open "$SERVER/"
+  elif [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$SERVER/" >/dev/null 2>&1 &
+  fi
+}
+
 stop_all() {
   stop_server
   if [ -f "$PGDATA/PG_VERSION" ] && find_postgres && pg_running; then
@@ -225,17 +268,24 @@ stop_all() {
 
 case "${1:-start}" in
   start)
+    make_dir
     build
     bin_dir
     [ -x "$BIN/ob-server" ] || die "Nothing is built in $BIN yet: run without OB_TRY_SKIP_BUILD."
+    [ -f "$WEB/dist/index.html" ] || die "The web app isn't built yet: run without OB_TRY_SKIP_BUILD."
     start_postgres
     start_server
     fill
     say ""
     people
     say ""
-    say "The server is at $SERVER (the web app comes next)."
+    say "The web app is at $SERVER (another person at once: a private window or another browser)."
     say "When you're done: $0 stop"
+    open_browser
+    ;;
+  open)
+    curl -fs -o /dev/null --max-time 2 "$SERVER/readyz" || die "The server isn't running: $0"
+    OB_TRY_NO_BROWSER='' open_browser
     ;;
   people) people ;;
   stop) stop_all ;;
@@ -247,5 +297,5 @@ case "${1:-start}" in
       say "Deleted $DIR. The next start makes the demo workspace again."
     fi
     ;;
-  *) die "usage: $0 [start | people | stop | reset]" ;;
+  *) die "usage: $0 [start | open | people | stop | reset]" ;;
 esac

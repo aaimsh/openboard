@@ -5,6 +5,10 @@ Everyone opens that server's address in a web browser and signs in; agents and s
 use `ob` with an API token. This guide sets the server up with Docker Compose: Postgres 16, the
 server, nightly backups, and HTTPS through Caddy if you want it.
 
+> The web app is being rebuilt for browsers (milestones W0 to W6 in [web-plan.md](web-plan.md)).
+> Until W1, it only signs people in; the screens this guide names come with the milestones.
+> The server, `ob`, Docker Compose, backups and HTTPS work as described.
+
 ## What you need
 
 - A machine that stays on: a small Linux server or VM is plenty for a team (1 CPU, 1 GB of memory,

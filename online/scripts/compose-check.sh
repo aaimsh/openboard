@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Docker Compose, end to end (CI job `compose`; run here too): the server image builds and runs as
-# a user without privileges; a server that isn't set up prints a setup token; setup through the
-# API; work added, by a person and by `ob` (in the image) with an API token; a backup made,
-# everything wiped, the backup restored and the work found again; HTTPS through Caddy; the
+# a user without privileges; a server that isn't set up prints a setup token; it sends the web
+# app; setup through the API; work added, by a person and by `ob` (in the image) with an API
+# token; a backup made, everything wiped, the backup restored and the work found again; HTTPS
+# through Caddy, with a browser's sign-in, live connection and the check on other sites; the
 # backup settings checked; the server stops cleanly on SIGTERM.
 #
 # It works on a copy of deploy/ under a project name, ports and folders of its own, so it never
@@ -75,6 +76,20 @@ SETUP="$(sed -n 's/.*give this setup token: \([A-Za-z0-9_-]*\).*/\1/p' <<<"$LOG"
 [ "$(docker compose exec -T server id -u)" != 0 ] || fail "the server runs as root"
 docker compose exec -T server ob-server check || fail "the health check says not ready"
 
+say "The web app: pages checked each time, its files kept for good and sent compressed"
+headers="$(curl -fsS -o "$WORK/page.html" -D - "$BASE/w/acme/projects")" || fail "no page at /w/acme/projects"
+grep -q '<div id="app">' "$WORK/page.html" || fail "the page isn't the web app"
+grep -qi '^cache-control: no-cache' <<<"$headers" || fail "browsers may keep an old page"
+grep -qi "^content-security-policy: default-src 'self'; script-src 'self';" <<<"$headers" ||
+  fail "the page has no Content-Security-Policy"
+script="$(sed -n 's/.*src="\(\/assets\/[^"]*\.js\)".*/\1/p' "$WORK/page.html" | head -1)"
+[ -n "$script" ] || fail "no script in the page"
+headers="$(curl -fsS -o /dev/null -D - -H 'accept-encoding: br, gzip' "$BASE$script")" || fail "no $script"
+grep -qi '^content-encoding: br' <<<"$headers" || fail "$script isn't sent compressed"
+grep -qi '^cache-control: public, max-age=31536000, immutable' <<<"$headers" || fail "$script isn't kept for good"
+code="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/assets/missing.js")"
+[ "$code" = 404 ] || fail "a missing script answered $code"
+
 say "Setup through the API, and work added"
 signed="$(curl -fsS -X POST "$API/setup" -H 'content-type: application/json' --data "$(jq -n --arg t "$SETUP" \
   '{setup_token: $t, workspace_name: "Acme", name: "Maya Owner", email: "maya@acme.test", password: "maya long password"}')")"
@@ -116,6 +131,30 @@ done
 answer="$(curl -fsSk --resolve localhost:18443:127.0.0.1 -H "authorization: Bearer $SESSION" \
   "https://localhost:18443/api/v1/tasks/$task" | jq -r .title)" || fail "no answer through Caddy"
 [ "$answer" = "تصميم الصفحة الرئيسية" ] || fail "Caddy answered '$answer'"
+
+say "A browser through Caddy: a secure cookie, HSTS, the live connection, other sites refused"
+SITE=https://localhost:18443
+caddy() { curl -sk --resolve localhost:18443:127.0.0.1 "$@"; }
+headers="$(caddy -f -o /dev/null -D - -H 'content-type: application/json' -H "origin: $SITE" \
+  -H 'sec-fetch-site: same-origin' --data '{"email": "maya@acme.test", "password": "maya long password", "cookie": true}' \
+  "$SITE/api/v1/auth/login")" || fail "a browser can't sign in through Caddy"
+set_cookie="$(grep -i '^set-cookie: __Host-ob_session=' <<<"$headers")" || fail "no __Host- cookie through Caddy"
+[[ "$set_cookie" == *"; HttpOnly; SameSite=Strict; Secure"* ]] || fail "the cookie isn't HttpOnly, Strict and Secure"
+cookie="${set_cookie#*: }"
+cookie="${cookie%%;*}"
+grep -qi '^strict-transport-security: max-age=31536000' <<<"$headers" || fail "no HSTS through Caddy"
+[ "$(caddy -f -H "cookie: $cookie" "$SITE/api/v1/me" | jq -r .user.email)" = maya@acme.test ] ||
+  fail "the cookie doesn't sign in through Caddy"
+# The live connection's handshake (HTTP/1.1 upgrade); the connection is then left to time out.
+live="$(caddy --http1.1 -i -N --max-time 3 -H "cookie: $cookie" -H "origin: $SITE" -H 'connection: Upgrade' \
+  -H 'upgrade: websocket' -H 'sec-websocket-version: 13' -H 'sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==' \
+  "$SITE/api/v1/workspaces/$WS/ws" || true)"
+grep -q '^HTTP/1.1 101' <<<"$live" || fail "no live connection through Caddy: $(head -1 <<<"$live")"
+code="$(caddy -o /dev/null -w '%{http_code}' -X POST -H "cookie: $cookie" -H 'origin: https://elsewhere.example' \
+  -H 'sec-fetch-site: cross-site' "$SITE/api/v1/auth/logout")"
+[ "$code" = 403 ] || fail "a change from another site answered $code"
+[ "$(caddy -f -H "cookie: $cookie" "$SITE/api/v1/me" | jq -r .user.email)" = maya@acme.test ] ||
+  fail "the refused change signed the browser out"
 
 say "The backup settings are checked"
 if docker compose run --rm -T -e OB_BACKUP_AT=25:00 backup >/tmp/obcheck-at.log 2>&1; then

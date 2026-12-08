@@ -112,6 +112,12 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   stdio, `src/config.rs` the sign-in (`ob.json`), `src/cli.rs` runs them. The first part of this
   file (above its marker line) is the guide built into `ob` (`ob help`, the MCP instructions), so
   keep it in step with the tools. `tests/` run the tools and the binary against a real server.
+- `web/` the web app: Svelte 5 and TypeScript, built by Vite into `web/dist/`, which the server
+  sends (`OB_WEB_DIR`, `crates/ob-server/src/http/web.rs`). `src/lib/` the code without screens
+  (`api.ts` requests, `live.ts` the live connection), `src/lib/types/` generated from the Rust
+  types (never edit: `scripts/web-types.sh`), `src/screens/` the screens. `scripts/` compresses
+  the build and checks its size budget. `tests/e2e/` the browser tests (Playwright), run against
+  a real ob-server on a database of their own (`tests/e2e/server.mjs`).
 
 ## Build and check
 
@@ -122,9 +128,24 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
 
+The web app, in `web/` (Node.js 22.12 or newer):
+
+```
+npm ci
+npm run check            # svelte-check and tsc, warnings fail
+npm test                 # unit tests (Vitest)
+npm run build            # dist/, compressed; fails past the size budget or with an inline script
+npx playwright test      # browser tests: needs DATABASE_URL and dist/; builds ob-server with cargo
+npm run dev              # Vite with instant reloads; /api goes to the server on :8787
+```
+
+Chromium runs here; CI adds Firefox and WebKit (`OB_E2E_EVERY_BROWSER=1`). After changing a Rust
+type the web app uses, run `scripts/web-types.sh` and commit `web/src/lib/types/`: CI fails when
+they differ.
+
 To try it by hand: `scripts/try.sh` starts a database and server of its own with the prototype's
-demo workspace (`docs/try.md`). The demo is made through the API by `crates/ob-sdk/src/demo.rs`;
-add each milestone's data there (chat in M4, docs in M5).
+demo workspace and opens the web app (`docs/try.md`). The demo is made through the API by
+`crates/ob-sdk/src/demo.rs`; add each milestone's data there (chat in M4, docs in M5).
 
 Every server test gets a database of its own, cloned from a migrated template (`ob_server::testing`),
 and leaves it behind; `scripts/pg-dev.sh clean` drops them.
@@ -137,3 +158,9 @@ and leaves it behind; `scripts/pg-dev.sh clean` drops them.
 - Access is one rule: `ob_shared::access` and its SQL twin `ob_project_level`; a test checks they
   agree on every combination. Hidden things answer 404.
 - Every action has a menu item, a shortcut and a command. One thing open over the page at a time.
+- The web app stays small and fast: at most 100 KB of scripts and 25 KB of styles, compressed,
+  on first load (`web/scripts/budget.mjs`); code for the editor and chat loads when first used.
+- No inline scripts and nothing from other sites: the Content-Security-Policy allows only the
+  server's own files. Browsers sign in with an HttpOnly cookie, so the page never holds a token.
+- Pages and API answers come from the same address; the server refuses changes and live
+  connections that other sites' pages start (`web::same_origin`).

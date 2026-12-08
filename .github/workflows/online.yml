@@ -47,6 +47,71 @@ jobs:
       - name: Tests
         run: cargo test --locked --workspace
 
+  # The web app (web/): its types are the server's (made from the Rust types by ts-rs), type
+  # checks, unit tests, the build within its size budget, then the browser tests in Chromium,
+  # Firefox and WebKit, as people get the app: built, sent by a real ob-server on Postgres 16.
+  web:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: online
+          key: web
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: online/web/package-lock.json
+      - name: The web app's types are the server's
+        run: |
+          scripts/web-types.sh
+          if [ -n "$(git status --porcelain -- web/src/lib/types)" ]; then
+            git status --short -- web/src/lib/types
+            git diff -- web/src/lib/types
+            echo "::error::web/src/lib/types is out of date: run online/scripts/web-types.sh and commit it."
+            exit 1
+          fi
+      - name: Install
+        working-directory: online/web
+        run: npm ci
+      - name: Type checks
+        working-directory: online/web
+        run: npm run check
+      - name: Unit tests
+        working-directory: online/web
+        run: npm test
+      - name: Build, within the size budget
+        working-directory: online/web
+        run: npm run build
+      - name: The server the browser tests run
+        run: cargo build --locked -p ob-server --bin ob-server
+      - name: Browsers
+        working-directory: online/web
+        run: npx playwright install --with-deps chromium firefox webkit
+      - name: Browser tests (Chromium, Firefox, WebKit)
+        working-directory: online/web
+        env:
+          OB_E2E_EVERY_BROWSER: "1"
+        run: npx playwright test --trace off
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: web-playwright-report
+          path: online/web/playwright-report
+          if-no-files-found: ignore
+
   # Docker Compose end to end (scripts/compose-check.sh): the server image builds and runs without
   # privileges, setup through the API, `ob` in the image with an API token, a backup made, the
   # database wiped and the backup restored, HTTPS through Caddy, and a clean stop.
@@ -58,19 +123,24 @@ jobs:
         run: scripts/compose-check.sh
 
   # scripts/try.sh on a Mac, as someone trying it runs it: Postgres 16 from Homebrew, a build with
-  # the Command Line Tools only (no Xcode), the demo workspace, then the API as the demo people, a
-  # restart that keeps the data, and a reset.
+  # the Command Line Tools only (no Xcode), the web app built with Node, the demo workspace, then
+  # the web app and the API as the demo people, a restart that keeps the data, and a reset.
   try:
     runs-on: macos-latest
     env:
       OB_TRY_DIR: ${{ github.workspace }}/try-data
       OUT: ${{ github.workspace }}/try-out
+      # No browser window on the runner: the steps below fetch the page instead.
+      OB_TRY_NO_BROWSER: "1"
     steps:
       - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: online
           key: try
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
       - name: Postgres 16
         run: brew install postgresql@16
       - name: try.sh
@@ -80,6 +150,21 @@ jobs:
           fi
           xcode-select -p; xcrun --show-sdk-path
           scripts/try.sh
+      - name: The web app signs the demo people in
+        run: |
+          site=http://127.0.0.1:8787
+          curl -fsS "$site/w/acme" | grep -q '<div id="app">'
+          script=$(curl -fsS "$site/" | sed -n 's/.*src="\(\/assets\/[^"]*\.js\)".*/\1/p' | head -1)
+          [ -n "$script" ]
+          curl -fsS -o /dev/null -D "$OB_TRY_DIR/asset.txt" -H 'accept-encoding: br' "$site$script"
+          grep -qi '^content-encoding: br' "$OB_TRY_DIR/asset.txt"
+          grep -qi '^cache-control: public, max-age=31536000, immutable' "$OB_TRY_DIR/asset.txt"
+          code=$(curl -s -o "$OB_TRY_DIR/browser.json" -w '%{http_code}' -c "$OB_TRY_DIR/jar" -H 'content-type: application/json' \
+            -H "origin: $site" -d '{"email":"maya@acme.test","password":"openboard-demo","device":"ci","cookie":true}' \
+            "$site/api/v1/auth/login")
+          [ "$code" = 200 ]
+          [ "$(jq -r '.token // "none"' "$OB_TRY_DIR/browser.json")" = none ]
+          [ "$(curl -fsS -b "$OB_TRY_DIR/jar" "$site/api/v1/me" | jq -r .user.email)" = maya@acme.test ]
       - name: The demo people see what the prototype shows them
         run: |
           api=http://127.0.0.1:8787/api/v1

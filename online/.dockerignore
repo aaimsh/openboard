@@ -1,6 +1,10 @@
 # The server image's build context (deploy/Dockerfile): the workspace without its build output,
 # docs or local deploy files.
 target
+web/node_modules
+web/dist
+web/test-results
+web/playwright-report
 docs
 deploy/.env
 deploy/backups

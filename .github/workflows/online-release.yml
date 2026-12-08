@@ -214,10 +214,11 @@ jobs:
             --label "org.opencontainers.image.licenses=MIT" \
             --label "org.opencontainers.image.version=$VERSION" \
             -t "$image:$VERSION-${{ matrix.arch }}" .
-      - name: It runs, without privileges
+      - name: It runs, without privileges, and holds the web app
         run: |
           [ "$(docker run --rm --entrypoint ob "$IMAGE:$VERSION-${{ matrix.arch }}" --version)" = "ob $VERSION" ]
           [ "$(docker run --rm --entrypoint id "$IMAGE:$VERSION-${{ matrix.arch }}" -u)" != 0 ]
+          docker run --rm --entrypoint sh "$IMAGE:$VERSION-${{ matrix.arch }}" -c 'grep -q "<div id=\"app\">" "$OB_WEB_DIR/index.html"'
           if docker run --rm "$IMAGE:$VERSION-${{ matrix.arch }}" 2> no-database.log; then exit 1; fi
           grep -q "DATABASE_URL is not set" no-database.log
       - name: Push

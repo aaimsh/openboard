@@ -1,23 +1,32 @@
 # Trying OpenBoard Online
 
-On 2026-12-08 the desktop app was dropped for a web version (`docs/web-plan.md`). Until the web
-app's first screens are in, `scripts/try.sh` runs the server with the demo workspace, which `ob`
-and its MCP server can use; after that it opens the web app in your browser. It installs nothing:
-data and logs stay in `~/.openboard-online-try`, and everything listens on 127.0.0.1 only.
+On 2026-12-08 the desktop app was dropped for a web version (`docs/web-plan.md`).
+`scripts/try.sh` builds the server and the web app, starts them with the demo workspace and opens
+the web app in your browser. It installs nothing: data and logs stay in
+`~/.openboard-online-try`, the web app's packages in `online/web/node_modules`, and everything
+listens on 127.0.0.1 only.
+
+What the web app does so far (W0): sign in, stay signed in across reloads and tabs, show who you
+are and whether the live connection is up, and sign out. The board, chat and pages come in the
+next milestones (W1 to W6 in `docs/web-plan.md`). `ob` and its MCP server work with the whole
+demo workspace already.
 
 ## On a Mac
 
-1. Once: `brew install postgresql@16` (no need to start it as a service). Rust comes from rustup,
-   as for the Mac app (`brew install rustup` if `cargo` isn't there).
+1. Once: `brew install postgresql@16 node` (no need to start Postgres as a service). Rust comes
+   from rustup, as for the Mac app (`brew install rustup` if `cargo` isn't there).
 2. Get the branch:
    `git fetch origin claude/project-thread-pnz3up && git checkout claude/project-thread-pnz3up`
-3. Run `online/scripts/try.sh`. The first run builds the server (a few minutes), then starts it
-   with the demo workspace and prints who can sign in.
+3. Run `online/scripts/try.sh`. The first run builds the server (a few minutes) and the web app,
+   starts them with the demo workspace, prints who can sign in and opens
+   `http://127.0.0.1:8787` in your browser.
 
-After pulling new code, run `try.sh` again: it rebuilds and restarts the server. `try.sh stop`
-stops the server and the database; the next `try.sh` starts them again with your changes kept.
-`try.sh reset` deletes the demo data, so the next start makes it anew. `try.sh people` lists the
-accounts.
+To be two people at once, sign in as the second in a private window or another browser.
+
+After pulling new code, run `try.sh` again: it rebuilds both and restarts the server. `try.sh open`
+opens the browser again. `try.sh stop` stops the server and the database; the next `try.sh` starts
+them again with your changes kept. `try.sh reset` deletes the demo data, so the next start makes
+it anew. `try.sh people` lists the accounts.
 
 ## The demo workspace
 
@@ -65,12 +74,16 @@ docker compose up -d --build                     # the first build takes several
 docker compose logs server | grep "setup token"
 ```
 
-The setup token sets up the workspace; with the web app, that is First-time setup at
-`http://127.0.0.1:8788`. [self-hosting.md](self-hosting.md) is the whole guide: HTTPS, invites,
-backups, updates. `docker compose down -v` removes it all again.
+The image holds the web app: `http://127.0.0.1:8788` opens it. The setup token sets up the
+workspace (First-time setup in the web app comes in W1; until then through the API, as in
+[self-hosting.md](self-hosting.md)). That guide has the rest: HTTPS, invites, backups, updates.
+`docker compose down -v` removes it all again.
 
 ## Settings
 
 `OB_TRY_DIR` (data folder), `OB_TRY_PORT` (server, 8787), `OB_TRY_PG_PORT` (database, 55433),
 `PGBIN` (folder of the Postgres programs), `OB_TRY_SKIP_BUILD=1`, `OB_TRY_EMPTY=1` (no demo
-data: set the server up yourself with the setup token it prints).
+data: set the server up yourself with the setup token it prints), `OB_TRY_NO_BROWSER=1`.
+
+To work on the web app with instant reloads: with `try.sh` running, `cd online/web && npm run dev`
+and open `http://localhost:5173`; Vite sends `/api` and the live connection on to the server.
