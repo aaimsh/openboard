@@ -3,12 +3,14 @@
 //   (nothing)          Home
 //   /assigned          Assigned to me
 //   /pinned            Pinned
+//   /members           Members (the owner and admins only)
 //   /p/WEB             the board of the project with key WEB
 //   /p/WEB/archive     its archive
 //   /p/WEB/labels      its labels and modules
 //
 // Anything else is Not found, and so is a project the person can't see, as the server answers:
-// an address can't tell whether a hidden project exists. A project's key can change, so an old
+// an address can't tell whether a hidden project exists. The owner's and admins' screens are Not
+// found for everyone else. A project's key can change, so an old
 // link to it finds nothing, like an old `WEB-12` mention.
 //
 // A work item opens over whichever screen is open: `?item=WEB-12` after any of them. An item that
@@ -27,6 +29,7 @@ export type View =
   | { kind: 'home' }
   | { kind: 'assigned' }
   | { kind: 'pinned' }
+  | { kind: 'members' }
   | { kind: 'project'; key: string; tab: Tab }
   | { kind: 'not-found' }
 
@@ -34,11 +37,13 @@ export type View =
 export type Place = Exclude<View, { kind: 'not-found' }>
 
 const TABS: Readonly<Record<string, Tab>> = { archive: 'archive', labels: 'labels' }
+const SCREENS = ['assigned', 'pinned', 'members'] as const
 
 export function viewOf(path: readonly string[]): View {
   const [first, key, tab, ...rest] = path
   if (first === undefined) return { kind: 'home' }
-  if (path.length === 1 && (first === 'assigned' || first === 'pinned')) return { kind: first }
+  const screen = SCREENS.find((s) => s === first)
+  if (path.length === 1 && screen !== undefined) return { kind: screen }
   if (first === 'p' && key !== undefined && rest.length === 0) {
     if (tab === undefined) return { kind: 'project', key, tab: 'board' }
     if (Object.hasOwn(TABS, tab)) return { kind: 'project', key, tab: TABS[tab]! }
@@ -53,6 +58,7 @@ export function pathOf(view: Place): string[] {
       return []
     case 'assigned':
     case 'pinned':
+    case 'members':
       return [view.kind]
     case 'project':
       return view.tab === 'board' ? ['p', view.key] : ['p', view.key, view.tab]

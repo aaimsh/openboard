@@ -131,7 +131,10 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   offers, its history's words;
   `new-project.ts` New project's rules: the key an empty field gives (the server's suggestion, which
   knows every project's key), what is wrong with the form; `structure.ts` the Labels and modules
-  tab's rules: label colors in turn, renames, what deleting one costs; `markdown.ts` notes as HTML
+  tab's rules: label colors in turn, renames, what deleting one costs; `people.ts` the owner's and
+  admins' screens' rules: who sees them, and Members' rows (who can be changed there, to which
+  roles, which projects each person sees); `clipboard.ts` copying a link, the older way where the
+  page can't use the Clipboard API (a plain-http server); `markdown.ts` notes as HTML
   (markdown-it with HTML off: each block's direction from its first letter, checklists, links that
   open outside, work item ids that open their sheet), loaded the first time notes show, by
   `notes.svelte.ts`; `actions.ts` the table of actions: each one's name, menu, shortcuts and place
@@ -142,14 +145,16 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   replica, changes shown at once, queries, the access rule, Arabic folding, positions),
   `src/lib/types/` generated from the Rust types (never edit: `scripts/web-types.sh`),
   `src/screens/` the screens (`Shell.svelte` the signed-in page: the session, the shortcuts, the
-  sidebar, the screens in `screens/shell/` with a project's tabs in `screens/shell/project/` (the
-  board, the archive, labels and modules), and the one thing open over the page, from
-  `screens/overlays/` in `parts/Overlay.svelte`: `TaskSheet.svelte` the work item, which saves its
-  fields when they are left and when it closes, `NotesConflict.svelte` a notes save that crossed
-  someone else's, `NewProject.svelte`, `ConfirmDelete.svelte` the question before deleting a label
-  or module that work items use, `Palette.svelte` Cmd-K), `src/parts/` pieces they share
-  (`Menu.svelte` a menu of the table's actions, as the workspace's name and the work item's ⋯ show
-  them), `src/fonts/` IBM Plex Sans Arabic and IBM Plex Mono (OFL), served by the server itself.
+  sidebar, the screens in `screens/shell/` (`Members.svelte` the owner's and admins' list of people)
+  with a project's tabs in `screens/shell/project/` (the board, the archive, labels and modules),
+  and the one thing open over the page, from `screens/overlays/` in `parts/Overlay.svelte`:
+  `TaskSheet.svelte` the work item, which saves its fields when they are left and when it closes,
+  `NotesConflict.svelte` a notes save that crossed someone else's, `NewProject.svelte`,
+  `ConfirmDelete.svelte` the question before deleting a label or module that work items use,
+  `Palette.svelte` Cmd-K, `LinkReady.svelte` a new reset link, shown once, with Copy), `src/parts/`
+  pieces they share (`Menu.svelte` a menu of the table's actions, as the workspace's name and the
+  work item's ⋯ show them), `src/fonts/` IBM Plex Sans Arabic and IBM Plex Mono (OFL), served by the
+  server itself.
   `tests/spec/` the cases the Rust rules answer (`crates/ob-shared/tests/web_spec.rs`), which the
   ports must answer alike. `scripts/` compresses the build and checks its size budget. `tests/e2e/`
   the browser tests (Playwright), run against a real ob-server on a database of their own

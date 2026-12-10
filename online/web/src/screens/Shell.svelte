@@ -6,11 +6,13 @@
   import { IS_MAC, matches, parseShortcut, Shortcuts, writing } from '../lib/keys'
   import type { Me, WorkspaceRef } from '../lib/me'
   import type { NotesConflict as Conflict, Overlay } from '../lib/overlay'
+  import { isStaff } from '../lib/people'
   import { workspacePath } from '../lib/route'
   import { closeItem, go } from '../lib/router.svelte'
   import { Session } from '../lib/session'
   import type { PaletteItem } from '../lib/palette'
   import { setShellContext } from '../lib/shell-context'
+  import type { Call } from '../lib/state/calls'
   import type { Op } from '../lib/state/ops'
   import { taskRef } from '../lib/state/query'
   import { REFUSALS, Store, type Conn } from '../lib/state/store'
@@ -21,6 +23,7 @@
   import Banner from '../parts/Banner.svelte'
   import Sidebar from '../parts/Sidebar.svelte'
   import ConfirmDelete from './overlays/ConfirmDelete.svelte'
+  import LinkReady from './overlays/LinkReady.svelte'
   import NewProject from './overlays/NewProject.svelte'
   import NewTask from './overlays/NewTask.svelte'
   import NotesConflict from './overlays/NotesConflict.svelte'
@@ -28,6 +31,7 @@
   import TaskSheet from './overlays/TaskSheet.svelte'
   import Assigned from './shell/Assigned.svelte'
   import Home from './shell/Home.svelte'
+  import Members from './shell/Members.svelte'
   import NotFound from './shell/NotFound.svelte'
   import Pinned from './shell/Pinned.svelte'
   import Project from './shell/Project.svelte'
@@ -66,6 +70,9 @@
   const task = $derived(snap !== null && item !== null ? findTask(snap, item) : undefined)
   /** The address names a work item that isn't there, or that this person can't see. */
   const lost = $derived(snap !== null && item !== null && task === undefined)
+  /** The owner's and admins' screens are Not found for everyone else (and stop showing for someone
+   * who stops being one). */
+  const hidden = $derived(snap !== null && view.kind === 'members' && !isStaff(snap))
   /** What the menus, the shortcuts and Cmd-K act on. */
   const context = $derived<ActionContext | null>(snap === null ? null : { snap, slug, view, task, live })
 
@@ -83,7 +90,9 @@
 
   function open(next: Overlay, instead: HTMLElement | null = null) {
     if (overlay === null) {
-      opener = document.activeElement
+      // Nothing may have the keyboard: what had it was turned off meanwhile, such as a button waiting
+      // for the server's answer. `instead` gets it back then.
+      opener = document.activeElement === document.body ? null : document.activeElement
       fallback = instead
     }
     overlay = next
@@ -105,6 +114,12 @@
     if (refused === null) return true
     toasts.show(REFUSALS[refused])
     return false
+  }
+
+  /** Asks the server something; nothing comes back once the shell is going. */
+  function call<T>(request: Call): Promise<T> {
+    if (ending || session === null) return new Promise<T>(() => {})
+    return session.call<T>(request).catch((e: unknown) => (ending ? new Promise<T>(() => {}) : Promise.reject(e)))
   }
 
   /** A new project opens at its board. */
@@ -133,7 +148,7 @@
     if (snap !== null && t !== undefined) go(itemHref(taskRef(snap, t)))
   }
 
-  setShellContext({ change, open })
+  setShellContext({ change, open, call })
 
   // The table of actions (lib/actions.ts) gives the menus, the shortcuts and Cmd-K; this runs them.
   const host: ActionHost = {
@@ -289,14 +304,20 @@
   // The tab says where it is.
   $effect(() => {
     const name = snap?.workspace.name ?? workspace.name
-    const titles = { home: 'Home', assigned: 'Assigned to me', pinned: 'Pinned', 'not-found': 'Not found' }
+    const titles = {
+      home: 'Home',
+      assigned: 'Assigned to me',
+      pinned: 'Pinned',
+      members: 'Members',
+      'not-found': 'Not found',
+    }
     const tabs = { board: '', archive: 'Archive · ', labels: 'Labels and modules · ' }
     const here =
       snap === null
         ? null
         : task !== undefined
           ? `${taskRef(snap, task)} ${task.title}`
-          : lost
+          : lost || hidden
             ? titles['not-found']
             : view.kind !== 'project'
               ? titles[view.kind]
@@ -346,7 +367,7 @@
   <Banner {conn} loaded={snap !== null} {retryAt} />
   {#if snap === null}
     <div class="body"><div class="pad"><p class="note">Loading the workspace…</p></div></div>
-  {:else if lost}
+  {:else if lost || hidden}
     <NotFound {slug} />
   {:else if view.kind === 'home'}
     <Home {snap} {today} hour={now.getHours()} {slug} />
@@ -354,6 +375,8 @@
     <Assigned {snap} {today} />
   {:else if view.kind === 'pinned'}
     <Pinned {snap} {today} {slug} />
+  {:else if view.kind === 'members'}
+    <Members {snap} {live} />
   {:else if view.kind === 'project' && project !== undefined}
     <Project {snap} {project} tab={view.tab} {slug} {today} {live} {reveal} />
   {:else}
@@ -382,6 +405,8 @@
   <ConfirmDelete {snap} what={overlay.what} id={overlay.id} {change} onclose={close} />
 {:else if overlay?.kind === 'palette'}
   {#if context !== null}<Palette {context} onchoose={choose} onclose={close} />{/if}
+{:else if overlay?.kind === 'reset-made'}
+  <LinkReady name={overlay.name} link={overlay.link} onclose={close} />
 {:else if task !== undefined && context !== null}
   {#key task.id}
     <TaskSheet {snap} {task} {live} {now} {change} {context} onaction={act} onclose={closeItem} />

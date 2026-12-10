@@ -2,8 +2,9 @@
   import { action, PAGE_MENUS, type ActionContext, type ActionId } from '../lib/actions'
   import { ariaShortcuts, IS_MAC } from '../lib/keys'
   import { workspacePath } from '../lib/route'
+  import { isStaff } from '../lib/people'
   import { connection } from '../lib/shell'
-  import { assignedToMe, me as meIn, pinned, projects } from '../lib/state/query'
+  import { activeCount, assignedToMe, me as meIn, pinned, projects } from '../lib/state/query'
   import { REFUSALS, type Conn } from '../lib/state/store'
   import type { Snapshot } from '../lib/types/Snapshot'
   import type { User } from '../lib/types/User'
@@ -54,6 +55,7 @@
   const href = (to: Place) => workspacePath(workspace.slug, ...pathOf(to))
   const board = (key: string) => href({ kind: 'project', key, tab: 'board' })
   const current = (on: boolean) => (on ? 'page' : undefined)
+  const ICONS = { home: 'home', assigned: 'user', pinned: 'pin', members: 'users' } as const
 </script>
 
 <nav class="side" aria-label="Workspace" {inert}>
@@ -118,6 +120,10 @@
           {/each}
         </ul>
       {/if}
+      {#if isStaff(snap)}
+        <div class="sec">Workspace</div>
+        {@render item('members', 'Members', activeCount(snap))}
+      {/if}
     {/if}
   </div>
   <div class="me">
@@ -130,9 +136,9 @@
   </div>
 </nav>
 
-{#snippet item(kind: 'home' | 'assigned' | 'pinned', title: string, count: number | null)}
+{#snippet item(kind: 'home' | 'assigned' | 'pinned' | 'members', title: string, count: number | null)}
   <a class={['it', view.kind === kind && 'on']} href={href({ kind })} aria-current={current(view.kind === kind)}>
-    <Icon name={kind === 'home' ? 'home' : kind === 'assigned' ? 'user' : 'pin'} />
+    <Icon name={ICONS[kind]} />
     <span class="t">{title}</span>
     {#if count !== null}<span class="cnt">{count}</span>{/if}
   </a>

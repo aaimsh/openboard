@@ -7,13 +7,22 @@ describe('a workspace’s addresses', () => {
     expect(viewOf([])).toEqual({ kind: 'home' })
     expect(viewOf(['assigned'])).toEqual({ kind: 'assigned' })
     expect(viewOf(['pinned'])).toEqual({ kind: 'pinned' })
+    expect(viewOf(['members'])).toEqual({ kind: 'members' })
     expect(viewOf(['p', 'WEB'])).toEqual({ kind: 'project', key: 'WEB', tab: 'board' })
     expect(viewOf(['p', 'WEB', 'archive'])).toEqual({ kind: 'project', key: 'WEB', tab: 'archive' })
     expect(viewOf(['p', 'WEB', 'labels'])).toEqual({ kind: 'project', key: 'WEB', tab: 'labels' })
   })
 
   it('name nothing else', () => {
-    for (const path of [['nope'], ['assigned', 'x'], ['p'], ['p', 'WEB', 'board'], ['p', 'WEB', 'archive', 'x']]) {
+    const paths = [
+      ['nope'],
+      ['assigned', 'x'],
+      ['members', 'x'],
+      ['p'],
+      ['p', 'WEB', 'board'],
+      ['p', 'WEB', 'archive', 'x'],
+    ]
+    for (const path of paths) {
       expect(viewOf(path), path.join('/')).toEqual({ kind: 'not-found' })
     }
   })
@@ -23,6 +32,7 @@ describe('a workspace’s addresses', () => {
       { kind: 'home' },
       { kind: 'assigned' },
       { kind: 'pinned' },
+      { kind: 'members' },
       { kind: 'project', key: 'WEB', tab: 'board' },
       { kind: 'project', key: 'WEB', tab: 'archive' },
       { kind: 'project', key: 'WEB', tab: 'labels' },
