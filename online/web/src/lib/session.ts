@@ -13,6 +13,7 @@
 // can't see the server's pings), so a laptop that slept finds out soon. The person is signed out
 // when the server closes with 4401 or answers 401.
 import { ApiError, send, type Answer } from './api'
+import { callRequest, type Call } from './state/calls'
 import { request as requestOf, type Op } from './state/ops'
 import type { Cmd, PerformCmd, Refusal, Store, Update } from './state/store'
 import type { ChannelBundle } from './types/ChannelBundle'
@@ -58,6 +59,11 @@ export function liveUrl(workspace: string, location: { protocol: string; host: s
 /** What one connection takes, in order. */
 type Item = { type: 'frame'; frame: ServerFrame } | { type: 'ask'; cmd: Exclude<Cmd, PerformCmd> } | { type: 'load' }
 
+/** What goes to the server in order: changes, and calls with the page waiting for their answer. */
+type Outgoing =
+  | { type: 'change'; cmd: PerformCmd }
+  | { type: 'call'; call: Call; answered: (data: unknown) => void; failed: (error: ApiError) => void }
+
 /** One connection's life. A new connection makes a new one; work for an old one stops. */
 class Connection {
   readonly socket: WebSocket
@@ -90,7 +96,7 @@ export class Session {
   #retry: ReturnType<typeof setTimeout> | null = null
   #ticker: ReturnType<typeof setInterval> | null = null
   #stopped = false
-  #changes: PerformCmd[] = []
+  #outgoing: Outgoing[] = []
   #sending = false
 
   constructor(options: SessionOptions) {
@@ -122,9 +128,21 @@ export class Session {
   change(op: Op): Refusal | null {
     const begun = this.#store.begin(op, Date.now())
     if (typeof begun === 'string') return begun
-    this.#changes.push(begun)
+    this.#outgoing.push({ type: 'change', cmd: begun })
     if (!this.#sending) void this.#sendChanges()
     return null
+  }
+
+  /** Asks the server for something whose answer the page needs (a new invite link, the audit
+   * log), after the changes made before it: an invite naming a project made a moment ago gets
+   * there after that project. Fails with the server's refusal, or with status 0 when it never
+   * got there or the session has ended. */
+  call<T>(call: Call): Promise<T> {
+    if (this.#stopped) return Promise.reject(new ApiError(0, 'offline', 'Signed out.'))
+    return new Promise<T>((resolve, reject) => {
+      this.#outgoing.push({ type: 'call', call, answered: (data) => resolve(data as T), failed: reject })
+      if (!this.#sending) void this.#sendChanges()
+    })
   }
 
   /** The browser says the network is gone: the connection is dropped now instead of when it
@@ -370,19 +388,22 @@ export class Session {
     this.#update({ type: 'status', conn: 'signed-out' })
   }
 
-  /** Sends the changes one at a time, so two quick moves of one card land in order. */
+  /** Sends the changes and calls one at a time, so two quick moves of one card land in order. */
   async #sendChanges(): Promise<void> {
     this.#sending = true
-    while (this.#changes.length > 0) {
-      const { op, change } = this.#changes.shift()!
-      const req = requestOf(change, this.#workspace)
+    while (this.#outgoing.length > 0) {
+      const next = this.#outgoing.shift()!
+      const req =
+        next.type === 'change' ? requestOf(next.cmd.change, this.#workspace) : callRequest(next.call, this.#workspace)
       let error: ApiError | null = null
       try {
         const answer = await this.#request(req.method, req.path, req.body)
-        this.#update({ type: 'done', op, seq: answer.seq })
+        if (next.type === 'change') this.#update({ type: 'done', op: next.cmd.op, seq: answer.seq })
+        else next.answered(answer.data)
       } catch (e) {
         error = e instanceof ApiError ? e : new ApiError(0, 'offline', String(e))
-        this.#update({ type: 'failed', op, error })
+        if (next.type === 'change') this.#update({ type: 'failed', op: next.cmd.op, error })
+        else next.failed(error)
       }
       if (error?.signedOut && !this.#stopped) this.#signedOut()
     }

@@ -3,16 +3,20 @@
 // The effect is shown only until the server's own event arrives; the request carries the id this
 // client made for a new record (so a retry can't make two) and anchors for moves.
 //
-// The changes of W1: work items, projects, labels, modules and pins. People, chat and pages come
-// with their screens.
+// The changes of W1 (work items, projects, labels, modules and pins) and W2 (people, project
+// access, invites). Chat and pages come with their screens.
 import type { PinKind } from '../types/PinKind'
 import type { Priority } from '../types/Priority'
+import type { ProjectRole } from '../types/ProjectRole'
 import type { Snapshot } from '../types/Snapshot'
 import type { TaskKind } from '../types/TaskKind'
 import type { Theme } from '../types/Theme'
 import type { Visibility } from '../types/Visibility'
+import type { WorkspaceRole } from '../types/WorkspaceRole'
+import { Level } from './access'
 import { DEFAULT_PROJECT_ICON, DEFAULT_THEME_INTENSITY } from './model'
 import { keyBetween, place } from './position'
+import { lastingLevelOf } from './query'
 import { deleteLabel, deleteModule, deleteTask, removeProject, setProjectMember } from './replica'
 import { normalizedIcon, normalizedKey, normalizedThemeColors, suggestedKey } from './rules'
 import { own } from './snapshot'
@@ -101,6 +105,17 @@ export type Op =
   /** Among this person's pins in its project, right after `after` or right before `before`;
    * neither means the top. */
   | { type: 'MovePin'; pin_id: string; after: string | null; before: string | null }
+  /** Someone's role in the workspace (the owner and admins). */
+  | { type: 'SetRole'; user: string; role: WorkspaceRole }
+  /** Signs them out everywhere and unassigns their open work items (the owner and admins). */
+  | { type: 'Deactivate'; user: string }
+  | { type: 'Reactivate'; user: string }
+  /** Adds someone to a project or changes their role there (the project's managers). */
+  | { type: 'SetProjectMember'; project_id: string; user: string; role: ProjectRole }
+  | { type: 'RemoveProjectMember'; project_id: string; user: string }
+  /** The signed-in person's own name. */
+  | { type: 'Rename'; name: string }
+  | { type: 'RevokeInvite'; id: string }
 
 /** An HTTP request, relative to `/api/v1`. */
 export interface Request {
@@ -121,10 +136,21 @@ export function entity(op: Op): string {
     case 'Unpin':
     case 'MovePin':
       return op.pin_id
+    case 'SetRole':
+    case 'Deactivate':
+    case 'Reactivate':
+    case 'SetProjectMember':
+    case 'RemoveProjectMember':
+      return op.user
+    case 'Rename':
+      return NIL
     default:
       return op.id
   }
 }
+
+/** `Uuid::nil()`: a change about no record (one's own name). */
+const NIL = '00000000-0000-0000-0000-000000000000'
 
 /** The project a change happens in, for the access check before it is sent; null for a new
  * project (a change to the workspace) or one about something no longer here. */
@@ -159,6 +185,15 @@ export function projectOf(op: Op, snap: Snapshot): string | null {
     case 'Unpin':
     case 'MovePin':
       return snap.pins[op.pin_id]?.project_id ?? null
+    case 'SetProjectMember':
+    case 'RemoveProjectMember':
+      return op.project_id
+    case 'SetRole':
+    case 'Deactivate':
+    case 'Reactivate':
+    case 'Rename':
+    case 'RevokeInvite':
+      return null
   }
 }
 
@@ -248,6 +283,20 @@ export function request(op: Op, ws: string): Request {
       return { method: 'DELETE', path: `/pins/${op.pin_id}` }
     case 'MovePin':
       return { method: 'POST', path: `/pins/${op.pin_id}/move`, body: { after: op.after, before: op.before } }
+    case 'SetRole':
+      return { method: 'PATCH', path: `/workspaces/${ws}/members/${op.user}`, body: { role: op.role } }
+    case 'Deactivate':
+      return { method: 'POST', path: `/workspaces/${ws}/members/${op.user}/deactivate` }
+    case 'Reactivate':
+      return { method: 'POST', path: `/workspaces/${ws}/members/${op.user}/reactivate` }
+    case 'SetProjectMember':
+      return { method: 'PUT', path: `/projects/${op.project_id}/members/${op.user}`, body: { role: op.role } }
+    case 'RemoveProjectMember':
+      return { method: 'DELETE', path: `/projects/${op.project_id}/members/${op.user}` }
+    case 'Rename':
+      return { method: 'PATCH', path: '/me', body: { name: trim(op.name) } }
+    case 'RevokeInvite':
+      return { method: 'DELETE', path: `/workspaces/${ws}/invites/${op.id}` }
   }
 }
 
@@ -466,6 +515,67 @@ export function applyOp(op: Op, snap: Snapshot, now: string): void {
       own(snap, 'pins')[op.pin_id] = { ...pin, position: placeOrTop(list, op.after, op.before) }
       return
     }
+    case 'SetRole': {
+      const p = snap.people[op.user]
+      if (p !== undefined) own(snap, 'people')[op.user] = { ...p, role: op.role }
+      // A guest can't be a manager: their manager rows become editor rows.
+      if (op.role === 'guest' && snap.project_members.some((m) => m.user_id === op.user && m.role === 'manager')) {
+        snap.project_members = snap.project_members.map((m) =>
+          m.user_id === op.user && m.role === 'manager' ? { ...m, role: 'editor' } : m,
+        )
+      }
+      unassignWhereCannotEdit(snap, op.user, now)
+      return
+    }
+    case 'Deactivate':
+    case 'Reactivate': {
+      const p = snap.people[op.user]
+      if (p !== undefined) own(snap, 'people')[op.user] = { ...p, deactivated: op.type === 'Deactivate' }
+      if (op.type === 'Deactivate') unassignOpen(snap, op.user, null, now)
+      return
+    }
+    case 'SetProjectMember':
+      setProjectMember(snap, { project_id: op.project_id, user_id: op.user, role: op.role })
+      unassignWhereCannotEdit(snap, op.user, now)
+      return
+    case 'RemoveProjectMember':
+      snap.project_members = snap.project_members.filter(
+        (m) => !(m.project_id === op.project_id && m.user_id === op.user),
+      )
+      unassignWhereCannotEdit(snap, op.user, now)
+      return
+    case 'Rename': {
+      const p = snap.people[snap.me]
+      if (p !== undefined) own(snap, 'people')[snap.me] = { ...p, name: trim(op.name) }
+      return
+    }
+    case 'RevokeInvite': {
+      const i = snap.invites[op.id]
+      if (i !== undefined && i.revoked_at === null) own(snap, 'invites')[op.id] = { ...i, revoked_at: now }
+      return
+    }
+  }
+}
+
+/** Takes `user` off their open work items (not done, not archived), in `project` or everywhere. */
+function unassignOpen(snap: Snapshot, user: string, project: string | null, now: string): void {
+  const done = new Set(Object.values(snap.lanes).filter((l) => l.status === 'done').map((l) => l.id))
+  for (const t of Object.values(snap.tasks)) {
+    if (
+      t.assignee_id === user &&
+      (project === null || t.project_id === project) &&
+      !done.has(t.lane_id) &&
+      t.archived_at === null
+    ) {
+      own(snap, 'tasks')[t.id] = { ...t, assignee_id: null, updated_at: now }
+    }
+  }
+}
+
+/** Someone who can no longer edit a project can't stay assigned there. */
+function unassignWhereCannotEdit(snap: Snapshot, user: string, now: string): void {
+  for (const project of Object.keys(snap.projects)) {
+    if (lastingLevelOf(snap, user, project) < Level.Edit) unassignOpen(snap, user, project, now)
   }
 }
 

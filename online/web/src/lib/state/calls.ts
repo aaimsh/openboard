@@ -1,0 +1,156 @@
+// Requests whose answer the page needs, not only "accepted" (ob_client::calls): a new invite or
+// reset link (shown once: the server keeps only its hash), the audit log, the person's sessions,
+// a new password. Nothing is shown before the answer, so they don't go through the store's
+// changes shown at once; the live session sends them in the same queue as the changes, so an
+// invite naming a project made a moment ago arrives after that project.
+import type { AuditEntry } from '../types/AuditEntry'
+import type { InviteProjectRecord } from '../types/InviteProjectRecord'
+import type { JsonValue } from '../types/serde_json/JsonValue'
+import type { Snapshot } from '../types/Snapshot'
+import type { WorkspaceRole } from '../types/WorkspaceRole'
+
+/** How many audit rows one request reads. */
+export const AUDIT_PAGE = 100
+
+export type Call =
+  | { type: 'CreateInvite'; role: WorkspaceRole; projects: InviteProjectRecord[]; max_uses: number }
+  /** A one-time password reset link for someone (the owner and admins). */
+  | { type: 'ResetLink'; user: string }
+  /** Audit rows older than `before`, newest first; the newest without it. */
+  | { type: 'Audit'; before: number | null }
+  /** The signed-in person's sessions. */
+  | { type: 'Sessions' }
+  | { type: 'EndSession'; id: string }
+  | { type: 'ChangePassword'; current: string; new: string }
+
+/** A request, relative to `/api/v1`. */
+export interface CallRequest {
+  method: 'GET' | 'POST' | 'DELETE'
+  path: string
+  body?: unknown
+}
+
+/** The request that makes `call` in workspace `ws`. */
+export function callRequest(call: Call, ws: string): CallRequest {
+  switch (call.type) {
+    case 'CreateInvite':
+      return {
+        method: 'POST',
+        path: `/workspaces/${ws}/invites`,
+        body: { role: call.role, projects: call.projects, max_uses: call.max_uses },
+      }
+    case 'ResetLink':
+      return { method: 'POST', path: `/workspaces/${ws}/members/${call.user}/password-reset` }
+    case 'Audit': {
+      const before = call.before === null ? '' : `&before=${call.before}`
+      return { method: 'GET', path: `/workspaces/${ws}/audit?limit=${AUDIT_PAGE}${before}` }
+    }
+    case 'Sessions':
+      return { method: 'GET', path: '/me/sessions' }
+    case 'EndSession':
+      return { method: 'DELETE', path: `/me/sessions/${call.id}` }
+    case 'ChangePassword':
+      return {
+        method: 'POST',
+        path: '/me/password',
+        body: { current_password: call.current, new_password: call.new },
+      }
+  }
+}
+
+/** The answer to an invite or a reset link: the token, shown once. The server builds it with
+ * json!, so its type is written here. */
+export interface MadeLink {
+  token: string
+  expires_at: string
+}
+
+/** The link someone opens to join: `<server>/join#TOKEN`. */
+export function inviteLink(server: string, token: string): string {
+  return `${server.replace(/\/+$/, '')}/join#${token}`
+}
+
+/** The link someone opens to choose a new password: `<server>/join#reset-TOKEN`. */
+export function resetLink(server: string, token: string): string {
+  return `${server.replace(/\/+$/, '')}/join#reset-${token}`
+}
+
+type Json = { [key: string]: JsonValue | undefined }
+
+/** A record by id; nothing for an id that isn't one (a row's target can be any text). */
+function find<T>(table: Record<string, T>, id: string): T | undefined {
+  return Object.hasOwn(table, id) ? table[id] : undefined
+}
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`
+}
+
+/** An audit row in words, with names as they are now (a deleted project by its name then). */
+export function auditText(row: AuditEntry, snap: Snapshot): string {
+  const d: Json = row.data !== null && typeof row.data === 'object' && !Array.isArray(row.data) ? row.data : {}
+  const s = (key: string) => {
+    const v = d[key]
+    return typeof v === 'string' ? v : ''
+  }
+  const n = (key: string) => {
+    const v = d[key]
+    return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0
+  }
+  const person = (id: JsonValue | undefined) =>
+    (typeof id === 'string' ? find(snap.people, id)?.name : undefined) ?? 'someone'
+  const target = person(row.target)
+  const user = person(d.user_id)
+  const project = () =>
+    find(snap.projects, row.target)?.name ?? (typeof d.name === 'string' ? d.name : 'a deleted project')
+  switch (row.action) {
+    case 'workspace.setup':
+      return 'Set up the workspace'
+    case 'workspace.renamed':
+      return `Renamed the workspace to ${s('name')}`
+    case 'workspace.ownership':
+      return `Made ${target} the owner`
+    case 'workspace.import': {
+      const projects = plural(n('projects'), 'project', 'projects')
+      return `Imported ${projects} and ${plural(n('tasks'), 'work item', 'work items')} (${row.target})`
+    }
+    case 'member.role':
+      return `Changed ${target} from ${s('from')} to ${s('role')}`
+    case 'member.deactivated':
+      return `Deactivated ${target}; ${plural(n('unassigned'), 'open task', 'open tasks')} unassigned`
+    case 'member.reactivated':
+      return `Reactivated ${target}`
+    case 'password_reset.created':
+      return `Created a password reset link for ${target}`
+    case 'invite.created': {
+      const projects = Array.isArray(d.projects) ? d.projects : []
+      const keys = projects.flatMap((p) => {
+        const key = p !== null && typeof p === 'object' && !Array.isArray(p) ? p.key : undefined
+        return typeof key === 'string' ? [key] : []
+      })
+      const role = s('role')
+      const named = keys.length === 0 ? 'no projects' : keys.join(', ')
+      return `Created ${role === 'admin' ? 'an' : 'a'} ${role} invite (${named})`
+    }
+    case 'invite.revoked':
+      return 'Revoked an invite link'
+    case 'invite.accepted':
+      return `Joined as ${s('role')} with invite from ${person(d.invited_by)}`
+    case 'project.visibility':
+      return `Made ${project()} ${s('visibility')}`
+    case 'project.member_set':
+      return typeof d.from === 'string'
+        ? `Set ${user} to ${s('role')} on ${project()}`
+        : `Added ${user} to ${project()} as ${s('role')}`
+    case 'project.member_removed':
+      return `Removed ${user} from ${project()}`
+    case 'project.deleted':
+      return `Deleted the project ${s('name')} (${s('key')})`
+    case 'api_token.created':
+      return `Created the API token “${s('name')}” (${s('scope') === 'write' ? 'read and change' : 'read only'})`
+    case 'api_token.revoked':
+      return `Revoked the API token “${s('name')}”`
+    default:
+      return row.action
+  }
+}

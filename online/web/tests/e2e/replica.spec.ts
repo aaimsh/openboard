@@ -223,6 +223,73 @@ test('a snapshot plus the later events equals the later snapshot', async ({ play
   ])
 })
 
+test('a snapshot plus the later events on people and access equals the later snapshot', async ({
+  playwright,
+  baseURL,
+}) => {
+  const { owner, join } = await team(playwright, baseURL, 'people')
+  const ws = owner.ws
+  const web = (await project(owner, 'Website')).id
+  const app = (await project(owner, 'App', 'private')).id
+  const member = await join('Mia Member', 'member', [])
+  const other = await join('Omar Other', 'member', [])
+  const gone = await join('Dan Gone', 'member', [])
+  const guest = await join('Gus Guest', 'guest', [{ project_id: web, role: 'editor' }])
+  const todo = await lane(owner, web, 'todo')
+  const done = await lane(owner, web, 'done')
+  const assigned = async (laneId: string, title: string, who: Person) => {
+    const id = (await task(owner, laneId, web, title)).id
+    await owner.patch(`/tasks/${id}`, { assignee_id: who.id })
+    return id
+  }
+  await assigned(todo, 'Header', member)
+  await assigned(todo, 'Footer', other)
+  await assigned(done, 'Logo', other)
+  await assigned(todo, 'Menu', gone)
+  await assigned(todo, 'تصميم', guest)
+  const viewers: [string, Person, Snapshot][] = []
+  for (const [who, person] of [['owner', owner], ['member', member], ['other', other], ['guest', guest]] as const) {
+    viewers.push([who, person, await person.snapshot()])
+  }
+
+  // Invites: one revoked, one used by someone new, one left open; a reset link.
+  const revoked = await owner.post(`/workspaces/${ws}/invites`, {
+    role: 'guest',
+    projects: [{ project_id: app, role: 'viewer' }],
+    max_uses: 5,
+  })
+  await owner.delete(`/workspaces/${ws}/invites/${revoked.id}`)
+  await join('Nadia New', 'member', [{ project_id: app, role: 'editor' }])
+  await owner.post(`/workspaces/${ws}/invites`, { role: 'member', projects: [] })
+  await owner.post(`/workspaces/${ws}/members/${other.id}/password-reset`)
+  // People: a new name; a member made a guest, who loses the open project and their open work in
+  // it; someone deactivated (their open work unassigned) and back again.
+  await member.patch('/me', { name: 'مي Member' })
+  await owner.patch(`/workspaces/${ws}/members/${other.id}`, { role: 'guest' })
+  await owner.post(`/workspaces/${ws}/members/${gone.id}/deactivate`)
+  await owner.post(`/workspaces/${ws}/members/${gone.id}/reactivate`)
+  // Project access: the guest is let into App, then only views Website (their item there is
+  // unassigned), then leaves it; the member manages App.
+  await owner.put(`/projects/${app}/members/${guest.id}`, { role: 'editor' })
+  await owner.put(`/projects/${web}/members/${guest.id}`, { role: 'viewer' })
+  await owner.delete(`/projects/${web}/members/${guest.id}`)
+  await owner.put(`/projects/${app}/members/${member.id}`, { role: 'manager' })
+
+  const caught = await expectCaughtUp(viewers)
+  const now = caught.get('owner')!.snap
+  const stillAssigned = Object.values(now.tasks)
+    .filter((t) => t.project_id === web && t.assignee_id !== null)
+    .map((t) => t.title)
+  expect(stillAssigned.sort(), 'open work of those who can no longer edit is unassigned').toEqual(['Header', 'Logo'])
+  expect(now.people[gone.id]?.deactivated, 'back again').toBe(false)
+  expect(Object.values(now.invites).filter((i) => i.revoked_at !== null).map((i) => i.id)).toEqual([revoked.id])
+  // The guest's people change with their projects, so they reload rather than fetch App alone.
+  const guestNow = caught.get('guest')!.snap
+  expect(guestNow.projects[app], 'let into App').toBeDefined()
+  expect(guestNow.projects[web], 'out of Website').toBeUndefined()
+  expect(caught.get('other')!.reloads, 'made a guest').toBeGreaterThan(0)
+})
+
 test('a snapshot plus the later chat events equals the later snapshot', async ({ playwright, baseURL }) => {
   const { owner, join } = await team(playwright, baseURL, 'chat')
   const web = (await project(owner, 'Website')).id

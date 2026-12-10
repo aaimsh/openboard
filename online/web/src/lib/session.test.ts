@@ -10,7 +10,8 @@ import {
   liveUrl,
   type Requester,
 } from './session'
-import { event, GUEST, OWNER, SECRET, T0, task, TODO, uid, world } from './state/fixtures'
+import type { MadeLink } from './state/calls'
+import { event, GUEST, OWNER, SECRET, T0, t0, task, TODO, uid, world } from './state/fixtures'
 import type { Op } from './state/ops'
 import { ACK_WAIT, Store, type Conn } from './state/store'
 import type { ClientFrame } from './types/ClientFrame'
@@ -475,6 +476,63 @@ describe('the live session', () => {
     await h.settle()
     expect(h.store.pendingCount).toBe(0)
     expect(title(h.store.shown, 12)).toBe('Footer v2')
+  })
+
+  it('makes a call after the changes made before it, and gives its answer or the refusal', async () => {
+    const first = later<Answer<unknown>>()
+    const asked: string[] = []
+    const made = { id: uid(1), token: 'k3Fz9Q', expires_at: t0 }
+    const h = await live(OWNER, {
+      [`POST /workspaces/${WS}/projects`]: () => {
+        asked.push('project')
+        return first.promise
+      },
+      [`PATCH /projects/${uid(500)}`]: () => {
+        asked.push('rename')
+        return answer({})
+      },
+      [`POST /workspaces/${WS}/invites`]: (body) => {
+        asked.push(`invite ${JSON.stringify(body)}`)
+        return answer(made)
+      },
+      [`GET /workspaces/${WS}/audit?limit=100`]: () =>
+        Promise.reject(new ApiError(403, 'forbidden', 'Only the owner and admins see the audit log.')),
+    })
+    const project = { id: uid(500), name: 'Kitchen', key: 'KIT', visibility: 'private', color: 'blue' } as const
+    expect(h.session.change({ type: 'CreateProject', project })).toBeNull()
+    expect(h.session.change({ type: 'UpdateProject', id: uid(500), patch: { name: 'Kitchen v2' } })).toBeNull()
+    const link = h.session.call<MadeLink>({
+      type: 'CreateInvite',
+      role: 'guest',
+      projects: [{ project_id: uid(500), role: 'editor' }],
+      max_uses: 1,
+    })
+    await h.settle()
+    expect(asked, 'the invite waits for the project it names').toEqual(['project'])
+    first.give({ data: {}, seq: null })
+    await h.settle()
+    await expect(link).resolves.toEqual(made)
+    expect(asked).toEqual([
+      'project',
+      'rename',
+      `invite {"role":"guest","projects":[{"project_id":"${uid(500)}","role":"editor"}],"max_uses":1}`,
+    ])
+    const audit = h.session.call({ type: 'Audit', before: null }).catch((e: unknown) => e)
+    await h.settle()
+    expect(await audit).toMatchObject({ status: 403, message: 'Only the owner and admins see the audit log.' })
+    expect(h.store.conn, 'a refused call changes nothing else').toBe('live')
+  })
+
+  it('signs out when a call finds the sign-in ended, and refuses calls once stopped', async () => {
+    const h = await live(OWNER, {
+      'GET /me/sessions': () => Promise.reject(new ApiError(401, 'unauthorized', 'Sign in again.')),
+    })
+    const sessions = h.session.call({ type: 'Sessions' }).catch((e: unknown) => e)
+    await h.settle()
+    expect(await sessions).toMatchObject({ status: 401 })
+    expect(h.store.conn).toBe('signed-out')
+    await expect(h.session.call({ type: 'Sessions' })).rejects.toMatchObject({ status: 0 })
+    expect(h.calls.filter((c) => c === 'GET /me/sessions'), 'nothing more was sent').toHaveLength(1)
   })
 
   it('takes a refused change back and says why; one that never got there too', async () => {

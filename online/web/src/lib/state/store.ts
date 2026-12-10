@@ -23,6 +23,7 @@ import { applyOp, projectOf, type Op } from './ops'
 import { level, myRole } from './query'
 import { addBundle, addChannelBundle, applyEvent } from './replica'
 import { share } from './snapshot'
+import { trim } from './text'
 import { timeAt } from './time'
 
 /** How long an accepted change waits for its event before it is dropped anyway (it may have been
@@ -271,6 +272,10 @@ function allowed(snap: Snapshot, op: Op): boolean {
   const role = myRole(snap)
   const project = projectOf(op, snap)
   const at = (needed: Level) => project !== null && level(snap, project) >= needed
+  const staff = role === 'owner' || role === 'admin'
+  const roleOf = (user: string) => snap.people[user]?.role
+  // Nobody does this to their own account, and only the owner to the owner's.
+  const canTouch = (user: string) => staff && user !== snap.me && roleOf(user) !== undefined && roleOf(user) !== 'owner'
   switch (op.type) {
     case 'CreateProject':
       return role !== undefined && role !== 'guest'
@@ -286,6 +291,29 @@ function allowed(snap: Snapshot, op: Op): boolean {
     // The workspace's order, which guests don't share; an archived project keeps its place.
     case 'MoveProject':
       return role !== undefined && role !== 'guest' && snap.projects[op.id]?.archived_at === null && at(Level.View)
+    case 'SetRole':
+      return (
+        canTouch(op.user) &&
+        op.role !== 'owner' &&
+        // Only the owner makes admins.
+        (op.role !== 'admin' || role === 'owner' || roleOf(op.user) === 'admin')
+      )
+    case 'Deactivate':
+    case 'Reactivate':
+      return canTouch(op.user)
+    case 'SetProjectMember': {
+      const theirs = roleOf(op.user)
+      return at(Level.Manage) && theirs !== undefined && !(theirs === 'guest' && op.role === 'manager')
+    }
+    case 'RemoveProjectMember':
+      return (
+        at(Level.Manage) &&
+        snap.project_members.some((m) => m.project_id === op.project_id && m.user_id === op.user)
+      )
+    case 'Rename':
+      return trim(op.name) !== ''
+    case 'RevokeInvite':
+      return staff && snap.invites[op.id]?.revoked_at === null
     default:
       return at(Level.Edit)
   }

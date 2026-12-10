@@ -4,6 +4,7 @@
 //
 // Rust reads its maps in id order and sorts stably, so records that tie keep id order; these
 // sorts end with the id for the same order.
+import type { InviteRecord } from '../types/InviteRecord'
 import type { LabelRecord } from '../types/LabelRecord'
 import type { LaneRecord } from '../types/LaneRecord'
 import type { ModuleRecord } from '../types/ModuleRecord'
@@ -11,6 +12,7 @@ import type { PersonRecord } from '../types/PersonRecord'
 import type { PinRecord } from '../types/PinRecord'
 import type { Priority } from '../types/Priority'
 import type { ProjectRecord } from '../types/ProjectRecord'
+import type { ProjectRole } from '../types/ProjectRole'
 import type { Snapshot } from '../types/Snapshot'
 import type { TaskRecord } from '../types/TaskRecord'
 import type { TaskStatus } from '../types/TaskStatus'
@@ -421,4 +423,99 @@ export function initials(name: string): string {
     .slice(0, 2)
     .map((w) => String.fromCodePoint(w.codePointAt(0)!))
     .join('')
+}
+
+// --- Members and access (M3) ---
+
+/** Everyone this person can see, by name: the rows of Members. */
+export function members(snap: Snapshot): PersonRecord[] {
+  return byName(Object.values(snap.people))
+}
+
+/** People who are not deactivated. */
+export function activeCount(snap: Snapshot): number {
+  return Object.values(snap.people).filter((p) => !p.deactivated).length
+}
+
+/** The projects (not archived) someone can see, in sidebar order, as far as this person knows. */
+export function projectsOf(snap: Snapshot, person: string): ProjectRecord[] {
+  return byPosition(
+    Object.values(snap.projects).filter((p) => p.archived_at === null && levelOf(snap, person, p.id) > Level.None),
+  )
+}
+
+/** An invite that still works at `now`: not revoked, not expired, not used up. */
+export function inviteIsOpen(invite: InviteRecord, now: string): boolean {
+  return invite.revoked_at === null && compareTimes(invite.expires_at, now) > 0 && invite.uses < invite.max_uses
+}
+
+/** Invites that still work, newest first. */
+export function openInvites(snap: Snapshot, now: string): InviteRecord[] {
+  return Object.values(snap.invites)
+    .filter((i) => inviteIsOpen(i, now))
+    .sort((a, b) => compareTimes(b.created_at, a.created_at) || compareAscii(a.id, b.id))
+}
+
+/** Why someone has the level they have in a project (the access tab's "Why" column). */
+export type Why =
+  | 'deactivated'
+  | 'owner'
+  | 'admin'
+  | 'project-role'
+  | 'guest-not-added'
+  | 'open-project'
+  | 'member-not-added'
+
+export const WHY_TEXT: Readonly<Record<Why, string>> = {
+  deactivated: 'Deactivated',
+  owner: 'Workspace owner',
+  admin: 'Workspace admin',
+  'project-role': 'Project role',
+  'guest-not-added': 'Guest, not added',
+  'open-project': 'Member, open project',
+  'member-not-added': 'Member, not added',
+}
+
+/** One person in a project's access tab. */
+export interface AccessRow {
+  person: PersonRecord
+  why: Why
+  /** Their row in the project's member list. */
+  role: ProjectRole | null
+  level: Level
+}
+
+/** Everyone this person can see, with what they can do in `project` and why. */
+export function accessRows(snap: Snapshot, project: string): AccessRow[] {
+  const open = snap.projects[project]?.visibility === 'open'
+  return members(snap).map((person) => {
+    const role = projectRole(snap, project, person.id)
+    const why: Why = person.deactivated
+      ? 'deactivated'
+      : person.role === 'owner'
+        ? 'owner'
+        : person.role === 'admin'
+          ? 'admin'
+          : role !== null
+            ? 'project-role'
+            : person.role === 'guest'
+              ? 'guest-not-added'
+              : open
+                ? 'open-project'
+                : 'member-not-added'
+    return { person, why, role, level: levelOf(snap, person.id, project) }
+  })
+}
+
+/** Someone's row in a project's member list, if they have one. */
+export function projectRole(snap: Snapshot, project: string, person: string): ProjectRole | null {
+  return projectRoleOf(snap, project, person)
+}
+
+/** Who can be added to a project: active, not in it yet, and not the owner or an admin (they
+ * manage every project already). */
+export function addable(snap: Snapshot, project: string): PersonRecord[] {
+  return members(snap).filter(
+    (p) => !p.deactivated && p.role !== 'owner' && p.role !== 'admin' && projectRole(snap, project, p.id) === null,
+  )
 }

@@ -1,7 +1,7 @@
 # OpenBoard Online on the web: stack and plan
 
 Date: 2026-12-08. Status: W0 and W1 are done (`docs/w0-report.md`, `docs/w1-report.md`), built
-with Svelte 5 as proposed below; W2 is next.
+with Svelte 5 as proposed below; you confirmed the stack on 2026-12-10. W2 is in progress.
 
 You asked to drop the desktop app and make a web version, with performance first and the stack
 chosen on merit. The server, its rules and its tests stay; the app becomes a web page that the
@@ -138,6 +138,22 @@ rules are ported from `crates/ob-client` and `crates/ob-shared`, with their test
 | 1.6 | The work item sheet (fields, notes in Markdown, history, pin, archive) at `?item=KEY-N` over any screen, cards and rows that open it, a notes save that crosses another's, New project, labels and modules, the archive | unit tests for the Markdown and the sheet's rules; browser tests, and planted faults they must catch |
 | 1.7 | Cmd-K: search and commands; one table of actions gives each its menu item, shortcut and place in Cmd-K | a test that every action has all three; browser tests |
 | 1.8 | Arabic on every screen, the speed checks (a remote change on screen within 50 ms, a board of 1,000 work items within 150 ms), screenshots, the W1 report | browser tests and the hand run |
+
+### W2 steps
+
+The screens of M3 on the web, with the prototype's markup, styles and wording, and M3's choices
+where the prototype draws nothing. The rules are ported from `crates/ob-client`, with its tests
+(`src/tests/members_tests.rs`) as the spec.
+
+| Step | What | Checked by |
+|---|---|---|
+| 2.1 | People in the client state: the changes (someone's role, deactivating and reactivating, adding, changing and removing someone in a project, one's own name, revoking an invite) shown at once, and refused before sending where the server would refuse; the queries (Members, a person's projects, open invites, the access tab's rows and why, who can be added); the calls that answer with something (an invite link, a reset link, the audit log a page at a time, the sessions, ending one, a new password); the audit log in words | the Rust tests, ported to Vitest |
+| 2.2 | Members, for the owner and admins (the sidebar's Workspace section): roles, deactivate and reactivate, reset links; a link is shown once, with Copy | browser tests: the other person's page follows a role change and a deactivation at once |
+| 2.3 | Invites and the invite dialog (role, projects with their role, how many uses); the link shown once; revoking | unit tests for the dialog's rules; browser tests: someone joins from the link and sees only those projects |
+| 2.4 | A project's Members & access tab: open or private, everyone with what they can do and why, adding, changing and removing people, archiving or unarchiving the project | unit tests for the add row; browser tests, and planted faults they must catch |
+| 2.5 | The audit log (100 rows at a time, Show older) and Account (name, password, sessions) | browser tests |
+| 2.6 | M3's exit check, the guest flow, end to end in two browsers: invited to one project, joins, gets a work item, is added to a second project and removed again, is deactivated and signed out, comes back with a reset link | a browser test, and planted faults it must catch |
+| 2.7 | Cmd-K and the menus get the new screens and Invite People; Arabic on the new screens; screenshots; the W2 report | browser tests and the hand run |
 
 ## Risks
 

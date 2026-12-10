@@ -110,7 +110,9 @@ pub struct AuditQuery {
     pub limit: Option<i64>,
 }
 
+/// One row of the audit log: who did what to accounts and access. The web app words it.
 #[derive(Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct AuditEntry {
     pub id: i64,
     pub at: DateTime<Utc>,
