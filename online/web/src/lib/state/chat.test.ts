@@ -835,6 +835,22 @@ describe('chat on the web', () => {
       channel_id: id(GENERAL),
       user_id: '00000000-0000-0000-0000-000000000000',
     })
+    // A page's lease and text, its time as the server's records hold one.
+    expect(parseLive('doc.lease', { doc_id: id(GENERAL), user_id: id(OWNER), until: '2026-12-05T09:00:30.5+00:00' }))
+      .toEqual({ kind: 'doc.lease', doc_id: id(GENERAL), user_id: id(OWNER), until: '2026-12-05T09:00:30.500Z' })
+    expect(parseLive('doc.lease', { doc_id: id(GENERAL), user_id: null, until: null })).toEqual({
+      kind: 'doc.lease',
+      doc_id: id(GENERAL),
+      user_id: null,
+      until: null,
+    })
+    expect(parseLive('doc.frame', { doc_id: id(GENERAL), user_id: id(OWNER), content: 'x', until: null })).toEqual({
+      kind: 'doc.frame',
+      doc_id: id(GENERAL),
+      user_id: id(OWNER),
+      content: 'x',
+      until: null,
+    })
     for (const [kind, data] of [
       ['online', { users: ['nope'] }],
       ['online', {}],
@@ -843,7 +859,10 @@ describe('chat on the web', () => {
       ['typing', { channel_id: id(GENERAL), user_id: null }],
       ['typing', null],
       ['typing', [id(GENERAL)]],
-      ['doc.frame', { doc_id: id(GENERAL), content: 'x' }],
+      ['doc.frame', { doc_id: id(GENERAL) }],
+      ['doc.frame', { doc_id: id(GENERAL), content: 'x', until: 'soon' }],
+      ['doc.lease', { doc_id: id(GENERAL), user_id: id(OWNER), until: 30 }],
+      ['doc.edit', { doc_id: id(GENERAL), editing: 'yes' }],
       ['shout', {}],
     ] as const) {
       expect(parseLive(kind, data), `${kind} ${JSON.stringify(data)}`).toEqual({ kind: 'unknown' })

@@ -15,7 +15,8 @@
 // with the replica every table and record that is the same (see snapshot.ts).
 //
 // Chat messages are not in the replica: the store keeps the open channels' messages beside it
-// (chat.ts), with who is online and typing.
+// (chat.ts), with who is online and typing. Who is editing a page, the text others are typing and
+// this person's editing are beside it too (docs.ts).
 import { ApiError } from '../api'
 import type { ChannelBundle } from '../types/ChannelBundle'
 import type { EventEnvelope } from '../types/EventEnvelope'
@@ -37,6 +38,19 @@ import {
   type ShownMessage,
 } from './chat'
 import { mentionedPeople } from './chat-rules'
+import {
+  Docs,
+  aboutDocs,
+  canCreate,
+  canEdit,
+  levelUnarchived,
+  parentsFor,
+  type Editing,
+  type LiveText,
+  type Settle,
+} from './docs'
+import { docTitle } from './docs-rules'
+import { Invalid } from './invalid'
 import { applyOp, projectOf, type Op } from './ops'
 import { level, myRole } from './query'
 import { addBundle, addChannelBundle, applyEvent } from './replica'
@@ -69,7 +83,7 @@ export type Update =
   /** A page of a channel's messages, the newest (`before` null) or the ones before a seq, or why
    * it didn't come. */
   | { type: 'messages'; channel: string; before: number | null; result: readonly MessageRecord[] | ApiError }
-  /** Who is online, or typing. */
+  /** Who is online or typing, or a page's lease or text. */
   | { type: 'live'; live: Live }
 
 export type PerformCmd = { type: 'perform'; op: number; change: Op }
@@ -77,7 +91,8 @@ export type PerformCmd = { type: 'perform'; op: number; change: Op }
 /** A page of a channel's messages: the newest (`before` null), or the ones before a seq. */
 export type FetchMessagesCmd = { type: 'fetch-messages'; channel: string; before: number | null }
 
-/** A live frame to send: this person is typing. */
+/** A live frame to send: this person is typing (in a channel, or a page's text), or stops editing a
+ * page. */
 export type LiveCmd = { type: 'live'; live: Live }
 
 /** From the store to the live session. */
@@ -95,6 +110,15 @@ export type Notice =
   | { type: 'refused'; message: string; op: Op }
   /** Someone saved the notes while this person's save was on its way. Both texts are kept. */
   | { type: 'notes-conflict'; task: string; mine: string; theirs: string; theirsVersion: number }
+  /** Someone (`by`) saved a page while this person's save was on its way. Both texts are kept; the
+   * page waits for the person to settle it (`settleConflict`). */
+  | { type: 'doc-conflict'; doc: string; mine: string; theirs: string; theirsVersion: number; by: string | null }
+  /** Text typed in a page couldn't be saved (someone else is editing it, it became read-only);
+   * here it is, so nothing is lost. */
+  | { type: 'doc-unsaved'; doc: string; mine: string; why: string }
+  /** A page's lease ran out: this person's (`mine`: they stopped typing for 30 s), or someone
+   * else's. */
+  | { type: 'lease-ended'; doc: string; mine: boolean }
 
 /** Why a change was not even sent. */
 export type Refusal = 'not-loaded' | 'offline' | 'not-allowed'
@@ -130,6 +154,16 @@ export class Store {
   #shownMessages = new Map<string, { from: readonly MessageRecord[]; mine: string; list: ShownMessage[] }>()
   /** A message from the server as shown, unchanged by this person's changes. */
   #asIs = new WeakMap<MessageRecord, ShownMessage>()
+  /** Pages' leases and live text, and this person's editing. */
+  #docs = new Docs({
+    shown: () => this.#shown,
+    replica: () => this.#replica,
+    live: () => this.#conn === 'live',
+    begin: (op, now) => this.begin(op, now),
+    notice: (notice) => this.#notices.push(notice),
+  })
+  /** The pages' revision the listeners were last told about. */
+  #docsTold = 0
   /** Bumped on every change to what is shown or to the connection. */
   revision = 0
 
@@ -161,10 +195,11 @@ export class Store {
     return this.#pending.length
   }
 
-  /** Every change has its answer: one the server took is saved even before its event comes; a
-   * refused one was taken back and the person told. Signing out waits for this. */
+  /** Everything this person changed has reached the server: every change has its answer (one the
+   * server took is saved even before its event comes; a refused one was taken back and the person
+   * told), and no page has typed text waiting to be saved. Signing out waits for this. */
   get allSaved(): boolean {
-    return this.#pending.every((p) => p.ackedAt !== null)
+    return this.#pending.every((p) => p.ackedAt !== null) && [...this.#docs.editing.values()].every((e) => e.allSaved())
   }
 
   /** The notices not taken yet. */
@@ -202,22 +237,31 @@ export class Store {
   receive(update: Update, now: number): Cmd[] {
     const cmds: Cmd[] = []
     switch (update.type) {
-      case 'status':
-        if (update.conn !== 'live') this.#chat.offline()
+      case 'status': {
+        if (update.conn !== 'live') {
+          this.#chat.offline()
+          this.#docs.offline()
+        }
+        const back = update.conn === 'live' && this.#conn !== 'live'
         this.#conn = update.conn
         this.#retryAt = update.retryAt ?? null
         this.#changed()
+        // Typed text kept while offline is saved now.
+        if (back) cmds.push(...this.#docs.tick(now))
         break
+      }
       case 'snapshot':
         this.#replica = update.snapshot
         this.#chat.reloaded()
         this.#settle()
         this.#recompute()
+        cmds.push(...this.#docs.follow(now))
         break
       case 'bundle':
         if (this.#replica !== null) {
           addBundle(this.#replica, update.bundle)
           this.#recompute()
+          cmds.push(...this.#docs.follow(now))
         }
         break
       case 'channel-bundle':
@@ -231,6 +275,7 @@ export class Store {
         if (replica === null) break
         let changed = false
         let messagesChanged = false
+        let pages = false
         const ask = (cmd: Cmd) => {
           if (!cmds.some((c) => JSON.stringify(c) === JSON.stringify(cmd))) cmds.push(cmd)
         }
@@ -239,6 +284,7 @@ export class Store {
           const applied = applyEvent(replica, ev)
           if (applied.type === 'ignored') continue
           changed = true
+          if (aboutDocs(ev.kind)) pages = true
           if (applied.type === 'needs-project') ask({ type: 'fetch-bundle', project: applied.project })
           else if (applied.type === 'needs-channel') ask({ type: 'fetch-channel', channel: applied.channel })
           else if (applied.type === 'needs-resync' || applied.type === 'malformed') ask({ type: 'reload' })
@@ -246,6 +292,8 @@ export class Store {
         if (changed) {
           this.#settle()
           this.#recompute()
+          // Pages being edited follow the burst once it is all in.
+          if (pages || this.#docs.editing.size > 0) cmds.push(...this.#docs.follow(now))
         } else if (messagesChanged) {
           this.#changed()
         }
@@ -258,14 +306,19 @@ export class Store {
         p.seq = update.seq
         this.#settle()
         this.#recompute()
+        // A page's save answers to the page's editing.
+        cmds.push(...this.#docs.saved(update.op, null, now))
         break
       }
       case 'failed': {
         const i = this.#pending.findIndex((x) => x.id === update.op)
         if (i < 0) break
         const [p] = this.#pending.splice(i, 1)
-        this.#notices.push(refusalNotice(p!.op, update.error))
+        // A page's save answers to the page's editing, which keeps what was typed.
+        const pageSave = this.#docs.isSave(update.op)
+        if (!pageSave) this.#notices.push(refusalNotice(p!.op, update.error))
         this.#recompute()
+        if (pageSave) cmds.push(...this.#docs.saved(update.op, update.error, now))
         break
       }
       case 'messages': {
@@ -288,9 +341,14 @@ export class Store {
         break
       }
       case 'live':
-        if (this.#chat.onLive(update.live, this.#replica?.me ?? '', now)) this.#changed()
+        if (update.live.kind === 'doc.lease' || update.live.kind === 'doc.frame') {
+          cmds.push(...this.#docs.onLive(update.live, now))
+        } else if (this.#chat.onLive(update.live, this.#replica?.me ?? '', now)) {
+          this.#changed()
+        }
         break
     }
+    if (this.#docs.revision !== this.#docsTold) this.#changed()
     return cmds
   }
 
@@ -420,6 +478,67 @@ export class Store {
     return { type: 'live', live: { kind: 'typing', channel_id: channel, user_id: shown.me } }
   }
 
+  // --- Pages ---
+
+  /** The page this person is editing here, if they are (not one they left). The page reads it
+   * after each change (`revision`): it changes in place. */
+  docEditing(doc: string): Readonly<Editing> | undefined {
+    return this.#docs.editingOf(doc)
+  }
+
+  /** Whether any page has editing under way (typing to send or save), so time should pass
+   * quickly. */
+  get editingAny(): boolean {
+    return this.#docs.editing.size > 0
+  }
+
+  /** Who is editing a page now, if anyone. Read here, not from the snapshot shown: leases change
+   * with every frame of typing, which shows no new snapshot. */
+  editor(doc: string, now: number): string | null {
+    return this.#docs.editorOf(doc, now)
+  }
+
+  /** The text someone else is typing in a page, while they hold it. */
+  liveText(doc: string, now: number): LiveText | undefined {
+    return this.#docs.liveText(doc, now)
+  }
+
+  /** The person starts editing a page, from its text as shown. Nothing is sent until they type.
+   * `false` when they can't: they may only read it, or someone else is editing it. */
+  startEditing(doc: string, now: number): boolean {
+    return this.#docsDid(() => this.#docs.start(doc, now))
+  }
+
+  /** The person typed: the editor's whole text. It goes to the others at most every 250 ms and is
+   * saved 700 ms after the last key. */
+  typeDoc(doc: string, text: string, now: number): Cmd[] {
+    return this.#docsDid(() => this.#docs.type(doc, text, now))
+  }
+
+  /** The person leaves a page (views it, or goes elsewhere): what isn't saved is saved now, then
+   * the page is let go. */
+  stopEditing(doc: string, now: number): Cmd[] {
+    return this.#docsDid(() => this.#docs.stop(doc, now))
+  }
+
+  /** Saves what is typed in every page now, without waiting for the pause, and lets each page go
+   * once saved (signing out, closing the tab). */
+  saveAllNow(now: number): Cmd[] {
+    return this.#docsDid(() => this.#docs.saveAllNow(now))
+  }
+
+  /** Settles a conflict the person was shown (a `doc-conflict` notice). */
+  settleConflict(doc: string, how: Settle, mine: string, theirs: string, theirsVersion: number, now: number): Cmd[] {
+    return this.#docsDid(() => this.#docs.settle(doc, how, mine, theirs, theirsVersion, now))
+  }
+
+  /** Runs a step of the pages' editing, and tells the listeners if it changed what they show. */
+  #docsDid<T>(step: () => T): T {
+    const out = step()
+    if (this.#docs.revision !== this.#docsTold) this.#changed()
+    return out
+  }
+
   /** The checks for chat changes that need the messages, which the snapshot doesn't have: one's
    * own message, sent and not deleted. */
   #chatAllows(shown: Snapshot, op: Op): boolean {
@@ -432,13 +551,14 @@ export class Store {
   }
 
   /** Time passes: accepted changes whose event never came are dropped (it may have been filtered
-   * away), and typing that stopped goes. Returns what to send. */
+   * away), typing that stopped goes, and pages move on (text sent, saved, leases ended). Returns
+   * what to send. */
   tick(now: number): Cmd[] {
     const before = this.#pending.length
     this.#pending = this.#pending.filter((p) => p.ackedAt === null || now - p.ackedAt < ACK_WAIT)
     if (this.#pending.length !== before) this.#recompute()
     if (this.#chat.expire(now)) this.#changed()
-    return []
+    return this.#docsDid(() => this.#docs.tick(now))
   }
 
   /** Drops accepted changes the replica already shows: it has reached the seq of their event, or
@@ -471,6 +591,7 @@ export class Store {
   }
 
   #changed(): void {
+    this.#docsTold = this.#docs.revision
     this.revision++
     for (const listener of this.#listeners) listener()
   }
@@ -554,6 +675,26 @@ function allowed(snap: Snapshot, op: Op): boolean {
       return (
         canRemoveMember(snap, op.channel_id, op.user) && channelMembers(snap, op.channel_id).includes(op.user)
       )
+    case 'CreateDoc':
+      return !Object.hasOwn(snap.docs, op.doc.id) && canCreate(snap, op.doc.project_id, op.doc.parent_id)
+    case 'RenameDoc':
+      return canEdit(snap, op.id) && !(docTitle(op.title) instanceof Invalid)
+    case 'MoveDoc': {
+      const doc = Object.hasOwn(snap.docs, op.id) ? snap.docs[op.id] : undefined
+      return (
+        doc !== undefined &&
+        canEdit(snap, op.id) &&
+        (op.parent_id === null || parentsFor(snap, doc).some(([, d]) => d.id === op.parent_id))
+      )
+    }
+    case 'ArchiveDoc':
+    case 'SaveDoc':
+    case 'RestoreRevision':
+      return canEdit(snap, op.id)
+    case 'RestoreDoc': {
+      const doc = Object.hasOwn(snap.docs, op.id) ? snap.docs[op.id] : undefined
+      return doc !== undefined && doc.archived_at !== null && levelUnarchived(snap, doc) >= Level.Edit
+    }
     default:
       return at(Level.Edit)
   }

@@ -173,6 +173,22 @@ Rust code writes (`web/tests/spec/chat.json`).
 | 3.6 | Cmd-K finds channels, people and messages (the server's search); a work item's "Mentioned in"; @ in a work item's notes | browser tests |
 | 3.7 | M4's exit check, a guest can't see or find other channels, in the browser and against the server; a channel of 10,000 messages scrolls smoothly; Arabic on the new screens; screenshots; the W3 report | browser tests and the hand run |
 
+### W4 steps
+
+The screens of M5 on the web, with the prototype's markup, styles and wording, and M5's choices
+where the prototype draws nothing. The rules are ported from `crates/ob-client` (`src/docs.rs`),
+with its tests (`src/tests/docs_tests.rs`) as the spec, and from `crates/ob-shared/src/docs.rs`,
+with cases the Rust code writes (`web/tests/spec/docs.json`).
+
+| Step | What | Checked by |
+|---|---|---|
+| 4.1 | Pages in the client state: titles and text as the server takes them; a place's pages as a tree, the pages above one and where it can move; who may read, edit, make, move, archive and restore a page; who is editing one, and the text they are typing; this person's editing (the whole text sent at most every 250 ms, saved 700 ms after the last key, one save at a time naming the version it started from; a save that crossed someone else's keeps both texts; text that can't be saved is kept for the person); the changes (new page, rename, move, archive, restore, save, restore a version) shown at once and refused before sending where the server would refuse; History and "Mentioned in" asked of the server | the Rust tests and the Rust code's cases, ported to Vitest |
+| 4.2 | The live session for pages: the text goes out as frames, others' frames and leases come in, and frames and saves go out on time while a page is being edited; offline, typed text waits and is saved once back; leaving a page, or signing out, saves first and then lets the page go | unit tests with a fake server; two people's sessions against a real server, without a page: one sees the other's typing within 2 s, and a forced conflict keeps both texts |
+| 4.3 | The sidebar's Docs (the workspace's pages as a tree) and a project's Docs tab; a page at `/w/<workspace>/d/<page>`: where it is, its title and version, its formatted text, who is editing it with their text as they type, "Mentioned in"; page chips open their page; the pages' code loads when a page first opens | browser tests in two browsers |
+| 4.4 | Editing a page: the editor (Markdown text, each line in its own direction, `@` for people, work items and pages), the title, autosave and what the header says about it, the end of the lease, the conflict dialog | unit tests for the editor's rules; browser tests, and planted faults they must catch |
+| 4.5 | History with Restore; New page, Move, Archive and Restore; the page menu, its keys and Cmd-K (pages found by title and text, the page commands); `@` offers pages in messages and notes | browser tests, and planted faults they must catch |
+| 4.6 | M5's exit check in two browsers (typing seen within 2 s; a forced conflict keeps both texts); a long page edits without dropped frames; Arabic on the new screens; screenshots; the W4 report | browser tests and the hand run |
+
 ## Risks
 
 - The screens are rebuilt from M2 to M7. The server, the rules and their tests don't change, so

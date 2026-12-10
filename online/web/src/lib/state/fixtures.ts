@@ -310,6 +310,19 @@ export function docsWorld(me: number): Snapshot {
   return snap
 }
 
+/** A page event in the workspace (`staff`) or a project. */
+export function docEvent(seq: number, actor: number, kind: string, record: DocRecord): EventEnvelope {
+  return {
+    seq,
+    at: t0,
+    actor: uid(actor),
+    scope: record.project_id === null ? 'staff' : 'project',
+    scope_id: record.project_id,
+    kind,
+    data: structuredClone(record) as JsonValue,
+  }
+}
+
 /** Freezes a snapshot and everything in it, so a test fails if anything writes to it. */
 export function deepFreeze<T>(value: T): T {
   if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {

@@ -1,9 +1,11 @@
 //! The rules the web app ports to TypeScript, written out as cases for its tests
 //! (`web/tests/spec/`), so they check that it answers as this crate does: the access rule, search
-//! folding and scoring, order keys, project keys, and chat's names, messages, mentions and live
-//! frames. `scripts/web-types.sh` runs this with `OB_SPEC_DIR` set; without it, it does nothing.
+//! folding and scoring, order keys, project keys, chat's names, messages, mentions and live frames,
+//! and pages' titles, text and times. `scripts/web-types.sh` runs this with `OB_SPEC_DIR` set;
+//! without it, it does nothing.
 use std::path::Path;
 
+use chrono::{DateTime, Utc};
 use ob_shared::access::{
     ChannelFacts, DocFacts, all_channel_combinations, all_combinations, all_doc_combinations, can_post,
     channel_visible, doc_level, project_level,
@@ -12,6 +14,7 @@ use ob_shared::chat::{
     Mention, Named, channel_name, doc_mention, mention_query, message_body, person_mention, plain_text, readable, scan,
     storable, topic,
 };
+use ob_shared::docs::{doc_content, doc_title};
 use ob_shared::fold::fold;
 use ob_shared::position::{key_between, spread};
 use ob_shared::rules::keys::{normalized_key, parse_ref, suggested_key, unique_key};
@@ -32,6 +35,7 @@ fn export_spec() {
         ("keys.json", keys()),
         ("search.json", search()),
         ("chat.json", chat()),
+        ("docs.json", docs()),
     ] {
         std::fs::write(dir.join(name), one_case_a_line(&cases) + "\n").unwrap();
     }
@@ -467,9 +471,9 @@ fn chat() -> Value {
     })
 }
 
-/// Live frames as read (kind and data in, kind and data of what was read out): who is online and
-/// who is typing, written every way an id is read, and frames that don't read. (Pages' frames
-/// join in W4.)
+/// Live frames as read (kind and data in, kind and data of what was read out): who is online, who
+/// is typing, and who is editing a page, its lease and its text, written every way an id and a time
+/// are read, and frames that don't read.
 fn lives() -> Value {
     let a = Uuid::from_u128(0x67e5_5044_10b1_426f_9247_bb68_0e5f_e0c8);
     let b = Uuid::from_u128(11);
@@ -493,6 +497,31 @@ fn lives() -> Value {
         ("typing", json!({ "user_id": a })),
         ("typing", Value::Null),
         ("typing", json!("x")),
+        ("doc.edit", json!({ "doc_id": b, "editing": true })),
+        ("doc.edit", json!({ "doc_id": simple, "editing": false, "more": 1 })),
+        ("doc.edit", json!({ "doc_id": b })),
+        ("doc.edit", json!({ "doc_id": b, "editing": 1 })),
+        ("doc.edit", json!({ "editing": true })),
+        ("doc.lease", json!({ "doc_id": b, "user_id": a, "until": "2026-12-10T10:00:30.123456789Z" })),
+        ("doc.lease", json!({ "doc_id": b, "user_id": null, "until": null })),
+        ("doc.lease", json!({ "doc_id": b })),
+        ("doc.lease", json!({ "doc_id": b, "user_id": upper, "until": "2026-12-10 13:00:30.5+03:00" })),
+        ("doc.lease", json!({ "doc_id": b, "user_id": a, "until": "soon" })),
+        ("doc.lease", json!({ "doc_id": b, "user_id": a, "until": 30 })),
+        ("doc.lease", json!({ "doc_id": b, "user_id": "x", "until": null })),
+        ("doc.lease", json!({ "user_id": a, "until": null })),
+        (
+            "doc.frame",
+            json!({ "doc_id": b, "user_id": a, "content": "# Plan\n\nمرحبا", "until": "2026-12-10T10:00:30Z" }),
+        ),
+        ("doc.frame", json!({ "doc_id": b, "content": "" })),
+        ("doc.frame", json!({ "doc_id": braced, "content": "x", "until": null, "seq": 4 })),
+        ("doc.frame", json!({ "doc_id": b, "content": "x", "until": "2026-12-10t10:00:30.25z" })),
+        ("doc.frame", json!({ "doc_id": b, "user_id": null, "content": "x" })),
+        ("doc.frame", json!({ "doc_id": b, "user_id": a, "content": 5 })),
+        ("doc.frame", json!({ "doc_id": b, "user_id": a })),
+        ("doc.frame", json!({ "doc_id": b, "content": "x", "until": "2026-12-10T10:00:30" })),
+        ("doc.frame", json!(["x"])),
         ("shrug", json!({ "users": [] })),
         ("", json!({})),
     ];
@@ -504,4 +533,139 @@ fn lives() -> Value {
         })
         .collect();
     Value::Array(cases)
+}
+
+/// Pages' titles and text as stored ([as written, as stored or null, why not or null]), and times
+/// as a page's lease carries them: read as serde reads a `DateTime<Utc>` and written back as it
+/// writes one (null where it doesn't read).
+fn docs() -> Value {
+    let stored = |result: Result<String, ob_shared::error::Invalid>| match result {
+        Ok(text) => json!([text, null]),
+        Err(e) => json!([null, e.message]),
+    };
+    let case = |text: &str, result: Value| json!([text, result[0], result[1]]);
+    let titles: Vec<Value> = [
+        "  Team handbook ",
+        "   ",
+        "",
+        "Launch\r\nplan\n",
+        "a\rb",
+        "\r\n\r\nx\r\n",
+        "a\n\n  \nb",
+        "\u{85}x\u{a0}y\u{3000}",
+        "x\u{2028}y",
+        "\u{feff}x",
+        "tab\there",
+        "خطة الإطلاق",
+        &"ب".repeat(200),
+        &"ب".repeat(201),
+        &"😀".repeat(200),
+        &"😀".repeat(201),
+        &format!("{}\n{}", "a".repeat(100), "b".repeat(99)),
+        &format!("{}\n{}", "a".repeat(100), "b".repeat(100)),
+        &format!("  {}  ", "e\u{301}".repeat(100)),
+    ]
+    .into_iter()
+    .map(|t| case(t, stored(doc_title(t))))
+    .collect();
+    let contents: Vec<Value> =
+        ["  # Title\r\n\r\n- one  \n", "", "a\r\r\nb", "\r", "\n\r", "x\r\n\r\n", "ب\r\nج", "\u{2028}\r\n"]
+            .into_iter()
+            .map(|t| case(t, stored(doc_content(t))))
+            .collect();
+    let times: Vec<Value> = [
+        "2026-12-10T10:00:30Z",
+        "2026-12-10T10:00:30.5Z",
+        "2026-12-10T10:00:30.1Z",
+        "2026-12-10T10:00:30.12Z",
+        "2026-12-10T10:00:30.123Z",
+        "2026-12-10T10:00:30.010Z",
+        "2026-12-10T10:00:30.1234Z",
+        "2026-12-10T10:00:30.123456Z",
+        "2026-12-10T10:00:30.000001Z",
+        "2026-12-10T10:00:30.123456789Z",
+        "2026-12-10T10:00:30.000000001Z",
+        "2026-12-10T10:00:30.1234567891Z",
+        "2026-12-10T10:00:30.000000000000000000001Z",
+        "2026-12-10T10:00:30.000Z",
+        "2026-12-10T10:00:30.Z",
+        "2026-12-10T10:00:30 .5Z",
+        "2026-12-10T10:00:30.5 Z",
+        "2026-12-10t10:00:30z",
+        "2026-12-10 10:00:30Z",
+        "2026-12-10\u{3000}10:00:30Z",
+        "2026-12-10T10:00:30+03:00",
+        "2026-12-10T01:00:30+03:00",
+        "2026-12-31T23:30:00-01:00",
+        "2026-12-10T10:00:30+0300",
+        "2026-12-10T10:00:30 +03:00",
+        "2026-12-10T10:00:30+03 00",
+        "2026-12-10T10:00:30+03::00",
+        "2026-12-10T10:00:30+03",
+        "2026-12-10T10:00:30+030",
+        "2026-12-10T10:00:30+3:00",
+        "2026-12-10T10:00:30+03:00:00",
+        "2026-12-10T10:00:30\u{2212}03:30",
+        "2026-12-10T10:00:30+00:00",
+        "2026-12-10T10:00:30-00:00",
+        "2026-12-10T10:00:30+23:59",
+        "2026-12-10T10:00:30+24:00",
+        "2026-12-10T10:00:30+03:60",
+        "2026-12-10T10:00:30UTC",
+        "2026-12-10T10:00:30 utc",
+        "2026-12-10T10:00:30UTC+01:00",
+        "2026-12-10T10:00:30",
+        "2026-12-10",
+        "",
+        "soon",
+        " 2026-12-10T10:00:30Z",
+        "2026-12-10T10:00:30Z ",
+        "2026-12-10T10:00:30Zx",
+        "2026 - 12 - 10T 10 : 00 : 30Z",
+        "2026-12-10T10:00:30\u{a0}Z",
+        "2026-12-10T10:00:30\u{85}Z",
+        "2026-12-10T10:00:30\u{feff}Z",
+        "2026-1-5T1:2:3Z",
+        "99-12-10T10:00:30Z",
+        "0099-12-10T10:00:30Z",
+        "20261-12-10T10:00:30Z",
+        "+2026-12-10T10:00:30Z",
+        "+002026-12-10T10:00:30Z",
+        "+12026-12-10T10:00:30Z",
+        "-0001-12-10T10:00:30Z",
+        "-0000-01-01T00:00:00Z",
+        "0000-01-01T00:30:00+01:00",
+        "9999-12-31T23:30:00-01:00",
+        "+262142-12-31T23:59:59Z",
+        "+262142-12-31T23:59:59-00:01",
+        "+262143-01-01T00:00:00Z",
+        "+262143-01-01T00:30:00+01:00",
+        "-262144-12-31T23:30:00-01:00",
+        "-262143-01-01T00:00:00Z",
+        "-262143-01-01T00:00:00+00:01",
+        "+99999999999999999999-01-01T00:00:00Z",
+        "2024-02-29T00:00:00Z",
+        "2026-02-29T00:00:00Z",
+        "1900-02-29T00:00:00Z",
+        "2000-02-29T00:00:00Z",
+        "2026-04-31T00:00:00Z",
+        "2026-13-01T00:00:00Z",
+        "2026-00-01T00:00:00Z",
+        "2026-12-00T00:00:00Z",
+        "2026-12-10T24:00:00Z",
+        "2026-12-10T10:60:00Z",
+        "2026-12-10T23:59:60Z",
+        "2026-12-10T23:59:60.5+01:00",
+        "2026-12-31T23:59:60.25-00:30",
+        "2026-12-10T10:00:61Z",
+        "\u{ff12}\u{ff10}\u{ff12}\u{ff16}-12-10T10:00:30Z",
+        "1969-12-31T23:59:59.999999999Z",
+    ]
+    .into_iter()
+    .map(|t| {
+        let read = serde_json::from_value::<DateTime<Utc>>(json!(t)).ok();
+        json!([t, read.map(|t| serde_json::to_value(t).unwrap())])
+    })
+    .collect();
+    json!({ "titles": titles, "contents": contents, "times": times })
 }

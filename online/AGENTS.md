@@ -165,8 +165,12 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   `src/lib/state/` the client's state, ported from `ob-client` and `ob-shared` with their tests (the
   replica, changes shown at once, queries, the access rule, Arabic folding, positions; `chat.ts`
   channels, a channel's messages a page at a time, who is online and typing, what @ offers,
-  `chat-rules.ts` channel names, message text and the mentions in it, and `docs.ts` what the person
-  may do with a page),
+  `chat-rules.ts` channel names, message text and the mentions in it, `docs.ts` pages: what the
+  person may do with one, the tree, who is editing which page and the text they type (kept beside
+  the snapshot, so a lease or a frame redraws only that page), and the person's own editing (the
+  text sent live, autosave, the lease, conflicts that keep both texts), `docs-rules.ts` page titles
+  and text as the server takes them, leases and the tree, `time.ts` times as the server reads and
+  writes them),
   `src/lib/types/` generated from the Rust types (never edit: `scripts/web-types.sh`),
   `src/screens/` the screens (`Shell.svelte` the signed-in page: the session, the shortcuts, the
   sidebar, the screens in `screens/shell/` (`Members.svelte` the owner's and admins' list of people,

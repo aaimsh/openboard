@@ -4,9 +4,10 @@
 // client made for a new record (so a retry can't make two) and anchors for moves.
 //
 // The changes of W1 (work items, projects, labels, modules and pins), W2 (people, project
-// access, invites) and W3 (chat). Pages come with their screens.
+// access, invites), W3 (chat) and W4 (pages).
 import type { ChannelKind } from '../types/ChannelKind'
 import type { ChannelRecord } from '../types/ChannelRecord'
+import type { DocRecord } from '../types/DocRecord'
 import type { PinKind } from '../types/PinKind'
 import type { Priority } from '../types/Priority'
 import type { ProjectRole } from '../types/ProjectRole'
@@ -18,6 +19,7 @@ import type { WorkspaceRole } from '../types/WorkspaceRole'
 import { Level } from './access'
 import { dmWith } from './chat'
 import { channelName } from './chat-rules'
+import { UNTITLED, docTitle, siblings, subtree } from './docs-rules'
 import { Invalid } from './invalid'
 import { DEFAULT_PROJECT_ICON, DEFAULT_THEME_INTENSITY } from './model'
 import { keyBetween, place } from './position'
@@ -26,6 +28,7 @@ import { deleteLabel, deleteModule, deleteTask, newReadState, removeProject, set
 import { normalizedIcon, normalizedKey, normalizedThemeColors, suggestedKey } from './rules'
 import { own } from './snapshot'
 import { compareAscii, trim } from './text'
+import { compareTimes } from './time'
 
 /** A new work item, with the id made here. */
 export interface NewTask {
@@ -77,6 +80,15 @@ export interface NewChannel {
   topic: string
   /** For a private channel: who else is in it. */
   members: string[]
+}
+
+/** A new page, with the id made here. It goes at the end of its parent's pages (or of its place's). */
+export interface NewDoc {
+  id: string
+  project_id: string | null
+  parent_id: string | null
+  title: string
+  content: string
 }
 
 /** Fields to change on a project; a field left out stays as it is. */
@@ -147,6 +159,19 @@ export type Op =
   | { type: 'AddChannelMember'; channel_id: string; user: string }
   /** Takes someone out of a private channel; oneself, to leave it. */
   | { type: 'RemoveChannelMember'; channel_id: string; user: string }
+  | { type: 'CreateDoc'; doc: NewDoc }
+  | { type: 'RenameDoc'; id: string; title: string }
+  /** Under `parent_id` (null: the top of its place), right after `after` or right before `before`;
+   * neither means the end. */
+  | { type: 'MoveDoc'; id: string; parent_id: string | null; after: string | null; before: string | null }
+  /** Archives the page with the pages under it. */
+  | { type: 'ArchiveDoc'; id: string }
+  /** Restores the page with the pages archived with it. */
+  | { type: 'RestoreDoc'; id: string }
+  /** Saves a page's text; refused if `base_version` is not its version any more. */
+  | { type: 'SaveDoc'; id: string; base_version: number; content: string }
+  /** Saves an earlier revision's text (`content`, shown at once) as a new version. */
+  | { type: 'RestoreRevision'; id: string; revision: string; base_version: number; content: string }
 
 /** An HTTP request, relative to `/api/v1`. */
 export interface Request {
@@ -181,6 +206,8 @@ export function entity(op: Op): string {
       return op.channel_id
     case 'CreateChannel':
       return op.channel.id
+    case 'CreateDoc':
+      return op.doc.id
     default:
       return op.id
   }
@@ -241,6 +268,15 @@ export function projectOf(op: Op, snap: Snapshot): string | null {
     case 'OpenDm':
     case 'AddChannelMember':
     case 'RemoveChannelMember':
+      return null
+    // Pages are checked against the page (see the store's `allowed`).
+    case 'CreateDoc':
+    case 'RenameDoc':
+    case 'MoveDoc':
+    case 'ArchiveDoc':
+    case 'RestoreDoc':
+    case 'SaveDoc':
+    case 'RestoreRevision':
       return null
   }
 }
@@ -369,6 +405,38 @@ export function request(op: Op, ws: string): Request {
       return { method: 'PUT', path: `/channels/${op.channel_id}/members/${op.user}`, body: {} }
     case 'RemoveChannelMember':
       return { method: 'DELETE', path: `/channels/${op.channel_id}/members/${op.user}` }
+    case 'CreateDoc': {
+      const d = op.doc
+      return {
+        method: 'POST',
+        path: `/workspaces/${ws}/docs`,
+        body: { id: d.id, project_id: d.project_id, parent_id: d.parent_id, title: d.title, content: d.content },
+      }
+    }
+    case 'RenameDoc':
+      return { method: 'PATCH', path: `/docs/${op.id}`, body: { title: op.title } }
+    case 'MoveDoc':
+      return {
+        method: 'POST',
+        path: `/docs/${op.id}/move`,
+        body: { parent_id: op.parent_id, after: op.after, before: op.before },
+      }
+    case 'ArchiveDoc':
+      return { method: 'POST', path: `/docs/${op.id}/archive` }
+    case 'RestoreDoc':
+      return { method: 'POST', path: `/docs/${op.id}/restore` }
+    case 'SaveDoc':
+      return {
+        method: 'PUT',
+        path: `/docs/${op.id}/content`,
+        body: { base_version: op.base_version, content: op.content },
+      }
+    case 'RestoreRevision':
+      return {
+        method: 'POST',
+        path: `/docs/${op.id}/revisions/${op.revision}/restore`,
+        body: { base_version: op.base_version },
+      }
   }
 }
 
@@ -713,6 +781,116 @@ export function applyOp(op: Op, snap: Snapshot, now: string): void {
         )
       }
       return
+    case 'CreateDoc': {
+      const d = op.doc
+      if (Object.hasOwn(snap.docs, d.id)) return
+      const position = placeDoc(snap, d.project_id, d.parent_id, d.id, null, null)
+      const title = docTitle(d.title)
+      own(snap, 'docs')[d.id] = {
+        id: d.id,
+        project_id: d.project_id,
+        parent_id: d.parent_id,
+        title: title instanceof Invalid ? UNTITLED : title,
+        content: d.content.replaceAll('\r\n', '\n'),
+        version: 1,
+        position,
+        archived_at: null,
+        created_by: snap.me,
+        created_at: now,
+        updated_by: snap.me,
+        updated_at: now,
+      }
+      return
+    }
+    case 'RenameDoc': {
+      const d = docIn(snap, op.id)
+      const title = docTitle(op.title)
+      if (d !== undefined && !(title instanceof Invalid)) own(snap, 'docs')[op.id] = { ...d, title }
+      return
+    }
+    case 'MoveDoc': {
+      const d = docIn(snap, op.id)
+      if (d === undefined) return
+      const position = placeDoc(snap, d.project_id, op.parent_id, op.id, op.after, op.before)
+      own(snap, 'docs')[op.id] = { ...d, parent_id: op.parent_id, position }
+      return
+    }
+    case 'ArchiveDoc':
+      for (const page of subtree(snap.docs, op.id)) {
+        const d = docIn(snap, page)
+        if (d === undefined || d.archived_at !== null) continue
+        own(snap, 'docs')[page] = { ...d, archived_at: now }
+        if (Object.hasOwn(snap.leases, page)) delete own(snap, 'leases')[page]
+      }
+      return
+    case 'RestoreDoc': {
+      const when = docIn(snap, op.id)?.archived_at ?? null
+      if (when === null) return
+      // The pages archived with it come back with it.
+      for (const page of subtree(snap.docs, op.id)) {
+        const d = docIn(snap, page)
+        if (d !== undefined && d.archived_at !== null && compareTimes(d.archived_at, when) === 0) {
+          own(snap, 'docs')[page] = { ...d, archived_at: null }
+        }
+      }
+      // Under a page that is gone or still archived, it goes to the top of its place.
+      const d = docIn(snap, op.id)!
+      if (d.parent_id === null) return
+      const parent = docIn(snap, d.parent_id)
+      if (parent === undefined || parent.archived_at !== null) {
+        const position = placeDoc(snap, d.project_id, null, op.id, null, null)
+        own(snap, 'docs')[op.id] = { ...d, parent_id: null, position }
+      }
+      return
+    }
+    case 'SaveDoc': {
+      const d = docIn(snap, op.id)
+      if (d === undefined || d.version !== op.base_version) return
+      const content = op.content.replaceAll('\r\n', '\n')
+      if (d.content !== content) {
+        own(snap, 'docs')[op.id] = { ...d, content, version: d.version + 1, updated_by: snap.me, updated_at: now }
+      }
+      return
+    }
+    case 'RestoreRevision': {
+      const d = docIn(snap, op.id)
+      if (d === undefined || d.version !== op.base_version) return
+      own(snap, 'docs')[op.id] = {
+        ...d,
+        content: op.content,
+        version: d.version + 1,
+        updated_by: snap.me,
+        updated_at: now,
+      }
+      return
+    }
+  }
+}
+
+/** The page with this id, if the snapshot has it. */
+function docIn(snap: Snapshot, id: string): DocRecord | undefined {
+  return Object.hasOwn(snap.docs, id) ? snap.docs[id] : undefined
+}
+
+/** The position a page gets among the live pages under `parent` in its place: after `after`,
+ * before `before`, or at the end. A neighbour that is gone means the end. */
+function placeDoc(
+  snap: Snapshot,
+  project: string | null,
+  parent: string | null,
+  page: string,
+  after: string | null,
+  before: string | null,
+): string {
+  const list = siblings(snap.docs, project, parent).filter(([id]) => id !== page)
+  try {
+    return place(list, after, before, false)
+  } catch {
+    try {
+      return place(list, null, null, false)
+    } catch {
+      return '~'
+    }
   }
 }
 

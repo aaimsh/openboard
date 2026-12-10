@@ -386,10 +386,11 @@
             toasts.show(notice.message)
             if (notice.op.type === 'CreateProject') unmade(notice.op.project.key)
             else if (notice.op.type === 'CreateChannel') unmadeChannel(notice.op.channel.id)
-          } else {
+          } else if (notice.type === 'notes-conflict') {
             const { task, mine, theirs, theirsVersion } = notice
             conflicts = [...conflicts, { task, mine, theirs, theirsVersion }]
           }
+          // Pages' notices come with the page's editor (W4.4): nothing edits a page before it.
         }
         if (store.shown !== null) followOpeningDm(store.shown)
         if (store.conn === 'signed-out' && !leaving) onSignedOut(true)

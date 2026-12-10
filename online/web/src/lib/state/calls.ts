@@ -1,9 +1,9 @@
 // Requests whose answer the page needs, not only "accepted" (ob_client::calls): a new invite or
 // reset link (shown once: the server keeps only its hash), the audit log, the person's sessions,
-// a new password, messages found or mentioning a work item. Nothing is shown before the answer, so
-// they don't go through the store's changes shown at once; the live session sends them in the same
-// queue as the changes, so an invite naming a project made a moment ago arrives after that project,
-// and a search finds the message just sent.
+// a new password, messages found or mentioning a work item or a page, a page's history. Nothing is
+// shown before the answer, so they don't go through the store's changes shown at once; the live
+// session sends them in the same queue as the changes, so an invite naming a project made a moment
+// ago arrives after that project, and a search finds the message just sent.
 import type { AuditEntry } from '../types/AuditEntry'
 import type { InviteProjectRecord } from '../types/InviteProjectRecord'
 import type { MessageRecord } from '../types/MessageRecord'
@@ -29,6 +29,10 @@ export type Call =
   | { type: 'Search'; q: string }
   /** The messages that mention a work item, newest first (its "Mentioned in"). */
   | { type: 'TaskMentions'; task: string }
+  /** A page's revisions, newest first (its History). */
+  | { type: 'DocRevisions'; doc: string }
+  /** The messages that mention a page, in channels this person can see (its "Mentioned in"). */
+  | { type: 'DocMentions'; doc: string }
 
 /** A request, relative to `/api/v1`. */
 export interface CallRequest {
@@ -68,6 +72,10 @@ export function callRequest(call: Call, ws: string): CallRequest {
       return { method: 'GET', path: `/workspaces/${ws}/search?q=${encodeURIComponent(call.q)}&limit=1` }
     case 'TaskMentions':
       return { method: 'GET', path: `/tasks/${call.task}/mentions` }
+    case 'DocRevisions':
+      return { method: 'GET', path: `/docs/${call.doc}/revisions` }
+    case 'DocMentions':
+      return { method: 'GET', path: `/docs/${call.doc}/mentions` }
   }
 }
 

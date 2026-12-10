@@ -25,6 +25,22 @@ export function trimEnd(text: string): string {
   return text.replace(END, '')
 }
 
+/** `str::len`: the text's length in UTF-8 bytes (a surrogate without its pair counts as the
+ * U+FFFD it is written as). */
+export function byteLength(text: string): number {
+  let n = 0
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    if (c < 0x80) n += 1
+    else if (c < 0x800) n += 2
+    else if (c >= 0xd800 && c < 0xdc00 && i + 1 < text.length && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+      n += 4
+      i++
+    } else n += 3
+  }
+  return n
+}
+
 /** `char::is_whitespace`, for one character. */
 export function isSpace(char: string): boolean {
   return ONE_SPACE.test(char)

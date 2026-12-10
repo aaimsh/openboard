@@ -14,7 +14,7 @@ import { fold } from './fold'
 import { isStaff } from './model'
 import { levelOf, members as everyone, myRole, projects, status, taskRef } from './query'
 import { compareAscii, isolated, trim } from './text'
-import { compareMaybeTimes, compareTimes } from './time'
+import { compareMaybeTimes, compareTimes, readTime } from './time'
 
 /** Messages one page asks for. */
 export const MESSAGE_PAGE = 50
@@ -318,8 +318,8 @@ export interface Typing {
   until: number
 }
 
-/** What is live and has no seq: who is online, and who is typing. (Pages' leases and text come
- * with pages, in W4; until then their frames are `unknown`.) */
+/** What is live and has no seq: who is online, who is typing, who is editing a page and the text
+ * they are typing (`wire::Live`). Times are as `readTime` writes them. */
 export type Live =
   /** Who is online now, of the people this person can see (after each `resume`). */
   | { kind: 'online'; users: string[] }
@@ -327,6 +327,13 @@ export type Live =
   | { kind: 'presence'; user_id: string; online: boolean }
   /** Someone is typing in a channel. To the server, `user_id` is ignored: it is the sender. */
   | { kind: 'typing'; channel_id: string; user_id: string }
+  /** To the server: the sender starts (`editing`) or stops editing a page. */
+  | { kind: 'doc.edit'; doc_id: string; editing: boolean }
+  /** Who holds a page's lease now (nobody when `user_id` is null), and until when. */
+  | { kind: 'doc.lease'; doc_id: string; user_id: string | null; until: string | null }
+  /** A page's text in its editor, not saved yet. To the server, `user_id` and `until` are ignored:
+   * it is the sender, and the frame renews their lease. */
+  | { kind: 'doc.frame'; doc_id: string; user_id: string; content: string; until: string | null }
   /** A kind this version doesn't know, or one that didn't read. */
   | { kind: 'unknown' }
 
@@ -367,6 +374,28 @@ export function parseLive(kind: string, data: unknown): Live {
       const user = d.user_id === undefined ? NIL : id(d.user_id)
       return channel !== null && user !== null ? { kind, channel_id: channel, user_id: user } : UNKNOWN
     }
+    case 'doc.edit': {
+      const doc = id(d.doc_id)
+      return doc !== null && typeof d.editing === 'boolean' ? { kind, doc_id: doc, editing: d.editing } : UNKNOWN
+    }
+    case 'doc.lease': {
+      const doc = id(d.doc_id)
+      // An `Option` left out or null is none.
+      const user = d.user_id === undefined || d.user_id === null ? null : id(d.user_id)
+      const until = d.until === undefined || d.until === null ? null : readTime(d.until)
+      const read = (v: unknown, as: unknown) => v === undefined || v === null || as !== null
+      if (doc === null || !read(d.user_id, user) || !read(d.until, until)) return UNKNOWN
+      return { kind, doc_id: doc, user_id: user, until }
+    }
+    case 'doc.frame': {
+      const doc = id(d.doc_id)
+      // The server fills in who and until when (to it, both may be left out).
+      const user = d.user_id === undefined ? NIL : id(d.user_id)
+      const until = d.until === undefined || d.until === null ? null : readTime(d.until)
+      const untilRead = d.until === undefined || d.until === null || until !== null
+      if (doc === null || user === null || typeof d.content !== 'string' || !untilRead) return UNKNOWN
+      return { kind, doc_id: doc, user_id: user, content: d.content, until }
+    }
     default:
       return UNKNOWN
   }
@@ -381,6 +410,14 @@ export function liveFrame(live: Live): { kind: string; data: JsonValue } {
       return { kind: live.kind, data: { user_id: live.user_id, online: live.online } }
     case 'typing':
       return { kind: live.kind, data: { channel_id: live.channel_id, user_id: live.user_id } }
+    case 'doc.edit':
+      return { kind: live.kind, data: { doc_id: live.doc_id, editing: live.editing } }
+    case 'doc.lease':
+      return { kind: live.kind, data: { doc_id: live.doc_id, user_id: live.user_id, until: live.until } }
+    case 'doc.frame': {
+      const { doc_id, user_id, content, until } = live
+      return { kind: live.kind, data: { doc_id, user_id, content, until } }
+    }
     case 'unknown':
       return { kind: live.kind, data: null }
   }
@@ -511,6 +548,10 @@ export class Chat {
         else this.typing.push({ channel: live.channel_id, user: live.user_id, until })
         return true
       }
+      // Pages' frames are the store's (docs.ts).
+      case 'doc.edit':
+      case 'doc.lease':
+      case 'doc.frame':
       case 'unknown':
         return false
     }
