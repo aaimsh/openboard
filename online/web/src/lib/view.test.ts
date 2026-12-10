@@ -9,6 +9,8 @@ describe('a workspace’s addresses', () => {
     expect(viewOf(['pinned'])).toEqual({ kind: 'pinned' })
     expect(viewOf(['members'])).toEqual({ kind: 'members' })
     expect(viewOf(['invites'])).toEqual({ kind: 'invites' })
+    expect(viewOf(['audit'])).toEqual({ kind: 'audit' })
+    expect(viewOf(['account'])).toEqual({ kind: 'account' })
     expect(viewOf(['p', 'WEB'])).toEqual({ kind: 'project', key: 'WEB', tab: 'board' })
     expect(viewOf(['p', 'WEB', 'archive'])).toEqual({ kind: 'project', key: 'WEB', tab: 'archive' })
     expect(viewOf(['p', 'WEB', 'labels'])).toEqual({ kind: 'project', key: 'WEB', tab: 'labels' })
@@ -21,6 +23,8 @@ describe('a workspace’s addresses', () => {
       ['assigned', 'x'],
       ['members', 'x'],
       ['invites', 'x'],
+      ['audit', 'x'],
+      ['account', 'x'],
       ['p'],
       ['p', 'WEB', 'board'],
       ['p', 'WEB', 'archive', 'x'],
@@ -37,6 +41,8 @@ describe('a workspace’s addresses', () => {
       { kind: 'pinned' },
       { kind: 'members' },
       { kind: 'invites' },
+      { kind: 'audit' },
+      { kind: 'account' },
       { kind: 'project', key: 'WEB', tab: 'board' },
       { kind: 'project', key: 'WEB', tab: 'archive' },
       { kind: 'project', key: 'WEB', tab: 'labels' },
@@ -47,10 +53,10 @@ describe('a workspace’s addresses', () => {
   })
 
   it('keep the owner’s and admins’ screens apart', () => {
-    const staff = (['members', 'invites'] as const).map((kind) => staffOnly({ kind }))
-    expect(staff).toEqual([true, true])
-    const others = (['home', 'assigned', 'pinned', 'not-found'] as const).map((kind) => staffOnly({ kind }))
-    expect(others).toEqual([false, false, false, false])
+    const staff = (['members', 'invites', 'audit'] as const).map((kind) => staffOnly({ kind }))
+    expect(staff).toEqual([true, true, true])
+    const others = (['home', 'assigned', 'pinned', 'account', 'not-found'] as const).map((kind) => staffOnly({ kind }))
+    expect(others).toEqual([false, false, false, false, false])
     expect(staffOnly({ kind: 'project', key: 'WEB', tab: 'board' })).toBe(false)
   })
 

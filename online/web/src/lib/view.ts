@@ -5,6 +5,8 @@
 //   /pinned            Pinned
 //   /members           Members (the owner and admins only)
 //   /invites           Invites (the owner and admins only)
+//   /audit             the audit log (the owner and admins only)
+//   /account           the person's own account
 //   /p/WEB             the board of the project with key WEB
 //   /p/WEB/archive     its archive
 //   /p/WEB/labels      its labels and modules
@@ -33,6 +35,8 @@ export type View =
   | { kind: 'pinned' }
   | { kind: 'members' }
   | { kind: 'invites' }
+  | { kind: 'audit' }
+  | { kind: 'account' }
   | { kind: 'project'; key: string; tab: Tab }
   | { kind: 'not-found' }
 
@@ -40,8 +44,8 @@ export type View =
 export type Place = Exclude<View, { kind: 'not-found' }>
 
 const TABS: Readonly<Record<string, Tab>> = { archive: 'archive', labels: 'labels', access: 'access' }
-const SCREENS = ['assigned', 'pinned', 'members', 'invites'] as const
-const STAFF_ONLY: ReadonlySet<View['kind']> = new Set(['members', 'invites'])
+const SCREENS = ['assigned', 'pinned', 'members', 'invites', 'audit', 'account'] as const
+const STAFF_ONLY: ReadonlySet<View['kind']> = new Set(['members', 'invites', 'audit'])
 
 export function viewOf(path: readonly string[]): View {
   const [first, key, tab, ...rest] = path
@@ -64,6 +68,8 @@ export function pathOf(view: Place): string[] {
     case 'pinned':
     case 'members':
     case 'invites':
+    case 'audit':
+    case 'account':
       return [view.kind]
     case 'project':
       return view.tab === 'board' ? ['p', view.key] : ['p', view.key, view.tab]

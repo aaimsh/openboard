@@ -59,7 +59,14 @@
   const href = (to: Place) => workspacePath(workspace.slug, ...pathOf(to))
   const board = (key: string) => href({ kind: 'project', key, tab: 'board' })
   const current = (on: boolean) => (on ? 'page' : undefined)
-  const ICONS = { home: 'home', assigned: 'user', pinned: 'pin', members: 'users', invites: 'mail' } as const
+  const ICONS = {
+    home: 'home',
+    assigned: 'user',
+    pinned: 'pin',
+    members: 'users',
+    invites: 'mail',
+    audit: 'shield',
+  } as const
 </script>
 
 <nav class="side" aria-label="Workspace" {inert}>
@@ -128,6 +135,7 @@
         <div class="sec">Workspace</div>
         {@render item('members', 'Members', activeCount(snap))}
         {@render item('invites', 'Invites', openInvites(snap, timeAt(now.getTime())).length)}
+        {@render item('audit', 'Audit log', null)}
       {/if}
     {/if}
   </div>
@@ -137,6 +145,13 @@
       <bdi>{person.name}</bdi>
       <small><span class={['pres', conn === 'live' && 'on']}></span> {connection(conn)} · {person.role}</small>
     </span>
+    <a
+      class="x"
+      href={href({ kind: 'account' })}
+      title="Account"
+      aria-label="Account"
+      aria-current={current(view.kind === 'account')}><Icon name="user" /></a
+    >
     <button type="button" class="x" title="Sign out" aria-label="Sign out" onclick={onSignOut}><Icon name="out" /></button>
   </div>
 </nav>

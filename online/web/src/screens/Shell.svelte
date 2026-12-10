@@ -30,7 +30,9 @@
   import NotesConflict from './overlays/NotesConflict.svelte'
   import Palette from './overlays/Palette.svelte'
   import TaskSheet from './overlays/TaskSheet.svelte'
+  import Account from './shell/Account.svelte'
   import Assigned from './shell/Assigned.svelte'
+  import Audit from './shell/Audit.svelte'
   import Home from './shell/Home.svelte'
   import Invites from './shell/Invites.svelte'
   import Members from './shell/Members.svelte'
@@ -312,6 +314,8 @@
       pinned: 'Pinned',
       members: 'Members',
       invites: 'Invites',
+      audit: 'Audit log',
+      account: 'Account',
       'not-found': 'Not found',
     }
     const tabs = { board: '', archive: 'Archive · ', labels: 'Labels and modules · ', access: 'Members & access · ' }
@@ -383,6 +387,10 @@
     <Members {snap} {live} />
   {:else if view.kind === 'invites'}
     <Invites {snap} {live} {now} />
+  {:else if view.kind === 'audit'}
+    <Audit {snap} {now} />
+  {:else if view.kind === 'account'}
+    <Account {snap} {live} {now} />
   {:else if view.kind === 'project' && project !== undefined}
     <Project {snap} {project} tab={view.tab} {slug} {today} {live} {reveal} />
   {:else}

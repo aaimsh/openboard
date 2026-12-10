@@ -137,6 +137,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   names a project, a guest is never a manager, a role picked for a project picks it) and Invites'
   rows; `project-access.ts` a project's Members & access tab's rules (the add row offers the first
   person who can be added; a guest picked as manager is added as editor, and told so);
+  `audit.ts` the audit log read a page at a time, and who each row names; `account.ts` Account's
+  rules (the name Save sends, when a password can be sent, a session's last use);
   `clipboard.ts` copying a link, the older way where the page can't use the Clipboard API (a
   plain-http server); `markdown.ts` notes as HTML
   (markdown-it with HTML off: each block's direction from its first letter, checklists, links that
@@ -150,7 +152,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   `src/lib/types/` generated from the Rust types (never edit: `scripts/web-types.sh`),
   `src/screens/` the screens (`Shell.svelte` the signed-in page: the session, the shortcuts, the
   sidebar, the screens in `screens/shell/` (`Members.svelte` the owner's and admins' list of people,
-  `Invites.svelte` the links that still work) with a project's tabs in `screens/shell/project/` (the
+  `Invites.svelte` the links that still work, `Audit.svelte` the audit log, `Account.svelte` the
+  person's name, password and sessions) with a project's tabs in `screens/shell/project/` (the
   board, the archive, labels and modules, `Access.svelte` who can do what in it and why),
   and the one thing open over the page, from `screens/overlays/` in `parts/Overlay.svelte`:
   `TaskSheet.svelte` the work item, which saves its fields when they are left and when it closes,

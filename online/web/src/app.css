@@ -53,6 +53,8 @@ ul.plain{list-style:none;margin:0;padding:0}
 .me{border-top:1px solid var(--line);padding:8px 10px;display:flex;align-items:center;gap:8px}
 .me .t{flex:1;line-height:1.2}.me small{color:var(--mute);display:block;font-size:11px}
 .me small .pres{display:inline-block;width:7px;height:7px}
+/* Not the prototype's: Account, open, shows as the sidebar's rows do. */
+.me a.x[aria-current=page]{background:var(--sel);color:var(--acc-ink)}
 .av{width:22px;height:22px;border-radius:50%;display:inline-grid;place-items:center;color:#fff;font-size:10px;font-weight:700;flex:none}
 .av.l{width:30px;height:30px;font-size:12px}.av.off{filter:grayscale(1);opacity:.5}
 .glyph{border-radius:5px;flex:none;display:inline-grid;place-items:center;font-weight:700;color:#fff}
