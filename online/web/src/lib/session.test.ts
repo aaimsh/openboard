@@ -11,8 +11,28 @@ import {
   type Requester,
 } from './session'
 import type { MadeLink } from './state/calls'
-import { event, GUEST, OWNER, SECRET, T0, t0, task, TODO, uid, world } from './state/fixtures'
+import { MESSAGE_PAGE, TYPING_EVERY, TYPING_SHOWS } from './state/chat'
+import {
+  chatEvent,
+  chatWorld,
+  event,
+  GENERAL,
+  GUEST,
+  LEADS,
+  MEMBER,
+  message,
+  OWNER,
+  SECRET,
+  T0,
+  t0,
+  task,
+  TODO,
+  uid,
+  VIEWER,
+  world,
+} from './state/fixtures'
 import type { Op } from './state/ops'
+import { newReadState } from './state/replica'
 import { ACK_WAIT, Store, type Conn } from './state/store'
 import type { ClientFrame } from './types/ClientFrame'
 import type { ProjectBundle } from './types/ProjectBundle'
@@ -72,16 +92,16 @@ const unreachable = () => new ApiError(0, 'offline', "Can't reach the server. Ch
 
 type Handler = (body: unknown) => Promise<Answer<unknown>>
 
-function harness(me = OWNER, routes: Record<string, Handler> = {}) {
+/** A session from the snapshots of `make(me)` (`world`, or `chatWorld` for chat). */
+function harness(me = OWNER, routes: Record<string, Handler> = {}, make: (me: number) => Snapshot = world) {
   const store = new Store()
   const sockets: FakeSocket[] = []
   const calls: string[] = []
-  const lives: [string, unknown][] = []
   const statuses: Conn[] = []
   const snapshots: Snapshot[] = []
   const server: Record<string, Handler> = {
     [SNAPSHOT]: () => {
-      const snap = world(me)
+      const snap = make(me)
       snapshots.push(snap)
       return answer(snap)
     },
@@ -108,7 +128,6 @@ function harness(me = OWNER, routes: Record<string, Handler> = {}) {
       return socket as unknown as WebSocket
     },
     location: { protocol: 'https:', host: 'board.example.com' },
-    onLive: (kind, data) => lives.push([kind, data]),
   })
   session.start()
   return {
@@ -117,7 +136,6 @@ function harness(me = OWNER, routes: Record<string, Handler> = {}) {
     server,
     sockets,
     calls,
-    lives,
     statuses,
     snapshots,
     last: () => sockets.at(-1)!,
@@ -127,9 +145,9 @@ function harness(me = OWNER, routes: Record<string, Handler> = {}) {
   }
 }
 
-/** A session that is live, from the snapshot of `world(me)`. */
-async function live(me = OWNER, routes: Record<string, Handler> = {}) {
-  const h = harness(me, routes)
+/** A session that is live, from the snapshot of `make(me)`. */
+async function live(me = OWNER, routes: Record<string, Handler> = {}, make: (me: number) => Snapshot = world) {
+  const h = harness(me, routes, make)
   await h.settle()
   h.last().hello()
   await h.settle()
@@ -436,17 +454,6 @@ describe('the live session', () => {
     expect(h.sockets[0]!.closedWith).toBe(1000)
   })
 
-  it('passes on what is live (who is online, typing, editing) in order with the events', async () => {
-    const h = await live()
-    h.last().receive({ t: 'live', kind: 'online', data: { users: [uid(OWNER)] } })
-    h.last().receive({ t: 'live', kind: 'typing', data: { channel_id: uid(1), user_id: uid(2) } })
-    await h.settle()
-    expect(h.lives).toEqual([
-      ['online', { users: [uid(OWNER)] }],
-      ['typing', { channel_id: uid(1), user_id: uid(2) }],
-    ])
-  })
-
   it('sends changes one at a time, in the order they were made', async () => {
     const first = later<Answer<unknown>>()
     const sent: unknown[] = []
@@ -570,5 +577,308 @@ describe('the live session', () => {
     await vi.advanceTimersByTimeAsync(ACK_WAIT + 1000)
     expect(h.store.pendingCount).toBe(0)
     expect(title(h.store.shown, 11)).toBe('Header')
+  })
+})
+
+describe('chat in the live session', () => {
+  const MESSAGES = `GET /channels/${uid(GENERAL)}/messages?limit=${MESSAGE_PAGE}`
+  /** How many times `route` was asked for. */
+  const asked = (h: { calls: string[] }, route = MESSAGES) => h.calls.filter((c) => c === route).length
+  /** The seqs of a channel's messages shown, or null before its first page. */
+  const seqs = (h: { store: Store }, channel = GENERAL) =>
+    h.store.messages(uid(channel))?.map((m) => m.record.seq) ?? null
+  /** The frame of event `seq`: message `n` of `channel`, written by `author`. */
+  const said = (seq: number, channel: number, n: number, author: number) => ({
+    t: 'ev',
+    ...chatEvent(seq, author, 'message.created', channel, message(channel, n, author, `message ${n}`)),
+  })
+  const run = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, i) => message(GENERAL, from + i, MEMBER, `message ${from + i}`))
+
+  it('fetches a followed channel’s newest page between frames: what is said meanwhile comes after it', async () => {
+    const page = later<Answer<unknown>>()
+    const h = await live(OWNER, { [MESSAGES]: () => page.promise }, chatWorld)
+    h.session.follow(uid(GENERAL))
+    await h.settle()
+    expect(asked(h)).toBe(1)
+    expect(h.store.thread(uid(GENERAL))?.loading).toBe(true)
+    // Said while the page is on its way: 3 before the server read the page, 4 after.
+    const events = h.store.messageEvents
+    h.last().receive(said(11, GENERAL, 3, MEMBER))
+    h.last().receive(said(12, GENERAL, 4, MEMBER))
+    await h.settle()
+    expect(h.store.messageEvents, 'the events wait for the page').toBe(events)
+    expect(seqs(h)).toBeNull()
+    page.give({ data: run(1, 3), seq: null })
+    await h.settle()
+    expect(seqs(h)).toEqual([1, 2, 3, 4])
+    expect(h.store.messageEvents).toBe(events + 2)
+    // After a drop the session resumes, and the events since fill in: the page isn't asked again.
+    h.last().drop()
+    await vi.advanceTimersByTimeAsync(1000)
+    h.last().hello(12)
+    await h.settle()
+    expect(h.last().sent).toEqual([{ t: 'resume', after_seq: 12 }])
+    expect(asked(h)).toBe(1)
+    expect(seqs(h)).toEqual([1, 2, 3, 4])
+  })
+
+  it('asks for a followed channel only once live, whether followed before the snapshot or offline', async () => {
+    const h = harness(OWNER, { [MESSAGES]: () => answer([]) }, chatWorld)
+    h.session.follow(uid(GENERAL))
+    await h.settle()
+    expect(h.store.shown).not.toBeNull()
+    expect(asked(h)).toBe(0)
+    h.last().hello()
+    await h.settle()
+    expect(asked(h)).toBe(1)
+    expect(seqs(h)).toEqual([])
+    // Offline: nothing is asked for, older messages neither.
+    h.last().drop()
+    await h.settle()
+    const calls = h.calls.length
+    h.session.follow(uid(LEADS))
+    h.session.loadOlder(uid(GENERAL))
+    await h.settle()
+    expect(h.calls).toHaveLength(calls)
+    await vi.advanceTimersByTimeAsync(1000)
+    h.last().hello()
+    await h.settle()
+    expect(h.calls.slice(calls)).toEqual([`GET /channels/${uid(LEADS)}/messages?limit=${MESSAGE_PAGE}`])
+  })
+
+  it('fetches the page before the first message here when asked, one at a time, between frames', async () => {
+    const OLDER = `${MESSAGES}&before=51`
+    const older = later<Answer<unknown>>()
+    const h = await live(OWNER, { [MESSAGES]: () => answer(run(51, 100)), [OLDER]: () => older.promise }, chatWorld)
+    h.session.follow(uid(GENERAL))
+    await h.settle()
+    expect(seqs(h)?.[0]).toBe(51)
+    h.session.loadOlder(uid(GENERAL))
+    h.session.loadOlder(uid(GENERAL))
+    await h.settle()
+    expect(asked(h, OLDER)).toBe(1)
+    // Message 30 is edited after the server read the page: its event waits for the page.
+    const edited = { ...message(GENERAL, 30, MEMBER, 'message 30, edited'), edited_at: '2026-12-06T09:00:00Z' }
+    h.last().receive({ t: 'ev', ...chatEvent(11, MEMBER, 'message.updated', GENERAL, edited) })
+    await h.settle()
+    older.give({ data: run(1, 50), seq: null })
+    await h.settle()
+    expect(seqs(h)).toEqual(run(1, 100).map((m) => m.seq))
+    expect(h.store.messages(uid(GENERAL))?.[29]?.record.body).toBe('message 30, edited')
+    // The first message is here: there is nothing older.
+    h.session.loadOlder(uid(GENERAL))
+    await h.settle()
+    expect(h.calls.filter((c) => c.includes('before='))).toEqual([OLDER])
+  })
+
+  it('takes a refused page (the channel went) and stays connected, and asks again after a reload', async () => {
+    let refuse = true
+    const h = await live(
+      OWNER,
+      {
+        [MESSAGES]: () =>
+          refuse ? Promise.reject(new ApiError(404, 'not_found', 'Not found.')) : answer(run(1, 1)),
+      },
+      chatWorld,
+    )
+    h.session.follow(uid(GENERAL))
+    await h.settle()
+    expect(h.store.thread(uid(GENERAL))?.refused).toBe(true)
+    expect(h.store.conn).toBe('live')
+    expect(h.sockets).toHaveLength(1)
+    // Frames go on, and the page isn't asked for again.
+    h.last().receive(ev(11, 'task.updated', { ...task(11, TODO, 1, 'Header v2', 'a') }))
+    await h.settle()
+    expect(title(h.store.shown, 11)).toBe('Header v2')
+    expect(asked(h)).toBe(1)
+    // Loaded again (the server found the cursor too old): asked again.
+    refuse = false
+    h.last().receive({ t: 'resync', head_seq: 20 })
+    await h.settle()
+    expect(asked(h)).toBe(2)
+    expect(seqs(h)).toEqual([1])
+  })
+
+  it('takes a page that doesn’t read as refused, and stays connected', async () => {
+    for (const data of [[{ ...message(GENERAL, 1, OWNER, 'hi'), seq: 'one' }], { messages: [] }, null]) {
+      const h = await live(OWNER, { [MESSAGES]: () => answer(data) }, chatWorld)
+      h.session.follow(uid(GENERAL))
+      await h.settle()
+      expect(h.store.thread(uid(GENERAL))?.refused, JSON.stringify(data)).toBe(true)
+      expect(seqs(h)).toBeNull()
+      expect(h.store.conn).toBe('live')
+      h.session.stop()
+    }
+  })
+
+  it('drops the connection when a page can’t be fetched, and asks again once back, resuming', async () => {
+    let tries = 0
+    const h = await live(
+      OWNER,
+      { [MESSAGES]: () => (++tries === 1 ? Promise.reject(unreachable()) : answer(run(1, 1))) },
+      chatWorld,
+    )
+    h.session.follow(uid(GENERAL))
+    await h.settle()
+    expect(h.store.conn).toBe('offline')
+    expect(h.sockets[0]!.closedWith).toBe(1000)
+    expect(seqs(h)).toBeNull()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(tries, 'not while offline').toBe(1)
+    h.last().hello()
+    await h.settle()
+    expect(tries).toBe(2)
+    expect(seqs(h)).toEqual([1])
+    // A page isn't owed as a bundle is: the session resumes instead of loading everything again.
+    expect(h.last().sent).toEqual([{ t: 'resume', after_seq: 10 }])
+    expect(asked(h, SNAPSHOT)).toBe(1)
+  })
+
+  it('leaves a page that comes after its connection went, and asks again on the next one', async () => {
+    const first = later<Answer<unknown>>()
+    let tries = 0
+    const fresh = message(GENERAL, 1, OWNER, 'new')
+    const h = await live(OWNER, { [MESSAGES]: () => (++tries === 1 ? first.promise : answer([fresh])) }, chatWorld)
+    h.session.follow(uid(GENERAL))
+    await h.settle()
+    h.last().drop()
+    await h.settle()
+    first.give({ data: [message(GENERAL, 1, OWNER, 'old')], seq: null })
+    await h.settle()
+    expect(seqs(h)).toBeNull()
+    await vi.advanceTimersByTimeAsync(1000)
+    h.last().hello()
+    await h.settle()
+    expect(tries).toBe(2)
+    expect(h.store.messages(uid(GENERAL))?.map((m) => m.record.body)).toEqual(['new'])
+  })
+
+  it('doesn’t count a page as owed: a bundle lost after one still starts again from a snapshot', async () => {
+    const BUNDLE = `GET /channels/${uid(LEADS)}`
+    const h = await live(
+      VIEWER,
+      { [MESSAGES]: () => answer([]), [BUNDLE]: () => Promise.reject(unreachable()) },
+      chatWorld,
+    )
+    h.session.follow(uid(GENERAL))
+    await h.settle()
+    expect(asked(h)).toBe(1)
+    const granted = { user_id: uid(VIEWER), channel_id: uid(LEADS) }
+    h.last().receive({ t: 'ev', ...event(11, OWNER, 'access.channel_granted', granted) })
+    await h.settle()
+    expect(h.store.conn).toBe('offline')
+    await vi.advanceTimersByTimeAsync(1000)
+    h.last().hello()
+    await h.settle()
+    expect(asked(h, SNAPSHOT)).toBe(2)
+  })
+
+  it('signs out when a page finds the sign-in ended', async () => {
+    const h = await live(
+      OWNER,
+      { [MESSAGES]: () => Promise.reject(new ApiError(401, 'unauthorized', 'Sign in again.')) },
+      chatWorld,
+    )
+    h.session.follow(uid(GENERAL))
+    await h.settle()
+    expect(h.store.conn).toBe('signed-out')
+  })
+
+  it('fetches a followed channel once this person is let in, after the channel', async () => {
+    const BUNDLE = `GET /channels/${uid(LEADS)}`
+    const LEADS_MESSAGES = `${BUNDLE}/messages?limit=${MESSAGE_PAGE}`
+    const members = [OWNER, MEMBER, VIEWER].map((n) => ({ channel_id: uid(LEADS), user_id: uid(n) }))
+    const channel = chatWorld(OWNER).channels[uid(LEADS)]
+    const bundle = { head_seq: 11, channel, members, read: newReadState(uid(LEADS)) }
+    const h = await live(
+      VIEWER,
+      { [BUNDLE]: () => answer(bundle), [LEADS_MESSAGES]: () => answer([message(LEADS, 1, OWNER, 'welcome')]) },
+      chatWorld,
+    )
+    h.session.follow(uid(LEADS))
+    await h.settle()
+    expect(h.calls.filter((c) => c.includes(uid(LEADS)))).toEqual([])
+    const granted = { user_id: uid(VIEWER), channel_id: uid(LEADS) }
+    h.last().receive({ t: 'ev', ...event(11, OWNER, 'access.channel_granted', granted) })
+    await h.settle()
+    expect(h.calls.filter((c) => c.includes(uid(LEADS)))).toEqual([BUNDLE, LEADS_MESSAGES])
+    expect(seqs(h, LEADS)).toEqual([1])
+  })
+
+  it('stops asking for a channel once no part of the page follows it', async () => {
+    const h = await live(OWNER, { [MESSAGES]: () => answer([]) }, chatWorld)
+    const one = h.session.follow(uid(GENERAL))
+    const two = h.session.follow(uid(GENERAL))
+    await h.settle()
+    expect(asked(h)).toBe(1)
+    one()
+    one()
+    h.last().receive({ t: 'resync', head_seq: 20 })
+    await h.settle()
+    expect(asked(h), 'the other part still follows it').toBe(2)
+    two()
+    h.last().receive({ t: 'resync', head_seq: 30 })
+    await h.settle()
+    expect(asked(h)).toBe(2)
+  })
+
+  it('shows who is online and typing from live frames, taken in order with the events', async () => {
+    const page = later<Answer<unknown>>()
+    const h = await live(OWNER, { [MESSAGES]: () => page.promise }, chatWorld)
+    h.last().receive({ t: 'live', kind: 'online', data: { users: [uid(OWNER), uid(MEMBER)] } })
+    await h.settle()
+    expect(h.store.isOnline(uid(MEMBER))).toBe(true)
+    h.last().receive({ t: 'live', kind: 'presence', data: { user_id: uid(MEMBER), online: false } })
+    h.last().receive({ t: 'live', kind: 'presence', data: { user_id: uid(VIEWER), online: true } })
+    await h.settle()
+    expect([OWNER, MEMBER, VIEWER].map((n) => h.store.isOnline(uid(n)))).toEqual([true, false, true])
+    // While a page is on its way the member writes, then starts on the next words: the frames
+    // wait for the page and are taken in order, so the member shows as typing.
+    h.session.follow(uid(GENERAL))
+    await h.settle()
+    h.last().receive(said(11, GENERAL, 1, MEMBER))
+    h.last().receive({ t: 'live', kind: 'typing', data: { channel_id: uid(GENERAL), user_id: uid(MEMBER) } })
+    await h.settle()
+    expect(h.store.typingIn(uid(GENERAL), Date.now())).toEqual([])
+    page.give({ data: [], seq: null })
+    await h.settle()
+    expect(seqs(h)).toEqual([1])
+    expect(h.store.typingIn(uid(GENERAL), Date.now())).toEqual([uid(MEMBER)])
+    // It stops showing a while after the last frame, and the page is told within a second.
+    let told = 0
+    h.store.listen(() => told++)
+    await vi.advanceTimersByTimeAsync(TYPING_SHOWS - 10)
+    expect(h.store.typingIn(uid(GENERAL), Date.now())).toEqual([uid(MEMBER)])
+    expect(told).toBe(0)
+    await vi.advanceTimersByTimeAsync(1010)
+    expect(h.store.typingIn(uid(GENERAL), Date.now())).toEqual([])
+    expect(told).toBe(1)
+    // Offline, nobody is known to be online.
+    h.last().drop()
+    await h.settle()
+    expect(h.store.isOnline(uid(OWNER))).toBe(false)
+  })
+
+  it('tells the others this person is typing, at most every few seconds, and not offline', async () => {
+    const h = await live(MEMBER, {}, chatWorld)
+    const frames = () => h.last().sent.filter((f) => f.t === 'live')
+    const typing = { t: 'live', kind: 'typing', data: { channel_id: uid(GENERAL), user_id: uid(MEMBER) } }
+    h.session.typing(uid(GENERAL))
+    h.session.typing(uid(GENERAL))
+    expect(frames()).toEqual([typing])
+    await vi.advanceTimersByTimeAsync(TYPING_EVERY)
+    h.session.typing(uid(GENERAL))
+    expect(frames()).toEqual([typing, typing])
+    h.last().drop()
+    await h.settle()
+    h.session.typing(uid(GENERAL))
+    expect(frames()).toHaveLength(2)
+    // Back: those it told may have gone with the connection, so it says so again at once.
+    await vi.advanceTimersByTimeAsync(1000)
+    h.last().hello()
+    await h.settle()
+    h.session.typing(uid(GENERAL))
+    expect(frames()).toEqual([typing])
   })
 })

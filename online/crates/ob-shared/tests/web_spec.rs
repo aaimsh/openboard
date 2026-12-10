@@ -1,7 +1,7 @@
 //! The rules the web app ports to TypeScript, written out as cases for its tests
 //! (`web/tests/spec/`), so they check that it answers as this crate does: the access rule, search
-//! folding and scoring, order keys, project keys, and chat's names, messages and mentions. `scripts/web-types.sh` runs this with
-//! `OB_SPEC_DIR` set; without it, it does nothing.
+//! folding and scoring, order keys, project keys, and chat's names, messages, mentions and live
+//! frames. `scripts/web-types.sh` runs this with `OB_SPEC_DIR` set; without it, it does nothing.
 use std::path::Path;
 
 use ob_shared::access::{
@@ -16,6 +16,7 @@ use ob_shared::fold::fold;
 use ob_shared::position::{key_between, spread};
 use ob_shared::rules::keys::{normalized_key, parse_ref, suggested_key, unique_key};
 use ob_shared::search::score::{TaskText, module_matches, project_matches, query_words, score_task};
+use ob_shared::wire::Live;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -462,5 +463,45 @@ fn chat() -> Value {
         "named": named,
         "storable": storables,
         "queries": queries,
+        "lives": lives(),
     })
+}
+
+/// Live frames as read (kind and data in, kind and data of what was read out): who is online and
+/// who is typing, written every way an id is read, and frames that don't read. (Pages' frames
+/// join in W4.)
+fn lives() -> Value {
+    let a = Uuid::from_u128(0x67e5_5044_10b1_426f_9247_bb68_0e5f_e0c8);
+    let b = Uuid::from_u128(11);
+    let (upper, simple, braced) = (a.to_string().to_uppercase(), a.simple().to_string(), format!("{{{a}}}"));
+    let frames = [
+        ("online", json!({ "users": [a, b] })),
+        ("online", json!({ "users": [] })),
+        ("online", json!({ "users": [upper, simple], "more": true })),
+        ("online", json!({ "users": ["not-a-uuid"] })),
+        ("online", json!({ "users": a })),
+        ("online", json!({})),
+        ("presence", json!({ "user_id": a, "online": true })),
+        ("presence", json!({ "user_id": braced, "online": false })),
+        ("presence", json!({ "user_id": a, "online": "yes" })),
+        ("presence", json!({ "user_id": a })),
+        ("presence", json!({ "user_id": 7, "online": true })),
+        ("typing", json!({ "channel_id": b, "user_id": a })),
+        ("typing", json!({ "channel_id": b })),
+        ("typing", json!({ "channel_id": b, "user_id": null })),
+        ("typing", json!({ "channel_id": format!("urn:uuid:{a}"), "user_id": upper, "extra": 1 })),
+        ("typing", json!({ "user_id": a })),
+        ("typing", Value::Null),
+        ("typing", json!("x")),
+        ("shrug", json!({ "users": [] })),
+        ("", json!({})),
+    ];
+    let cases: Vec<Value> = frames
+        .into_iter()
+        .map(|(kind, data)| {
+            let live = Live::parse(kind, &data);
+            json!([kind, data, live.kind(), live.data()])
+        })
+        .collect();
+    Value::Array(cases)
 }

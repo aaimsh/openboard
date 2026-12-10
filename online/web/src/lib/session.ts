@@ -12,13 +12,20 @@
 // again once it was live. A connection that goes quiet is asked whether it still works (browsers
 // can't see the server's pings), so a laptop that slept finds out soon. The person is signed out
 // when the server closes with 4401 or answers 401.
+//
+// Chat: the channels the page shows are followed. Their pages of messages are fetched in the same
+// queue as the frames, so every event the store takes before a page was written before the page
+// was read, and pages and events meet without gaps (see state/chat.ts). Who is online and typing
+// comes in live frames, which carry no seq; this person's typing goes out as one.
 import { ApiError, send, type Answer } from './api'
 import { callRequest, type Call } from './state/calls'
+import { MESSAGE_PAGE, liveFrame, messageRecord, parseLive } from './state/chat'
 import { request as requestOf, type Op } from './state/ops'
-import type { Cmd, PerformCmd, Refusal, Store, Update } from './state/store'
+import type { Cmd, FetchMessagesCmd, PerformCmd, Refusal, Store, Update } from './state/store'
 import type { ChannelBundle } from './types/ChannelBundle'
 import type { ClientFrame } from './types/ClientFrame'
 import type { EventEnvelope } from './types/EventEnvelope'
+import type { MessageRecord } from './types/MessageRecord'
 import type { ProjectBundle } from './types/ProjectBundle'
 import type { ServerFrame } from './types/ServerFrame'
 import type { Snapshot } from './types/Snapshot'
@@ -36,6 +43,13 @@ export const ANSWER_MS = 10_000
 
 const OPEN = 1
 
+/** A page of messages as the server sends it, or null when it isn't one. */
+function page(data: unknown): MessageRecord[] | null {
+  if (!Array.isArray(data)) return null
+  const records = data.map(messageRecord)
+  return records.every((m) => m !== null) ? (records as MessageRecord[]) : null
+}
+
 /** Sends a request to the API: `send` in the app, a fake server in tests. */
 export type Requester = (method: string, path: string, body?: unknown) => Promise<Answer<unknown>>
 
@@ -47,8 +61,6 @@ export interface SessionOptions {
   open?: (url: string) => WebSocket
   /** Where the page is (tests pass their own). */
   location?: { protocol: string; host: string }
-  /** What is live and has no seq: who is online, who is typing, who is editing which page. */
-  onLive?: (kind: string, data: unknown) => void
 }
 
 export function liveUrl(workspace: string, location: { protocol: string; host: string }): string {
@@ -56,8 +68,11 @@ export function liveUrl(workspace: string, location: { protocol: string; host: s
   return `${scheme}://${location.host}/api/v1/workspaces/${workspace}/ws`
 }
 
+/** What the store asks the session to fetch. */
+type Ask = Exclude<Cmd, PerformCmd | { type: 'live' }>
+
 /** What one connection takes, in order. */
-type Item = { type: 'frame'; frame: ServerFrame } | { type: 'ask'; cmd: Exclude<Cmd, PerformCmd> } | { type: 'load' }
+type Item = { type: 'frame'; frame: ServerFrame } | { type: 'ask'; cmd: Ask } | { type: 'load' }
 
 /** What goes to the server in order: changes, and calls with the page waiting for their answer. */
 type Outgoing =
@@ -73,7 +88,7 @@ class Connection {
   /** The server said hello. */
   greeted = false
   /** Requests from the store taken but not done: if the connection drops before they are, the
-   * next one starts from a snapshot. */
+   * next one starts from a snapshot. (Not pages of messages: the store asks for those again.) */
   owed = 0
   quiet: ReturnType<typeof setTimeout> | null = null
 
@@ -88,7 +103,6 @@ export class Session {
   readonly #request: Requester
   readonly #open: (url: string) => WebSocket
   readonly #location: { protocol: string; host: string } | undefined
-  readonly #onLive: ((kind: string, data: unknown) => void) | undefined
   #conn: Connection | null = null
   /** The seq of the last event the store has; null until a snapshot is loaded. */
   #cursor: number | null = null
@@ -98,6 +112,8 @@ export class Session {
   #stopped = false
   #outgoing: Outgoing[] = []
   #sending = false
+  /** The channels the page shows, with how many of its parts show each. */
+  readonly #followed = new Map<string, number>()
 
   constructor(options: SessionOptions) {
     this.#workspace = options.workspace
@@ -105,7 +121,6 @@ export class Session {
     this.#request = options.request ?? ((method, path, body) => send(method, path, body))
     this.#open = options.open ?? ((url) => new WebSocket(url))
     this.#location = options.location
-    this.#onLive = options.onLive
   }
 
   start(): void {
@@ -158,8 +173,50 @@ export class Session {
     this.#connect()
   }
 
+  /** The page shows a channel: its newest messages are fetched now, and again whenever the store
+   * needs them (after a reload, or a page lost with the connection), until the function this
+   * returns is called. */
+  follow(channel: string): () => void {
+    this.#followed.set(channel, (this.#followed.get(channel) ?? 0) + 1)
+    this.#askMessages()
+    let followed = true
+    return () => {
+      if (!followed) return
+      followed = false
+      const n = (this.#followed.get(channel) ?? 1) - 1
+      if (n > 0) this.#followed.set(channel, n)
+      else this.#followed.delete(channel)
+    }
+  }
+
+  /** Fetches the page of messages before the first one the store has of a channel. */
+  loadOlder(channel: string): void {
+    const conn = this.#conn
+    const cmd = conn === null ? null : this.#store.loadOlder(channel)
+    if (conn !== null && cmd !== null) this.#take(conn, { type: 'ask', cmd })
+  }
+
+  /** This person is typing in a channel: the others are told, at most every few seconds. */
+  typing(channel: string): void {
+    const conn = this.#conn
+    const cmd = conn === null ? null : this.#store.typing(channel, Date.now())
+    if (conn !== null && cmd !== null) this.#send(conn, { t: 'live', ...liveFrame(cmd.live) })
+  }
+
   #update(update: Update): Cmd[] {
-    return this.#store.receive(update, Date.now())
+    const cmds = this.#store.receive(update, Date.now())
+    this.#askMessages()
+    return cmds
+  }
+
+  /** Asks for the newest messages of the channels followed that need them. */
+  #askMessages(): void {
+    const conn = this.#conn
+    if (conn === null) return
+    for (const channel of this.#followed.keys()) {
+      const cmd = this.#store.loadMessages(channel)
+      if (cmd !== null) this.#take(conn, { type: 'ask', cmd })
+    }
   }
 
   #connect(): void {
@@ -230,7 +287,7 @@ export class Session {
           const asks = this.#update({ type: 'events', events })
           this.#cursor = Math.max(this.#cursor ?? 0, events.at(-1)!.seq)
           // What the store asks for comes before the frames after these.
-          const first = asks.filter((cmd): cmd is Exclude<Cmd, PerformCmd> => cmd.type !== 'perform')
+          const first = asks.filter((cmd): cmd is Ask => cmd.type !== 'perform' && cmd.type !== 'live')
           conn.items.unshift(...first.map((cmd) => ({ type: 'ask', cmd }) as const))
           conn.owed += first.length
         } else {
@@ -251,7 +308,7 @@ export class Session {
         return
       case 'ask':
         await this.#ask(conn, item.cmd)
-        conn.owed--
+        if (item.cmd.type !== 'fetch-messages') conn.owed--
         return
       case 'frame':
         switch (item.frame.t) {
@@ -265,7 +322,7 @@ export class Session {
             this.#resume(conn)
             return
           case 'live':
-            this.#onLive?.(item.frame.kind, item.frame.data)
+            this.#update({ type: 'live', live: parseLive(item.frame.kind, item.frame.data) })
             return
           default:
             return
@@ -273,7 +330,7 @@ export class Session {
     }
   }
 
-  async #ask(conn: Connection, cmd: Exclude<Cmd, PerformCmd>): Promise<void> {
+  async #ask(conn: Connection, cmd: Ask): Promise<void> {
     switch (cmd.type) {
       case 'reload':
         await this.#load(conn)
@@ -289,7 +346,28 @@ export class Session {
         if (bundle !== null && this.#conn === conn) this.#update({ type: 'channel-bundle', bundle })
         return
       }
+      case 'fetch-messages':
+        await this.#fetchMessages(conn, cmd)
+        return
     }
+  }
+
+  /** A page of a channel's messages, read here between frames. A refusal (the channel went; its
+   * event follows) or an answer not understood goes to the store, which asks again only after a
+   * reload; only a failure to reach the server, or the end of the sign-in, ends the connection. */
+  async #fetchMessages(conn: Connection, cmd: FetchMessagesCmd): Promise<void> {
+    const before = cmd.before === null ? '' : `&before=${cmd.before}`
+    let result: readonly MessageRecord[] | ApiError
+    try {
+      const data = (await this.#request('GET', `/channels/${cmd.channel}/messages?limit=${MESSAGE_PAGE}${before}`)).data
+      result = page(data) ?? new ApiError(200, 'not_understood', "The server's answer was not understood.")
+    } catch (e) {
+      if (!(e instanceof ApiError)) throw e
+      result = e
+    }
+    if (this.#conn !== conn) return
+    this.#update({ type: 'messages', channel: cmd.channel, before: cmd.before, result })
+    if (result instanceof ApiError && (result.status === 0 || result.signedOut)) throw result
   }
 
   /** A project or channel, or null when it is gone again (access went before the answer came;

@@ -8,6 +8,28 @@
 ["a ","a"],
 ["\n\nb\n","\n\nb"]
 ],
+"lives": [
+["online",{"users":["67e55044-10b1-426f-9247-bb680e5fe0c8","00000000-0000-0000-0000-00000000000b"]},"online",{"users":["67e55044-10b1-426f-9247-bb680e5fe0c8","00000000-0000-0000-0000-00000000000b"]}],
+["online",{"users":[]},"online",{"users":[]}],
+["online",{"more":true,"users":["67E55044-10B1-426F-9247-BB680E5FE0C8","67e5504410b1426f9247bb680e5fe0c8"]},"online",{"users":["67e55044-10b1-426f-9247-bb680e5fe0c8","67e55044-10b1-426f-9247-bb680e5fe0c8"]}],
+["online",{"users":["not-a-uuid"]},"unknown",null],
+["online",{"users":"67e55044-10b1-426f-9247-bb680e5fe0c8"},"unknown",null],
+["online",{},"unknown",null],
+["presence",{"online":true,"user_id":"67e55044-10b1-426f-9247-bb680e5fe0c8"},"presence",{"online":true,"user_id":"67e55044-10b1-426f-9247-bb680e5fe0c8"}],
+["presence",{"online":false,"user_id":"{67e55044-10b1-426f-9247-bb680e5fe0c8}"},"presence",{"online":false,"user_id":"67e55044-10b1-426f-9247-bb680e5fe0c8"}],
+["presence",{"online":"yes","user_id":"67e55044-10b1-426f-9247-bb680e5fe0c8"},"unknown",null],
+["presence",{"user_id":"67e55044-10b1-426f-9247-bb680e5fe0c8"},"unknown",null],
+["presence",{"online":true,"user_id":7},"unknown",null],
+["typing",{"channel_id":"00000000-0000-0000-0000-00000000000b","user_id":"67e55044-10b1-426f-9247-bb680e5fe0c8"},"typing",{"channel_id":"00000000-0000-0000-0000-00000000000b","user_id":"67e55044-10b1-426f-9247-bb680e5fe0c8"}],
+["typing",{"channel_id":"00000000-0000-0000-0000-00000000000b"},"typing",{"channel_id":"00000000-0000-0000-0000-00000000000b","user_id":"00000000-0000-0000-0000-000000000000"}],
+["typing",{"channel_id":"00000000-0000-0000-0000-00000000000b","user_id":null},"unknown",null],
+["typing",{"channel_id":"urn:uuid:67e55044-10b1-426f-9247-bb680e5fe0c8","extra":1,"user_id":"67E55044-10B1-426F-9247-BB680E5FE0C8"},"typing",{"channel_id":"67e55044-10b1-426f-9247-bb680e5fe0c8","user_id":"67e55044-10b1-426f-9247-bb680e5fe0c8"}],
+["typing",{"user_id":"67e55044-10b1-426f-9247-bb680e5fe0c8"},"unknown",null],
+["typing",null,"unknown",null],
+["typing","x","unknown",null],
+["shrug",{"users":[]},"unknown",null],
+["",{},"unknown",null]
+],
 "named": [
 ["@Maya Chen","@[Maya Chen](user:00000000-0000-0000-0000-000000000007)"],
 ["@Sam","@[Sam](user:00000000-0000-0000-0000-000000000008)"],

@@ -8,6 +8,7 @@ import type { EventEnvelope } from '../types/EventEnvelope'
 import type { JsonValue } from '../types/serde_json/JsonValue'
 import type { MessageRecord } from '../types/MessageRecord'
 import type { Snapshot } from '../types/Snapshot'
+import spec from '../../../tests/spec/chat.json'
 import {
   MESSAGE_PAGE,
   SUGGEST_TASKS,
@@ -28,6 +29,7 @@ import {
   firstNew,
   insertion,
   kindText,
+  liveFrame,
   mentionPeople,
   mentionedInNotes,
   messageRecord,
@@ -844,6 +846,19 @@ describe('chat on the web', () => {
     const revision = s.revision
     s.receive({ type: 'live', live: parseLive('shout', {}) }, T0)
     expect(s.revision).toBe(revision)
+  })
+
+  it('reads live frames and writes them as ob-shared does (tests/spec/chat.json)', () => {
+    expect(spec.lives.length).toBeGreaterThan(10)
+    for (const [kind, data, readKind, readData] of spec.lives as [string, unknown, string, JsonValue][]) {
+      expect(liveFrame(parseLive(kind, data)), `${kind} ${JSON.stringify(data)}`).toEqual({
+        kind: readKind,
+        data: readData,
+      })
+    }
+    // What this client sends when its person types: the server fills in who.
+    const typing = { kind: 'typing', channel_id: uid(GENERAL), user_id: uid(OWNER) } as const
+    expect(liveFrame(typing)).toEqual({ kind: 'typing', data: { channel_id: uid(GENERAL), user_id: uid(OWNER) } })
   })
 
   it('reads a message only when every field is there and of its kind', () => {

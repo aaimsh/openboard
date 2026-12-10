@@ -340,7 +340,8 @@ function id(value: unknown): string | null {
   return typeof value === 'string' ? parseUuid(value) : null
 }
 
-/** Reads a live frame as `Live::parse` does: anything unknown or malformed is `unknown`. */
+/** Reads a live frame as `Live::parse` does: anything unknown or malformed is `unknown`. (Serde
+ * also reads a frame's fields from an array of them, which the server never writes: unknown here.) */
 export function parseLive(kind: string, data: unknown): Live {
   const d = object(data)
   if (d === null) return UNKNOWN
@@ -362,6 +363,20 @@ export function parseLive(kind: string, data: unknown): Live {
     }
     default:
       return UNKNOWN
+  }
+}
+
+/** A live frame's kind and data, as `Live::kind` and `Live::data` write them. */
+export function liveFrame(live: Live): { kind: string; data: JsonValue } {
+  switch (live.kind) {
+    case 'online':
+      return { kind: live.kind, data: { users: live.users } }
+    case 'presence':
+      return { kind: live.kind, data: { user_id: live.user_id, online: live.online } }
+    case 'typing':
+      return { kind: live.kind, data: { channel_id: live.channel_id, user_id: live.user_id } }
+    case 'unknown':
+      return { kind: live.kind, data: null }
   }
 }
 
