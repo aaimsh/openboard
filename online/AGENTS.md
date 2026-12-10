@@ -121,8 +121,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   links' `/join#TOKEN`, and `router.svelte.ts` following them without loading the page again
   (`closeItem` closes a work item's sheet: Back when the app opened it, else the address without
   it); `view.ts` a workspace's screens and their addresses, and `?item=WEB-12`, the work item open
-  over any of them; `auth.ts` what the sign-in screens ask the server; `shell.ts` the shell's words,
-  `toasts.ts` the toasts;
+  over any of them; `auth.ts` what the sign-in screens ask the server; `shell.ts` the shell's words
+  (and the dialogs that keep the person from signing out), `toasts.ts` the toasts;
   `board.ts` the board's rules: where a dropped card goes and what the server is told, the slot,
   scrolling near edges and with the wheel, the filters' choices, a new work item, how many cards a
   long lane draws each frame; `drag.svelte.ts` dragging cards with the pointer, as the Mac app's
@@ -155,7 +155,11 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   after a failed load; `channel.ts` the channel page's rules (the composer's words, which key
   sends, what a message or an edit sends, when what is shown counts as read, where the New line
   goes, how the list follows what changes in it); `mention-picker.ts` what `@` offers while
-  someone writes (the composer, a work item's notes), which keys choose, and what picking writes;
+  someone writes (the composer, a work item's notes, a page's editor), which keys choose, what
+  picking writes, and where the list goes by the caret; `page-editor.ts` a page's editor
+  (CodeMirror 6, in a chunk of its own loaded when a page is first edited): a text box's keys with
+  Undo, each line in the direction of its first letter, and Backspace, Delete and Return of its own
+  (CodeMirror's bring in its support for code, a fifth more to download);
   `channel-forms.ts` chat's dialogs' rules (what a new channel or an edit sends, or which field is
   wrong; where a direct message opens, and where the page goes when a new one crossed the other
   person's or was refused; when a dialog closes because what it is about went); `actions.ts` the
@@ -167,10 +171,13 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   and people found here, then the messages the server finds, each on one line; `page.ts` a page's
   screen's rules: the lists of pages (the sidebar's, a project's Docs tab), what shows under a
   page's header (who is editing it and for how long, or why it can only be read), the text it
-  shows, and where it is mentioned),
+  shows, and where it is mentioned; and editing it: when the editor shows, whom `@` offers, how the
+  text stands, saving the title, what the person is told when a lease ends or a save crosses
+  someone else's),
   `src/lib/state/` the client's state, ported from `ob-client` and `ob-shared` with their tests (the
   replica, changes shown at once, queries, the access rule, Arabic folding, positions; `chat.ts`
-  channels, a channel's messages a page at a time, who is online and typing, what @ offers,
+  channels, a channel's messages a page at a time, who is online and typing, what @ offers (people,
+  work items and pages),
   `chat-rules.ts` channel names, message text and the mentions in it, `docs.ts` pages: what the
   person may do with one, the tree, who is editing which page and the text they type (kept beside
   the snapshot, so a lease or a frame redraws only that page), and the person's own editing (the
@@ -187,14 +194,18 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   its messages drawn a screen at a time (virtua) with older pages coming in as it is scrolled up,
   the New line, the composer with what `@` suggests, editing and deleting one's own messages, who
   is typing, read marks; loaded the first time a channel opens, `Page.svelte` a page: where it is,
-  its title and version, who is editing it (their text shows as they type it) or why it can only
-  be read, its text formatted, and where it is mentioned; loaded the first time a page opens) with
+  its title (a field while editing) and how its text stands, Edit and View, who is editing it
+  (their text shows as they type it) or why it can only be read, the editor beside the text
+  formatted, with what `@` offers by the caret, and where it is mentioned; a page opens to edit for
+  people who can edit it; loaded the first time a page opens) with
   a project's tabs in `screens/shell/project/` (the board, `Docs.svelte` its pages, the archive,
   labels and modules, `Access.svelte` who can do what in it and why),
   and the one thing open over the page, from `screens/overlays/` in `parts/Overlay.svelte`:
   `TaskSheet.svelte` the work item, which saves its fields when they are left and when it closes,
   with what `@` offers in its notes and where it is mentioned,
-  `NotesConflict.svelte` a notes save that crossed someone else's, `NewProject.svelte`,
+  `NotesConflict.svelte` a notes save that crossed someone else's, `PageConflict.svelte` a page's
+  save that crossed someone else's (keep theirs, or both), `PageUnsaved.svelte` a page's text that
+  couldn't be saved, to copy, `NewProject.svelte`,
   `ConfirmDelete.svelte` the question before deleting a label or module that work items use,
   `Palette.svelte` Cmd-K, `Invite.svelte` inviting people, `LinkReady.svelte` a new invite or reset
   link, shown once, with Copy; chat's dialogs, a chunk of their own (`chat-dialogs.ts`) loaded the
@@ -202,7 +213,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   `ChannelMembers.svelte` a private channel's members, `EditChannel.svelte` a channel's name and
   topic), `src/parts/` pieces they share (`Menu.svelte` a menu of the table's
   actions, as the workspace's name and the work item's ⋯ show them, `Suggestions.svelte` the list
-  `@` offers above the text it writes into, or under a work item's notes), `src/fonts/` IBM Plex
+  `@` offers above the text it writes into, under a work item's notes, or by the caret in a page's
+  editor), `src/fonts/` IBM Plex
   Sans Arabic and IBM Plex Mono (OFL), served by the server itself.
   `tests/spec/` the cases the Rust rules answer (`crates/ob-shared/tests/web_spec.rs`), which the
   ports must answer alike. `scripts/` compresses the build and checks its size budget. `tests/e2e/`
@@ -223,7 +235,10 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   channel's members and Edit channel; `chat-find.spec.ts` Cmd-K's channels, people and messages, a
   work item's "Mentioned in", and `@` in its notes; `docs.spec.ts` the sidebar's Docs and a
   project's Docs tab, a page's header, someone else's text as they type it with who they are and
-  for how long, where a page is mentioned, and who can see which page.
+  for how long, where a page is mentioned, and who can see which page; `docs-edit.spec.ts` editing
+  a page: typing seen by others and saved after a pause, one editor at a time, View and Edit, the
+  title, `@` by the caret, Arabic lines, Undo, a lease running out, crossed saves, text that can't
+  be saved, offline, and signing out or closing the tab right after typing.
 
 ## Build and check
 

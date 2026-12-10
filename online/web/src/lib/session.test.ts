@@ -992,7 +992,11 @@ describe('pages in the live session', () => {
   })
 
   it('sends a page’s save so it outlives the tab, when the browser can take it', async () => {
-    const h = await live(MEMBER, { [SAVE]: saved(11), [`PATCH /tasks/${uid(11)}`]: saved(12) }, docsWorld)
+    const h = await live(
+      MEMBER,
+      { [SAVE]: saved(11), [`PATCH /docs/${DOC}`]: saved(12), [`PATCH /tasks/${uid(11)}`]: saved(13) },
+      docsWorld,
+    )
     const bytes = (content: string) =>
       byteLength(JSON.stringify(requestOf({ type: 'SaveDoc', id: DOC, base_version: 1, content }, WS).body))
     // Text whose save carries just as much as may go so (60,000 bytes: browsers take 64 KiB at
@@ -1006,10 +1010,18 @@ describe('pages in the live session', () => {
       h.session.stopEditing(DOC)
       await h.settle()
     }
+    // Its title too; other changes go as usual (the tab asks before it closes while one is on its way).
+    h.session.change({ type: 'RenameDoc', id: DOC, title: 'Renamed' })
     h.session.change({ type: 'UpdateTask', id: uid(11), patch: { title: 'Header v2' } })
     await h.settle()
-    expect(h.calls.slice(-4)).toEqual([SAVE, SAVE, SAVE, `PATCH /tasks/${uid(11)}`])
-    expect(h.sentHow.slice(-4)).toEqual([{ keepalive: true }, { keepalive: true }, undefined, undefined])
+    expect(h.calls.slice(-5)).toEqual([SAVE, SAVE, SAVE, `PATCH /docs/${DOC}`, `PATCH /tasks/${uid(11)}`])
+    expect(h.sentHow.slice(-5)).toEqual([
+      { keepalive: true },
+      { keepalive: true },
+      undefined,
+      { keepalive: true },
+      undefined,
+    ])
   })
 
   it('asks the browser itself to carry a page’s save past the tab’s end', async () => {

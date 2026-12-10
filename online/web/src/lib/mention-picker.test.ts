@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { moved, pick, pickerFor, pickerKey, type Picker } from './mention-picker'
+import { moved, pick, pickerFor, pickerKey, placeBy, type Picker } from './mention-picker'
 import { mentionPeople } from './state/chat'
-import { namedPerson, personMention, storable } from './state/chat-rules'
-import { GENERAL, MEMBER, OWNER, SECRET, VIEWER, WEB, chatWorld, uid } from './state/fixtures'
+import { docMention, namedPage, namedPerson, personMention, storable } from './state/chat-rules'
+import { GENERAL, MEMBER, OWNER, PLAN, SECRET, VIEWER, WEB, chatWorld, docsWorld, uid } from './state/fixtures'
 
 const snap = chatWorld(OWNER)
 const pool = mentionPeople(snap, snap.channels[uid(GENERAL)]!)
@@ -72,5 +72,27 @@ describe('what @ offers while someone writes', () => {
     delete gone.people[uid(VIEWER)]
     expect(pick(gone, picker, 0, text, 7, [])).toBeNull()
     expect(pick(snap, picker, 5, text, 7, [])).toBeNull()
+  })
+
+  it('writes a page by its title, which it stands for', () => {
+    const pages = docsWorld(OWNER)
+    const picker = pickerFor(pages, [], uid(WEB), 'See @laun', 9)!
+    expect(picker.items).toEqual([{ kind: 'doc', id: uid(PLAN) }])
+    const done = pick(pages, picker, 0, 'See @laun', 9, [])!
+    expect(done.text).toBe('See @Launch plan ')
+    expect(done.named).toEqual([namedPage(uid(PLAN), 'Launch plan')])
+    expect(storable(done.text, done.named)).toBe(`See ${docMention(uid(PLAN), 'Launch plan')} `)
+  })
+
+  it('goes by the caret in a page’s editor: under its line high up, above it low down, inside the box', () => {
+    const box = { left: 100, top: 50, width: 600, height: 500 }
+    const caret = (left: number, top: number) => ({ left, top, bottom: top + 20 })
+    expect(placeBy(caret(300, 100), box, 380)).toEqual({ x: 200, y: 74, up: false })
+    expect(placeBy(caret(300, 400), box, 380), 'low down: above the line').toEqual({ x: 200, y: 346, up: true })
+    expect(placeBy(caret(300, 320), box, 380).up, 'under it down to three fifths of the box').toBe(false)
+    expect(placeBy(caret(300, 340), box, 380).up, 'above it past that').toBe(true)
+    expect(placeBy(caret(650, 100), box, 380).x, 'never past the right edge').toBe(212)
+    expect(placeBy(caret(90, 100), box, 380).x, 'never past the left edge').toBe(8)
+    expect(placeBy(caret(300, 100), { ...box, width: 300 }, 380).x, 'a box narrower than the list').toBe(8)
   })
 })

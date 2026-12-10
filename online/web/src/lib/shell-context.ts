@@ -3,7 +3,7 @@ import { createContext } from 'svelte'
 import type { Overlay } from './overlay'
 import type { Call } from './state/calls'
 import type { ShownMessage, Thread } from './state/chat'
-import type { LiveText } from './state/docs'
+import type { Editing, LiveText } from './state/docs'
 import type { Op } from './state/ops'
 import type { DocLease } from './types/DocLease'
 
@@ -51,6 +51,16 @@ export interface PagesContext {
   lease(doc: string): DocLease | null
   /** The text someone else is typing in a page now, while they are editing it. */
   liveText(doc: string): LiveText | undefined
+  /** This person's editing of a page here, while they edit it. It changes in place: what reads it
+   * reads its parts again after each change. */
+  editing(doc: string): Readonly<Editing> | undefined
+  /** This person starts editing a page, from its text as shown: false when they can't (they only
+   * read it, someone else is editing it, the connection is down). */
+  start(doc: string): boolean
+  /** This person typed in a page: the editor's whole text, as stored. */
+  type(doc: string, text: string): void
+  /** This person leaves a page, or views it: what they typed is saved, then the page let go. */
+  stop(doc: string): void
 }
 
 export const [shellContext, setShellContext] = createContext<ShellContext>()

@@ -8,16 +8,18 @@
   import { IS_MAC, matches, parseShortcut, Shortcuts, writing } from '../lib/keys'
   import { Lazy } from '../lib/lazy.svelte'
   import type { Me, WorkspaceRef } from '../lib/me'
-  import type { NotesConflict as Conflict, Overlay } from '../lib/overlay'
+  import type { Overlay, PageConflict as Crossed } from '../lib/overlay'
+  import { leaseEndedText } from '../lib/page'
   import { isStaff } from '../lib/people'
   import { workspacePath } from '../lib/route'
   import { closeItem, go } from '../lib/router.svelte'
   import { Session } from '../lib/session'
   import type { PaletteItem } from '../lib/palette'
+  import { keptByDialog } from '../lib/shell'
   import { setShellContext, type ChatContext, type PagesContext } from '../lib/shell-context'
   import type { Call } from '../lib/state/calls'
   import { channelById, channelTitle } from '../lib/state/chat'
-  import { visibleDoc } from '../lib/state/docs'
+  import { canEdit, visibleDoc, type Settle } from '../lib/state/docs'
   import type { Op } from '../lib/state/ops'
   import { taskRef } from '../lib/state/query'
   import { REFUSALS, Store, type Conn } from '../lib/state/store'
@@ -34,6 +36,8 @@
   import NewProject from './overlays/NewProject.svelte'
   import NewTask from './overlays/NewTask.svelte'
   import NotesConflict from './overlays/NotesConflict.svelte'
+  import PageConflict from './overlays/PageConflict.svelte'
+  import PageUnsaved from './overlays/PageUnsaved.svelte'
   import Palette from './overlays/Palette.svelte'
   import TaskSheet from './overlays/TaskSheet.svelte'
   import Account from './shell/Account.svelte'
@@ -100,8 +104,9 @@
   let opener: Element | null = null
   let fallback: HTMLElement | null = null
   const covered = $derived(overlay !== null || task !== undefined)
-  // Notes conflicts wait until nothing else is open.
-  let conflicts = $state<Conflict[]>([])
+  // Dialogs that show the person their own words (a save that crossed someone else's, a page's text
+  // that couldn't be saved) wait until nothing else is open.
+  let waiting = $state<Overlay[]>([])
   // A work item just made shows where it went for a moment (the prototype's flash).
   let reveal = $state<string | null>(null)
   let revealing: ReturnType<typeof setTimeout> | undefined
@@ -264,6 +269,32 @@
       void revision
       return store.liveText(doc, Date.now())
     },
+    editing: (doc) => {
+      void revision
+      return store.docEditing(doc)
+    },
+    start: (doc) => !ending && session !== null && session.startEditing(doc),
+    type: (doc, text) => {
+      if (!ending) session?.typeDoc(doc, text)
+    },
+    stop: (doc) => {
+      if (!ending) session?.stopEditing(doc)
+    },
+  }
+
+  /** The person chose what to keep of a page's save that crossed someone else's: their text, or both
+   * (closing the dialog keeps both). */
+  function settle(crossed: Crossed, how: Settle) {
+    if (ending) return
+    session?.settleConflict(crossed.doc, how, crossed.mine, crossed.theirs, crossed.theirsVersion)
+  }
+
+  /** A lease on the page in view ended: the person is told, if they can edit it now. */
+  function leaseEnded(doc: string, mine: boolean) {
+    const shown = store.shown
+    if (view.kind !== 'doc' || view.id !== doc || shown === null) return
+    const text = leaseEndedText(mine, canEdit(shown, doc))
+    if (text !== null) toasts.show(text)
   }
 
   setShellContext({ change, open, call, chat, pages })
@@ -361,13 +392,18 @@
     if (!(overlay.id in table)) untrack(close)
   })
   $effect(() => {
-    if (overlay !== null || conflicts.length === 0) return
-    const [next, ...rest] = conflicts
+    if (overlay !== null || waiting.length === 0) return
+    const [next, ...rest] = waiting
     untrack(() => {
-      conflicts = rest
-      open({ kind: 'notes-conflict', ...next! })
+      waiting = rest
+      open(next!)
     })
   })
+
+  /** The dialogs open or waiting, the open one first. */
+  function dialogs(): Overlay['kind'][] {
+    return [...(overlay === null ? [] : [overlay.kind]), ...waiting.map((o) => o.kind)]
+  }
 
   // A work item's sheet gives the keyboard back to what opened it, or else to the item's card or
   // row: the link the browser didn't focus when it was clicked, or that the page has drawn again.
@@ -406,9 +442,16 @@
             else if (notice.op.type === 'CreateChannel') unmadeChannel(notice.op.channel.id)
           } else if (notice.type === 'notes-conflict') {
             const { task, mine, theirs, theirsVersion } = notice
-            conflicts = [...conflicts, { task, mine, theirs, theirsVersion }]
+            waiting = [...waiting, { kind: 'notes-conflict', task, mine, theirs, theirsVersion }]
+          } else if (notice.type === 'doc-conflict') {
+            const { doc, mine, theirs, theirsVersion, by } = notice
+            waiting = [...waiting, { kind: 'page-conflict', doc, mine, theirs, theirsVersion, by }]
+          } else if (notice.type === 'doc-unsaved') {
+            const { doc, mine, why } = notice
+            waiting = [...waiting, { kind: 'page-unsaved', doc, mine, why }]
+          } else if (notice.type === 'lease-ended') {
+            leaseEnded(notice.doc, notice.mine)
           }
-          // Pages' notices come with the page's editor (W4.4): nothing edits a page before it.
         }
         if (store.shown !== null) followOpeningDm(store.shown)
         if (store.conn === 'signed-out' && !leaving) onSignedOut(true)
@@ -419,9 +462,10 @@
       // The browser knows when the network goes and comes back before the connection does.
       const online = () => started.retryNow()
       const offline = () => started.networkLost()
-      // Closing the tab asks first while typed text isn't saved, and sends it as the tab goes.
+      // Closing the tab asks first while typed text isn't saved, or a dialog shows the person words
+      // of theirs that would be lost, and sends typed text as the tab goes.
       const closing = (event: BeforeUnloadEvent) => {
-        if (store.allSaved) return
+        if (store.allSaved && keptByDialog(dialogs()) === null) return
         event.preventDefault()
         // Chrome before 119 asks only so.
         event.returnValue = true
@@ -508,14 +552,17 @@
     const current = session
     if (current !== null) {
       current.saveAllNow()
-      // A while at most: what the server doesn't answer then counts as not saved.
+      // A while at most: what the server doesn't answer then counts as not saved. A dialog showing
+      // the person words of theirs that would be lost keeps them here too.
       await Promise.race([current.settled(), new Promise((done) => setTimeout(done, SIGN_OUT_WAIT_MS))])
-      if (!store.allSaved) {
+      const kept = keptByDialog(dialogs())
+      if (kept !== null || !store.allSaved) {
         leaving = false
         toasts.show(
-          store.conn === 'live'
-            ? "The server hasn't confirmed your last changes yet. Sign out once it has."
-            : "You're offline, so your last changes haven't reached the server. Sign out once the connection is back.",
+          kept ??
+            (store.conn === 'live'
+              ? "The server hasn't confirmed your last changes yet. Sign out once it has."
+              : "You're offline, so your last changes haven't reached the server. Sign out once the connection is back."),
         )
         return
       }
@@ -591,7 +638,7 @@
       <div class="body"><div class="pad"><p class="note">Loading…</p></div></div>
     {:else}
       {#key page.id}
-        <Page {snap} doc={page} {now} />
+        <Page {snap} doc={page} {now} {live} />
       {/key}
     {/if}
   {:else}
@@ -614,6 +661,11 @@
 {:else if overlay?.kind === 'notes-conflict'}
   {@const conflict = overlay}
   <NotesConflict {snap} {conflict} {change} onpicked={() => picked(conflict.task)} onclose={close} />
+{:else if overlay?.kind === 'page-conflict'}
+  {@const crossed = overlay}
+  <PageConflict {snap} conflict={crossed} onsettle={(how) => settle(crossed, how)} onclose={close} />
+{:else if overlay?.kind === 'page-unsaved'}
+  <PageUnsaved unsaved={overlay} onclose={close} />
 {:else if overlay?.kind === 'new-project'}
   <NewProject {snap} {change} onclose={close} onmade={projectMade} />
 {:else if overlay?.kind === 'delete'}

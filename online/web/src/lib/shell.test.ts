@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { banner, connection, firstName, greeting, longDate, secondsLeft, shortDate } from './shell'
+import { banner, connection, firstName, greeting, keptByDialog, longDate, secondsLeft, shortDate } from './shell'
 
 const T = Date.parse('2026-12-08T09:00:00Z')
 
@@ -51,5 +51,16 @@ describe('what the shell says', () => {
     expect(secondsLeft(T + 3000, T)).toBe(3)
     expect(secondsLeft(T, T)).toBe(1)
     expect(secondsLeft(T - 500, T)).toBe(1)
+  })
+
+  it('keeps the person signed in while a dialog shows them text that would be lost, and says why', () => {
+    const conflict = 'Your save conflicted: choose what to keep before you sign out.'
+    const unsaved = "Your change wasn't saved: copy your text before you sign out."
+    expect(keptByDialog([])).toBeNull()
+    expect(keptByDialog(['palette', 'invite'])).toBeNull()
+    expect(keptByDialog(['page-conflict'])).toBe(conflict)
+    expect(keptByDialog(['notes-conflict'])).toBe(conflict)
+    expect(keptByDialog(['page-unsaved'])).toBe(unsaved)
+    expect(keptByDialog(['palette', 'page-unsaved', 'page-conflict']), 'the first one shown').toBe(unsaved)
   })
 })

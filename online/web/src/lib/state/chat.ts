@@ -9,7 +9,8 @@ import type { PersonRecord } from '../types/PersonRecord'
 import type { Snapshot } from '../types/Snapshot'
 import type { TaskRecord } from '../types/TaskRecord'
 import { Level, canCreateChannel, canPost as postRule } from './access'
-import { namedPerson, parseUuid, scan, type Named } from './chat-rules'
+import { namedPage, namedPerson, parseUuid, scan, type Named } from './chat-rules'
+import { level as docLevel } from './docs'
 import { fold } from './fold'
 import { isStaff } from './model'
 import { levelOf, members as everyone, myRole, projects, status, taskRef } from './query'
@@ -596,16 +597,18 @@ export function firstNew(messages: readonly ShownMessage[], mark: number, me: st
 
 // --- Mentions ---
 
-/** How many people and work items `@` offers at most. (Pages come with pages, in W4.) */
+/** How many people, work items and pages `@` offers at most. */
 export const SUGGEST_PEOPLE = 4
 export const SUGGEST_TASKS = 4
+export const SUGGEST_PAGES = 3
 
 /** Something `@` offers. */
-export type Suggestion = { kind: 'person'; id: string } | { kind: 'task'; id: string }
+export type Suggestion = { kind: 'person'; id: string } | { kind: 'task'; id: string } | { kind: 'doc'; id: string }
 
 /** What `@query` offers, as the prototype's picker does: people from `pool` whose name or email
  * has it, then work items this person can see (not archived) whose id or title has it, those of
- * `near` first and open ones before done ones. */
+ * `near` first and open ones before done ones, then pages they can see (not archived) whose title
+ * has it, `near`'s first, then the newest. */
 export function suggestions(
   snap: Snapshot,
   pool: readonly PersonRecord[],
@@ -627,15 +630,30 @@ export function suggestions(
       return nearB - nearA || done(a) - done(b) || compareTimes(b.updated_at, a.updated_at) || compareAscii(a.id, b.id)
     })
   for (const t of tasks.slice(0, SUGGEST_TASKS)) out.push({ kind: 'task', id: t.id })
+  const pages = Object.values(snap.docs)
+    .filter((d) => d.archived_at === null && docLevel(snap, d) > Level.None)
+    .filter((d) => q === '' || fold(d.title).includes(q))
+    .sort((a, b) => {
+      const nearA = a.project_id !== null && a.project_id === near ? 1 : 0
+      const nearB = b.project_id !== null && b.project_id === near ? 1 : 0
+      return nearB - nearA || compareTimes(b.updated_at, a.updated_at) || compareAscii(a.id, b.id)
+    })
+  for (const d of pages.slice(0, SUGGEST_PAGES)) out.push({ kind: 'doc', id: d.id })
   return out
 }
 
-/** What picking a suggestion writes, and for a person, the name it stands for. */
+/** What picking a suggestion writes, and for a person or a page, the name it stands for. */
 export function insertion(snap: Snapshot, s: Suggestion): [string, Named | null] | null {
   if (s.kind === 'person') {
     const p = find(snap.people, s.id)
     if (p === undefined) return null
     const n = namedPerson(p.id, p.name)
+    return [n.shown, n]
+  }
+  if (s.kind === 'doc') {
+    const d = find(snap.docs, s.id)
+    if (d === undefined) return null
+    const n = namedPage(d.id, d.title)
     return [n.shown, n]
   }
   const t = find(snap.tasks, s.id)

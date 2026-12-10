@@ -1,6 +1,19 @@
 // A page's screen: M5's page in the desktop app (views/docs.rs) with the prototype's words.
 import { describe, expect, it } from 'vitest'
-import { mentionsOf, pageNote, pageRows, secondsLeft, shownText } from './page'
+import {
+  conflictBy,
+  leaseEndedText,
+  mentionsOf,
+  pageNote,
+  pagePeople,
+  pageRows,
+  saveText,
+  secondsLeft,
+  showsEditor,
+  shownText,
+  titleSave,
+} from './page'
+import { MAX_DOC_TITLE } from './state/docs-rules'
 import {
   chatWorld,
   doc,
@@ -119,10 +132,13 @@ describe('a page’s screen', () => {
     expect(secondsLeft('not a time', T0), 'never “NaN s”').toBe(1)
   })
 
-  it('shows what someone else is typing while they hold the page, else its text', () => {
+  it('shows what someone else is typing while they hold the page, else what this person typed, else its text', () => {
     const snap = docsWorld(OWNER)
     expect(shownText(page(snap, HANDBOOK), undefined)).toBe('# Handbook\n\nHow we work.')
     expect(shownText(page(snap, HANDBOOK), { user: uid(MEMBER), content: 'Live' })).toBe('Live')
+    expect(shownText(page(snap, HANDBOOK), undefined, 'Typed')).toBe('Typed')
+    expect(shownText(page(snap, HANDBOOK), undefined, '')).toBe('')
+    expect(shownText(page(snap, HANDBOOK), { user: uid(MEMBER), content: 'Live' }, 'Typed')).toBe('Live')
   })
 
   it('lists where a page is mentioned: messages in channels it knows of, then pages, then work items', () => {
@@ -143,5 +159,63 @@ describe('a page’s screen', () => {
       { kind: 'task', task: snap.tasks[uid(11)] },
     ])
     expect(mentionsOf(snap, uid(ONBOARDING), [])).toEqual([])
+  })
+})
+
+describe('editing a page', () => {
+  it('shows the editor while this person edits the page, nobody else holds it, and they didn’t pick View', () => {
+    const [me, them] = [uid(MEMBER), uid(OWNER)]
+    expect(showsEditor(true, true, null, me, false)).toBe(true)
+    expect(showsEditor(true, true, me, me, false), 'their own lease').toBe(true)
+    expect(showsEditor(true, true, them, me, false), 'someone else’s, from a snapshot loaded again').toBe(false)
+    expect(showsEditor(true, false, null, me, false), 'editing not under way').toBe(false)
+    expect(showsEditor(false, true, null, me, false), 'can only read it').toBe(false)
+    expect(showsEditor(true, true, null, me, true), 'View').toBe(false)
+  })
+
+  it('offers @ the people who can read the page, this person too', () => {
+    const snap = docsWorld(OWNER)
+    snap.people[uid(MEMBER)] = { ...snap.people[uid(MEMBER)]!, deactivated: true }
+    const names = (n: number) => pagePeople(snap, page(snap, n)).map((p) => p.name)
+    // A workspace page: everyone but guests and people deactivated, by name.
+    expect(names(HANDBOOK)).toEqual(['Maya Owner', 'Vera Viewer'])
+    // A project's page: whoever can see the project, its guests too.
+    expect(names(PLAN)).toEqual(['Gus Guest', 'Maya Owner', 'Vera Viewer'])
+  })
+
+  it('says how the text stands, in the header', () => {
+    expect(saveText(null, 4)).toBe('v4')
+    expect(saveText({ kind: 'unchanged' }, 4)).toBe('v4')
+    expect(saveText({ kind: 'saving' }, 4)).toBe('Saving…')
+    expect(saveText({ kind: 'saved', version: 5 }, 4)).toBe('Saved · v5')
+    expect(saveText({ kind: 'waiting' }, 4)).toBe('Not saved yet: saves when back online')
+  })
+
+  it('saves a title as one trimmed line; an empty one goes back, a long one says why', () => {
+    expect(titleSave('Plan', 'Plan')).toEqual({ kind: 'keep' })
+    expect(titleSave('  Plan ', 'Plan')).toEqual({ kind: 'revert', title: 'Plan' })
+    expect(titleSave('   ', 'Plan')).toEqual({ kind: 'revert', title: 'Plan' })
+    expect(titleSave('', 'Plan')).toEqual({ kind: 'revert', title: 'Plan' })
+    expect(titleSave(' Launch  plan ', 'Plan')).toEqual({ kind: 'rename', title: 'Launch  plan' })
+    expect(titleSave('خطة الإطلاق', 'Plan')).toEqual({ kind: 'rename', title: 'خطة الإطلاق' })
+    expect(titleSave('x'.repeat(MAX_DOC_TITLE), 'Plan')).toEqual({ kind: 'rename', title: 'x'.repeat(MAX_DOC_TITLE) })
+    expect(titleSave('x'.repeat(MAX_DOC_TITLE + 1), 'Plan')).toEqual({
+      kind: 'invalid',
+      message: `A page title has at most ${MAX_DOC_TITLE} characters.`,
+    })
+  })
+
+  it('says when a lease ended: this person’s, or someone else’s on a page they can edit now', () => {
+    expect(leaseEndedText(true, true)).toBe('You stopped typing for 30 s, so your edit lease was released.')
+    expect(leaseEndedText(true, false)).toBe('You stopped typing for 30 s, so your edit lease was released.')
+    expect(leaseEndedText(false, true)).toBe('The edit lease expired. You can edit this page now.')
+    expect(leaseEndedText(false, false), 'nothing to say to someone who only reads it').toBeNull()
+  })
+
+  it('names who saved the text a save crossed', () => {
+    const snap = docsWorld(OWNER)
+    expect(conflictBy(snap, uid(MEMBER))).toBe('Omar Member')
+    expect(conflictBy(snap, null)).toBe('someone')
+    expect(conflictBy(snap, uid(999))).toBe('someone')
   })
 })

@@ -33,7 +33,7 @@ describe('the channel page', () => {
   it('words the composer as the prototype does, offering only what @ offers (pages come in W4)', () => {
     const snap = chatWorld(OWNER)
     const at = (n: number) => snap.channels[uid(n)]!
-    const tail = ' · @ mentions people and work items · Enter to send'
+    const tail = ' · @ mentions people, work items and pages · Enter to send'
     expect(placeholder(snap, at(GENERAL), true)).toBe(`Message #general${tail}`)
     expect(placeholder(snap, at(WEB_CHANNEL), true)).toBe(`Message #web${tail}`)
     expect(placeholder(snap, at(DM_OWNER_MEMBER), true), 'a direct message, by the other person').toBe(

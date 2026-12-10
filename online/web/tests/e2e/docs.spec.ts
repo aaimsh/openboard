@@ -41,12 +41,16 @@ const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Workspace'
 const docs = (page: Page) => sidebar(page).getByRole('list', { name: 'Docs' })
 const docsTab = (page: Page) => page.getByRole('navigation', { name: 'Project' }).getByRole('link', { name: 'Docs' })
 const header = (page: Page) => page.getByRole('main').locator('.head')
-/** The page's title (its text may have headings of the first level too). */
+/** The page's title, named by it while it is a field to edit (its text may have headings of the
+ * first level too). */
 const heading = (page: Page) => header(page).getByRole('heading', { level: 1 })
 const banner = (page: Page) => page.getByRole('main').locator('.lease')
 /** What the banner says, besides the editor's avatar. */
 const said = (page: Page) => banner(page).locator(':scope > :not(.av)')
 const text = (page: Page) => page.getByRole('main').locator('.md')
+/** Picks View: the page to read, though the person can edit it. */
+const view = (page: Page) =>
+  page.getByRole('group', { name: 'Edit or view' }).getByRole('button', { name: 'View' }).click()
 
 test('the sidebar and a project’s Docs tab list pages as trees, and a page says where it is', async ({
   browser,
@@ -91,16 +95,24 @@ test('the sidebar and a project’s Docs tab list pages as trees, and a page say
   await row('Reading list').click()
   await expect(page).toHaveURL(`/w/acme/d/${list.id}`)
   await expect(page).toHaveTitle('Reading list · Acme')
-  await expect(heading(page)).toHaveText('Reading list')
+  await expect(heading(page)).toHaveAccessibleName('Reading list')
   await expect(header(page).locator('.place')).toHaveText('Workspace › Reading room ›')
   await expect(header(page).locator('.save')).toHaveText('v1')
+  // The owner can edit it, so it opens to edit (docs-edit.spec.ts); View shows it to read.
+  await view(page)
   await expect(page.getByRole('main').getByText('This page is empty.')).toBeVisible()
+  // The text is on the page itself, at a line length that reads (the prototype's .pv), not in a
+  // box.
+  const column = page.getByRole('main').locator('.pv > div')
+  await expect(column).toHaveCSS('max-width', '780px')
+  await expect(column).toHaveCSS('border-top-style', 'none')
   await expect(row('Reading list')).toHaveAttribute('aria-current', 'page')
   expect(pageCode()).toHaveLength(1)
   // Blank lines are nothing to show either.
   await row('Reading shelf').click()
   await expect(page).toHaveURL(`/w/acme/d/${shelf.id}`)
   await expect(header(page).locator('.place')).toHaveText('Workspace › Reading room › Reading list ›')
+  await view(page)
   await expect(page.getByRole('main').getByText('This page is empty.')).toBeVisible()
   await expect(text(page)).toHaveCount(0)
   // Its text, formatted.
@@ -152,7 +164,7 @@ test('someone else’s typing shows as it is typed, with who is editing and for 
   const viewer = await opened(browser, vic.email)
   for (const { page } of [maya, viewer]) {
     await page.goto(`/w/acme/d/${minutes.id}`)
-    await expect(heading(page)).toHaveText('Live minutes')
+    await expect(heading(page)).toHaveAccessibleName('Live minutes')
   }
   await expect(banner(maya.page)).toHaveCount(0)
   await expect(banner(viewer.page)).toHaveText('View only: you can view this project.')
@@ -224,7 +236,7 @@ test('a page lists where it is mentioned, and mentions open what they name', asy
 
   // Messages, pages and work items that mention the page, among the places this person can see.
   await toMap()
-  await expect(heading(page)).toHaveText('Map room')
+  await expect(heading(page)).toHaveAccessibleName('Map room')
   const mentioned = main.getByRole('list', { name: /^Mentioned in/ }).getByRole('listitem')
   await expect(main.getByRole('heading', { name: 'Mentioned in 3' })).toBeVisible()
   await expect(mentioned).toHaveText([
@@ -264,7 +276,7 @@ test('a page lists where it is mentioned, and mentions open what they name', asy
   await expect(page).toHaveURL(`/w/acme/d/${map.id}`)
   // A page nothing mentions shows no list.
   await docs(page).getByRole('link', { name: 'Field guide', exact: true }).click()
-  await expect(heading(page)).toHaveText('Field guide')
+  await expect(heading(page)).toHaveAccessibleName('Field guide')
   await expect(main.getByRole('heading', { name: /^Mentioned in/ })).toHaveCount(0)
   expect(problems).toEqual([])
 })
@@ -306,14 +318,14 @@ test('a page shows only to people who can see it, and says why it can only be re
     .getByRole('list', { name: 'Pages' })
     .getByRole('link', { name: /^Visitor notes/ })
     .click()
-  await expect(heading(page)).toHaveText('Visitor notes')
+  await expect(heading(page)).toHaveAccessibleName('Visitor notes')
   await expect(banner(page)).toHaveText('View only: you can view this project.')
   await expect(text(page).locator('.mention.hid')).toHaveText('@Hidden page')
   await expect(text(page)).not.toContainText('Back office')
   // Pages she can't see are Not found, by their address too.
   for (const hidden of [office.id, plans.id, '00000000-0000-0000-0000-000000000000']) {
     await page.goto(`/w/acme/d/${hidden}`)
-    await expect(heading(page)).toHaveText('Not found')
+    await expect(heading(page)).toHaveAccessibleName('Not found')
     await expect(page).toHaveTitle('Not found · Acme')
   }
   expect(problems).toEqual([])
@@ -326,11 +338,11 @@ test('a page shows only to people who can see it, and says why it can only be re
   await call(o, 'POST', `/projects/${shelved.id}/archive`)
   const maya = await opened(browser, OWNER.email)
   await docs(maya.page).getByRole('link', { name: 'Old map archived', exact: true }).click()
-  await expect(heading(maya.page)).toHaveText('Old map')
+  await expect(heading(maya.page)).toHaveAccessibleName('Old map')
   await expect(header(maya.page).locator('.chip')).toHaveText('Archived: read-only')
   await expect(banner(maya.page)).toHaveText('This page is archived, so it is read-only.')
   await maya.page.goto(`/w/acme/d/${kept.id}`)
-  await expect(heading(maya.page)).toHaveText('Kept plans')
+  await expect(heading(maya.page)).toHaveAccessibleName('Kept plans')
   await expect(header(maya.page).locator('.chip')).toHaveCount(0)
   await expect(banner(maya.page)).toHaveText('This project is archived, so its pages are read-only.')
   expect(maya.problems).toEqual([])

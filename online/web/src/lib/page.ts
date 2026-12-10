@@ -1,13 +1,21 @@
 // A page's screen, as the desktop app drew M5's page with the prototype's words: the lists of pages
 // (the sidebar's, a project's Docs tab), what shows under a page's header (who is editing it, or
-// why it can only be read), the text it shows, and where it is mentioned.
+// why it can only be read), the text it shows, and where it is mentioned; and editing it: when the
+// editor shows, whom `@` offers, how the text stands, saving the title, and what the person is told
+// when a lease ends or a save crosses someone else's.
 import { Level } from './state/access'
-import { archived, level, mentioningDoc, tree, type LiveText } from './state/docs'
+import { notePeople } from './state/chat'
+import { archived, level, mentioningDoc, tree, type LiveText, type SaveState } from './state/docs'
+import { docTitle } from './state/docs-rules'
+import { Invalid } from './state/invalid'
+import { members } from './state/query'
+import { trim } from './state/text'
 import { timeKey } from './state/time'
 import type { ChannelRecord } from './types/ChannelRecord'
 import type { DocLease } from './types/DocLease'
 import type { DocRecord } from './types/DocRecord'
 import type { MessageRecord } from './types/MessageRecord'
+import type { PersonRecord } from './types/PersonRecord'
 import type { Snapshot } from './types/Snapshot'
 import type { TaskRecord } from './types/TaskRecord'
 
@@ -62,9 +70,10 @@ export function secondsLeft(until: string, now: number): number {
   return Number.isFinite(at) ? Math.max(1, Math.ceil((at - now) / 1000)) : 1
 }
 
-/** The text a page shows: what someone else is typing while they hold it, else its saved text. */
-export function shownText(doc: DocRecord, live: LiveText | undefined): string {
-  return live?.content ?? doc.content
+/** The text a page shows: what someone else is typing while they hold it, else what this person
+ * typed (`typed`, while they edit it here), else its saved text. */
+export function shownText(doc: DocRecord, live: LiveText | undefined, typed?: string): string {
+  return live?.content ?? typed ?? doc.content
 }
 
 /** A place a page is mentioned in, for its "Mentioned in". */
@@ -86,4 +95,71 @@ export function mentionsOf(snap: Snapshot, doc: string, messages: readonly Messa
     ...pages.map((page) => ({ kind: 'page' as const, page })),
     ...tasks.map((task) => ({ kind: 'task' as const, task })),
   ]
+}
+
+// --- Editing ---
+
+/** Whether a page shows its editor: to someone who can edit it, whose editing is under way (it
+ * starts as the page opens), while nobody else holds the page and they haven't picked View. The
+ * store ends this person's editing as someone else's lease comes live, but a snapshot loaded again
+ * (back too late to resume) can bring that lease while it is still under way. */
+export function showsEditor(
+  canWrite: boolean,
+  editing: boolean,
+  holder: string | null,
+  me: string,
+  reading: boolean,
+): boolean {
+  return canWrite && editing && (holder === null || holder === me) && !reading
+}
+
+/** Whom `@` offers in a page: the people who can read it (not deactivated), this person too. A
+ * workspace page is for everyone but guests. */
+export function pagePeople(snap: Snapshot, doc: DocRecord): PersonRecord[] {
+  if (doc.project_id !== null) return notePeople(snap, doc.project_id)
+  return members(snap).filter((p) => !p.deactivated && p.role !== 'guest')
+}
+
+/** How the text this person types stands, for the page's header: the version, while nothing was
+ * typed; saving; saved, at its version; or waiting to be saved once the connection is back. */
+export function saveText(state: SaveState | null, version: number): string {
+  switch (state?.kind) {
+    case 'saving':
+      return 'Saving…'
+    case 'saved':
+      return `Saved · v${state.version}`
+    case 'waiting':
+      return 'Not saved yet: saves when back online'
+    default:
+      return `v${version}`
+  }
+}
+
+/** What saving a page's title as typed does: nothing (it is the title), goes back to the title (an
+ * empty one, or one that is the title once trimmed), renames the page, or says why it can't. */
+export type TitleSave =
+  | { kind: 'keep' }
+  | { kind: 'revert'; title: string }
+  | { kind: 'rename'; title: string }
+  | { kind: 'invalid'; message: string }
+
+export function titleSave(typed: string, current: string): TitleSave {
+  if (typed === current) return { kind: 'keep' }
+  const title = docTitle(typed)
+  if (title instanceof Invalid) {
+    return trim(typed) === '' ? { kind: 'revert', title: current } : { kind: 'invalid', message: title.message }
+  }
+  return title === current ? { kind: 'revert', title: current } : { kind: 'rename', title }
+}
+
+/** What the person is told when a lease on the page in view ends: their own (they stopped typing),
+ * or someone else's, on a page they can edit now. */
+export function leaseEndedText(mine: boolean, canEdit: boolean): string | null {
+  if (mine) return 'You stopped typing for 30 s, so your edit lease was released.'
+  return canEdit ? 'The edit lease expired. You can edit this page now.' : null
+}
+
+/** Who saved the text this person's save crossed, by name, or "someone". */
+export function conflictBy(snap: Snapshot, by: string | null): string {
+  return (by !== null && Object.hasOwn(snap.people, by) ? snap.people[by]?.name : undefined) ?? 'someone'
 }

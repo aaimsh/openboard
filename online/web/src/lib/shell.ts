@@ -1,4 +1,5 @@
 // What the shell says: the greeting, dates, and the state of the connection, in M2's words.
+import type { Overlay } from './overlay'
 import type { Conn } from './state/store'
 
 export function greeting(hour: number): string {
@@ -76,4 +77,17 @@ export function banner(conn: Conn, loaded: boolean, seconds: number | null): str
 /** Whole seconds until `at`, rounded up, and at least one: the countdown shows 1 until it tries. */
 export function secondsLeft(at: number, now: number): number {
   return Math.max(1, Math.ceil((at - now) / 1000))
+}
+
+/** Why signing out waits for the person, if a dialog that is open or waiting to open shows them
+ * text that signing out would lose (the first such dialog says why): a save that crossed someone
+ * else's, to settle, or a page's text that couldn't be saved, to copy. */
+export function keptByDialog(kinds: readonly Overlay['kind'][]): string | null {
+  for (const kind of kinds) {
+    if (kind === 'page-conflict' || kind === 'notes-conflict') {
+      return 'Your save conflicted: choose what to keep before you sign out.'
+    }
+    if (kind === 'page-unsaved') return "Your change wasn't saved: copy your text before you sign out."
+  }
+  return null
 }

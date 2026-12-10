@@ -1,0 +1,517 @@
+// Editing a page in the browser: a page opens to edit for people who can edit it, what is typed
+// shows formatted beside the editor, goes to others as it is typed and is saved after a pause; one
+// person edits at a time, View lets the page go; the title is a field; `@` offers people, work
+// items and pages by the caret; an edit lease runs out after 30 s without typing; a save that
+// crossed another asks what to keep; a change that can't be saved is kept to copy; offline, the
+// editor can't be typed in and what waits is saved once back; signing out or closing the tab
+// right after typing saves what was typed first.
+import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
+import { docMention, personMention } from '../../src/lib/state/chat-rules.ts'
+import type { DocRecord } from '../../src/lib/types/DocRecord.ts'
+import type { RevisionRecord } from '../../src/lib/types/RevisionRecord.ts'
+import { call, owner, type Owner } from './owner.ts'
+import { OWNER } from './people.ts'
+import { project, task } from './projects.ts'
+import { connection, join, signIn } from './team.ts'
+import { watch } from './watch.ts'
+
+/** A browser of the person's own, live on Home, with what its page reports that it shouldn't
+ * (answers with `statuses` are expected). */
+async function opened(browser: Browser, email: string, statuses?: number[]) {
+  const page = await (await browser.newContext()).newPage()
+  const problems = await watch(page, statuses)
+  await page.goto('/')
+  await signIn(page, email)
+  await expect(connection(page)).toContainText('Connected')
+  return { page, problems }
+}
+
+type NewPage = { title: string; project_id?: string; content?: string }
+
+async function made(o: Owner, body: NewPage): Promise<DocRecord> {
+  return call<DocRecord>(o, 'POST', `/workspaces/${o.ws}/docs`, body)
+}
+
+const stored = async (o: Owner, doc: string) => call<DocRecord>(o, 'GET', `/docs/${doc}`)
+
+const header = (page: Page) => page.getByRole('main').locator('.head')
+const heading = (page: Page) => header(page).getByRole('heading', { level: 1 })
+const saveState = (page: Page) => header(page).locator('.save')
+const tabs = (page: Page) => page.getByRole('group', { name: 'Edit or view' })
+const titleField = (page: Page) => page.getByRole('textbox', { name: 'Page title' })
+const editor = (page: Page) => page.getByRole('textbox', { name: 'Page text' })
+const lines = (page: Page) => editor(page).locator('.cm-line')
+const banner = (page: Page) => page.getByRole('main').locator('.lease')
+/** What the banner says, besides the editor's avatar. */
+const said = (page: Page) => banner(page).locator(':scope > :not(.av)')
+const text = (page: Page) => page.getByRole('main').locator('.md')
+const toast = (page: Page, name: string) => page.locator('#toasts').getByRole('button', { name })
+const sidebarDocs = (page: Page) =>
+  page.getByRole('navigation', { name: 'Workspace' }).getByRole('list', { name: 'Docs' })
+const YOU_EDIT = "You are editing. Others see your text live and can't edit until you stop for 30 s. Autosaves."
+
+/** Puts the caret at the end of the page's text. */
+async function toEnd(page: Page) {
+  await editor(page).click()
+  await page.keyboard.press('Control+End')
+}
+
+/** Holds the page's saves on their way to the server until let go; `seen` counts those sent. */
+async function heldSaves(page: Page, doc: string) {
+  let gate = Promise.resolve()
+  let open = () => {}
+  let seen = 0
+  await page.route(`**/api/v1/docs/${doc}/content`, async (route) => {
+    seen++
+    await gate
+    await route.continue()
+  })
+  return {
+    hold: () => (gate = new Promise<void>((go) => (open = go))),
+    letGo: () => open(),
+    seen: () => seen,
+  }
+}
+
+async function named(rows: Locator, names: string[]) {
+  await expect(rows).toHaveCount(names.length)
+  for (const [n, name] of names.entries()) await expect(rows.nth(n)).toHaveAccessibleName(name)
+}
+
+test('a page opens to edit: what is typed shows beside it, reaches others as it is typed, and is saved after a pause', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  const ilse = await join(o, playwright, baseURL!, { name: 'Ilse Inkwell', email: 'ilse.inkwell@example.com' })
+  const pad = await made(o, { title: 'Ink pad', content: '# Ink pad\n\nFirst line.' })
+  const maya = await opened(browser, OWNER.email)
+  const other = await opened(browser, ilse.email)
+
+  // Both can edit it and nobody is: each gets the editor with the page's text, and Edit picked.
+  for (const { page } of [maya, other]) {
+    await page.goto(`/w/acme/d/${pad.id}`)
+    await expect(heading(page)).toHaveAccessibleName('Ink pad')
+    await expect(titleField(page)).toHaveValue('Ink pad')
+    await expect(lines(page)).toHaveText(['# Ink pad', '', 'First line.'])
+    await expect(text(page).locator('h1')).toHaveText('Ink pad')
+    await expect(saveState(page)).toHaveText('v1')
+    await expect(tabs(page).getByRole('button', { name: 'Edit' })).toHaveAttribute('aria-pressed', 'true')
+    await expect(banner(page), 'nobody holds it until they type').toHaveCount(0)
+  }
+
+  // Maya types: the page is Maya's while typing, and the text shows formatted beside the editor.
+  await toEnd(maya.page)
+  await maya.page.keyboard.type('\nSecond **line**.')
+  await expect(banner(maya.page)).toHaveText(YOU_EDIT)
+  await expect(text(maya.page).locator('strong')).toHaveText('line')
+  // Ilse sees it as it is typed, and who is typing; Ilse's editor goes until Maya stops.
+  await expect(text(other.page).locator('strong')).toHaveText('line', { timeout: 2000 })
+  await expect(said(other.page)).toHaveText(
+    /^Maya Chen is editing\. You see their changes live; you can edit when they stop \((30|29|28) s\)\.$/,
+  )
+  await expect(editor(other.page)).toHaveCount(0)
+  await expect(tabs(other.page)).toHaveCount(0)
+  // Saved after a pause: a new version, which Ilse's page shows too.
+  await expect(saveState(maya.page)).toHaveText('Saved · v2')
+  await expect(saveState(other.page)).toHaveText('v2')
+  expect((await stored(o, pad.id)).content).toBe('# Ink pad\n\nFirst line.\nSecond **line**.')
+
+  // An Arabic line reads from the right, and its keys go as it reads: Backspace takes the last mark
+  // alone, Right goes back a letter (the editor's own keys, not the browser's).
+  await maya.page.keyboard.type('\nحبرٌ')
+  await maya.page.keyboard.press('Backspace')
+  await maya.page.keyboard.press('ArrowRight')
+  await maya.page.keyboard.type('ي')
+  const arabic = lines(maya.page).last()
+  await expect(arabic).toHaveText('حبير')
+  await expect(arabic).toHaveAttribute('dir', 'auto')
+  expect(await arabic.evaluate((line) => getComputedStyle(line).direction)).toBe('rtl')
+  await expect(lines(maya.page).first()).toHaveCSS('direction', 'ltr')
+  // Its start is on the right: Home goes there, and Right from there on to the end of the line
+  // above.
+  await maya.page.keyboard.press('Home')
+  await maya.page.keyboard.press('ArrowRight')
+  await maya.page.keyboard.type('!')
+  await expect(lines(maya.page).nth(3)).toHaveText('Second **line**.!')
+  await maya.page.keyboard.press('Backspace')
+  await expect(lines(maya.page).nth(3)).toHaveText('Second **line**.')
+  // Undo takes back what was typed last (what is typed within half a second is one step), Redo
+  // brings it back.
+  await maya.page.waitForTimeout(600)
+  await maya.page.keyboard.press('Control+End')
+  await maya.page.keyboard.type('\nOops')
+  await expect(lines(maya.page).last()).toHaveText('Oops')
+  await maya.page.keyboard.press('Control+z')
+  await expect(lines(maya.page).last()).toHaveText('حبير')
+  await maya.page.keyboard.press('Control+y')
+  await expect(lines(maya.page).last()).toHaveText('Oops')
+  await maya.page.keyboard.press('Control+z')
+  const typed = '# Ink pad\n\nFirst line.\nSecond **line**.\nحبير'
+  await expect.poll(async () => (await stored(o, pad.id)).content).toBe(typed)
+  await expect(saveState(maya.page)).toHaveText(`Saved · v${(await stored(o, pad.id)).version}`)
+
+  // View: Maya reads it, and lets it go; Ilse can edit it now, with the text as saved.
+  await tabs(maya.page).getByRole('button', { name: 'View' }).click()
+  await expect(tabs(maya.page).getByRole('button', { name: 'View' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(editor(maya.page)).toHaveCount(0)
+  await expect(heading(maya.page)).toHaveText('Ink pad')
+  await expect(banner(maya.page)).toHaveCount(0)
+  await expect(banner(other.page)).toHaveCount(0)
+  await expect(lines(other.page)).toHaveText(['# Ink pad', '', 'First line.', 'Second **line**.', 'حبير'])
+  // Edit: Maya's editor again; once Ilse types, the page is Ilse's.
+  await tabs(maya.page).getByRole('button', { name: 'Edit' }).click()
+  await expect(lines(maya.page)).toHaveText(['# Ink pad', '', 'First line.', 'Second **line**.', 'حبير'])
+  await toEnd(other.page)
+  await other.page.keyboard.type('\nIlse was here.')
+  await expect(said(maya.page)).toHaveText(/^Ilse Inkwell is editing\./)
+  await expect(editor(maya.page)).toHaveCount(0)
+  await expect(text(maya.page)).toContainText('Ilse was here.')
+  // Ilse goes elsewhere straight away: what was typed is saved, and the page let go at once.
+  await other.page.getByRole('link', { name: 'Home', exact: true }).click()
+  await expect(banner(maya.page)).toHaveCount(0, { timeout: 5000 })
+  await expect(lines(maya.page).last()).toHaveText('Ilse was here.')
+  expect((await stored(o, pad.id)).content).toBe(`${typed}\nIlse was here.`)
+  expect(maya.problems).toEqual([])
+  expect(other.problems).toEqual([])
+})
+
+test('the title is a field while editing: Return saves it and goes on to the text, an empty one goes back, a long one is refused', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  const quill = await made(o, { title: 'Quill page' })
+  const { page, problems } = await opened(browser, OWNER.email)
+  await page.goto(`/w/acme/d/${quill.id}`)
+  const field = titleField(page)
+  await expect(field).toHaveValue('Quill page')
+  // An empty page is an empty editor that says what to write; View says it is empty.
+  await expect(editor(page)).toBeVisible()
+  await expect(
+    page.getByRole('main').getByText('Write in Markdown. @ mentions people, work items and pages.'),
+  ).toBeVisible()
+  await expect(page.getByRole('main').getByText('This page is empty.')).toHaveCount(0)
+
+  // Return saves it, and goes on to the text.
+  await field.fill('Quill page renamed')
+  await field.press('Enter')
+  await expect(editor(page)).toBeFocused()
+  await expect.poll(async () => (await stored(o, quill.id)).title).toBe('Quill page renamed')
+  await expect(page).toHaveTitle('Quill page renamed · Acme')
+  await expect(heading(page)).toHaveAccessibleName('Quill page renamed')
+  await expect(sidebarDocs(page).getByRole('link', { name: 'Quill page renamed', exact: true })).toBeVisible()
+  // Leaving it empty goes back to the title, and sends nothing.
+  await field.fill('  ')
+  await editor(page).click()
+  await expect(field).toHaveValue('Quill page renamed')
+  // Too long: refused, saying why.
+  await field.fill('q'.repeat(201))
+  await field.press('Enter')
+  await expect(toast(page, 'A page title has at most 200 characters.')).toBeVisible()
+  await expect(field, 'kept to be put right').toBeFocused()
+  expect((await stored(o, quill.id)).version).toBe(1)
+  expect((await stored(o, quill.id)).title).toBe('Quill page renamed')
+  await field.fill('Quill page renamed')
+  await field.press('Enter')
+  // A rename from elsewhere shows in the field.
+  await call(o, 'PATCH', `/docs/${quill.id}`, { title: 'Quill page, by hand' })
+  await expect(field).toHaveValue('Quill page, by hand')
+
+  // View: the title is a heading again, and an empty page says so.
+  await tabs(page).getByRole('button', { name: 'View' }).click()
+  await expect(titleField(page)).toHaveCount(0)
+  await expect(heading(page)).toHaveText('Quill page, by hand')
+  await expect(page.getByRole('main').getByText('This page is empty.')).toBeVisible()
+  expect(problems).toEqual([])
+})
+
+test('@ in the editor offers people, work items and pages by the caret, and writes them as mentions', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  const p = await project(o, 'Mention desk checks', 'MNDK')
+  const rafa = await join(o, playwright, baseURL!, { name: 'Rafa Rulebook', email: 'rafa.rulebook@example.com' })
+  await task(o, p, { title: 'Desk lamp' })
+  const drawer = await made(o, { title: 'Desk drawer' })
+  const notes = await made(o, { title: 'Desk notes', project_id: p.id })
+  const { page, problems } = await opened(browser, OWNER.email)
+  await page.goto(`/w/acme/d/${notes.id}`)
+  const list = page.getByRole('listbox', { name: 'Mentions' })
+  const group = (name: string) => list.getByRole('group', { name, exact: true }).getByRole('option')
+
+  // A person, by the caret: the list is under the line being written, from where the caret is.
+  await editor(page).click()
+  await page.keyboard.type('Ask @rulebo')
+  await named(group('People'), ['Rafa Rulebook'])
+  const line = (await lines(page).first().boundingBox())!
+  const box = (await list.boundingBox())!
+  expect(box.y).toBeGreaterThan(line.y + line.height - 2)
+  expect(box.y).toBeLessThan(line.y + line.height + 12)
+  expect(box.x).toBeGreaterThan(line.x + 20)
+  await expect(editor(page)).toHaveAttribute('aria-activedescendant', /-0$/)
+  await page.keyboard.press('Enter')
+  await expect(list).toHaveCount(0)
+  await expect(lines(page)).toHaveText(['Ask @Rafa Rulebook '])
+  await expect(text(page).locator('.mention')).toHaveText('@Rafa Rulebook')
+
+  // A work item and pages: the project's own page first. Down and Return pick; a click picks too,
+  // and leaves the keyboard in the editor.
+  await page.keyboard.type('and @desk')
+  await named(group('Work items'), ['Task MNDK-1 Desk lamp'])
+  await named(group('Pages'), ['Desk notes', 'Desk drawer'])
+  await page.keyboard.press('Enter')
+  await expect(lines(page)).toHaveText(['Ask @Rafa Rulebook and @MNDK-1 '])
+  await page.keyboard.type('in @drawer')
+  await named(group('Pages'), ['Desk drawer'])
+  await group('Pages').first().click()
+  await expect(editor(page)).toBeFocused()
+  await expect(lines(page)).toHaveText(['Ask @Rafa Rulebook and @MNDK-1 in @Desk drawer '])
+  await expect(text(page).getByRole('link', { name: 'Task MNDK-1 Desk lamp' })).toBeVisible()
+  await expect(text(page).locator('.mention.obj', { hasText: 'Desk drawer' })).toBeVisible()
+  // Escape closes the list and nothing else.
+  await page.keyboard.type('@')
+  await expect(list).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(list).toHaveCount(0)
+  await expect(editor(page)).toBeFocused()
+  await expect(page).toHaveURL(`/w/acme/d/${notes.id}`)
+  // So does leaving the editor.
+  await page.keyboard.press('Backspace')
+  await page.keyboard.type('@')
+  await expect(list).toBeVisible()
+  await titleField(page).click()
+  await expect(list).toHaveCount(0)
+  await toEnd(page)
+  await page.keyboard.press('Backspace')
+
+  // Stored with what each mention stands for.
+  const mentions = `Ask ${personMention(rafa.id, 'Rafa Rulebook')} and @MNDK-1 in ${docMention(drawer.id, 'Desk drawer')} `
+  await expect.poll(async () => (await stored(o, notes.id)).content).toBe(mentions)
+  expect(problems).toEqual([])
+})
+
+test('an edit lease runs out 30 s after the last key, and a save that crossed someone else’s asks what to keep', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  test.slow()
+  const o = await owner(playwright, baseURL!)
+  const p = await project(o, 'Ledger checks', 'LDCK')
+  const odo = await join(o, playwright, baseURL!, { name: 'Odo Ironpen', email: 'odo.ironpen@example.com' })
+  const lev = await join(o, playwright, baseURL!, {
+    name: 'Lev Lookonly',
+    email: 'lev.lookonly@example.com',
+    role: 'guest',
+    projects: [{ project_id: p.id, role: 'viewer' }],
+  })
+  const bram = await join(o, playwright, baseURL!, { name: 'Bram Elsewhere', email: 'bram.elsewhere@example.com' })
+  const ledger = await made(o, { title: 'Crossed ledger', project_id: p.id, content: 'Ledger start.' })
+  const maya = await opened(browser, OWNER.email, [401, 409])
+  const other = await opened(browser, odo.email)
+  const viewer = await opened(browser, lev.email)
+  // Bram could edit it too, but is on the project's Docs tab.
+  const away = await opened(browser, bram.email)
+  await away.page.goto('/w/acme/p/LDCK/docs')
+  const awayEditing = away.page.getByRole('main').locator('.who')
+  for (const { page } of [maya, other, viewer]) await page.goto(`/w/acme/d/${ledger.id}`)
+  await expect(banner(viewer.page)).toHaveText('View only: you can view this project.')
+
+  // Maya types; the save is held on its way.
+  const saves = await heldSaves(maya.page, ledger.id)
+  saves.hold()
+  await toEnd(maya.page)
+  await maya.page.keyboard.type(' Maya adds.')
+  await expect.poll(saves.seen).toBe(1)
+  await expect(saveState(maya.page)).toHaveText('Saving…')
+  await expect(said(other.page)).toHaveText(/^Maya Chen is editing\./)
+  await expect(said(viewer.page)).toHaveText('Maya Chen is editing. You see their changes live.')
+  await expect(awayEditing).toHaveText('Maya Chen is editing')
+
+  // Nothing more is typed for 30 s: the page is let go, and those who can edit it are told.
+  const mine = 'You stopped typing for 30 s, so your edit lease was released.'
+  await expect(toast(maya.page, mine)).toBeVisible({ timeout: 40_000 })
+  await expect(toast(other.page, 'The edit lease expired. You can edit this page now.')).toBeVisible()
+  await expect(banner(viewer.page)).toHaveText('View only: you can view this project.')
+  await expect(viewer.page.locator('#toasts').getByRole('button'), 'a viewer is told nothing').toHaveCount(0)
+  await expect(awayEditing).toHaveCount(0)
+  await expect(away.page.locator('#toasts').getByRole('button'), 'nor someone elsewhere').toHaveCount(0)
+
+  // Odo edits it meanwhile, and saves, then lets it go.
+  await toEnd(other.page)
+  await other.page.keyboard.type(' Odo adds.')
+  await expect(saveState(other.page)).toHaveText('Saved · v2')
+  await expect(said(maya.page)).toHaveText(/^Odo Ironpen is editing\./)
+  await expect(editor(maya.page), 'not while Odo edits, though what Maya typed is still on its way').toHaveCount(0)
+  await tabs(other.page).getByRole('button', { name: 'View' }).click()
+  await expect(banner(maya.page)).toHaveCount(0)
+
+  // Maya's save arrives after Odo's: both texts are shown, and Maya picks.
+  saves.letGo()
+  const dialog = maya.page.getByRole('dialog', { name: 'Your save conflicted' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('Saved by Odo Ironpen (current)')
+  await expect(dialog.locator('.box')).toHaveText(['Ledger start. Odo adds.', 'Ledger start. Maya adds.'])
+  await dialog.getByRole('button', { name: 'Keep both, mine below theirs' }).click()
+  await expect(dialog).toHaveCount(0)
+  const both = 'Ledger start. Odo adds.\n\nLedger start. Maya adds.'
+  await expect(saveState(maya.page)).toHaveText('Saved · v3')
+  await expect(lines(maya.page)).toHaveText(['Ledger start. Odo adds.', '', 'Ledger start. Maya adds.'])
+  expect((await stored(o, ledger.id)).content).toBe(both)
+  const [last] = await call<RevisionRecord[]>(o, 'GET', `/docs/${ledger.id}/revisions`)
+  expect(last!.content).toBe(both)
+  for (const { page } of [other, viewer]) await expect(text(page)).toContainText('Ledger start. Maya adds.')
+
+  // Crossed again, by a save of Maya's own from elsewhere: Keep theirs drops this text.
+  const crossed = async (typed: string, theirs: string, base: number) => {
+    const before = saves.seen()
+    saves.hold()
+    await toEnd(maya.page)
+    await maya.page.keyboard.type(typed)
+    await expect.poll(saves.seen).toBe(before + 1)
+    await call(o, 'PUT', `/docs/${ledger.id}/content`, { base_version: base, content: theirs })
+    saves.letGo()
+    await expect(dialog).toContainText('Saved by Maya Chen (current)')
+  }
+  await crossed(' Again.', 'Theirs again.', 3)
+  await dialog.getByRole('button', { name: 'Keep theirs' }).click()
+  await expect(lines(maya.page)).toHaveText(['Theirs again.'])
+  await expect(saveState(maya.page)).toHaveText('v4')
+  expect((await stored(o, ledger.id)).content).toBe('Theirs again.')
+  // Closing the dialog without a pick keeps both.
+  await crossed(' Third.', 'Theirs third.', 4)
+  await maya.page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(async () => (await stored(o, ledger.id)).content).toBe('Theirs third.\n\nTheirs again. Third.')
+  await expect(lines(maya.page)).toHaveText(['Theirs third.', '', 'Theirs again. Third.'])
+  for (const { problems } of [maya, other, viewer, away]) expect(problems).toEqual([])
+})
+
+test('a change that can’t be saved is kept to copy, and keeps the person signed in until they have it', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  const sol = await join(o, playwright, baseURL!, { name: 'Sol Signoff', email: 'sol.signoff@example.com' })
+  const shelved = await made(o, { title: 'Shelved draft', content: 'Draft start.' })
+  const { page, problems } = await opened(browser, sol.email, [401, 403])
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseURL! })
+  await page.goto(`/w/acme/d/${shelved.id}`)
+  const saves = await heldSaves(page, shelved.id)
+  saves.hold()
+  await toEnd(page)
+  await page.keyboard.type(' Gone soon.')
+  await expect.poll(saves.seen).toBe(1)
+
+  // Sol signs out while it is on its way, and the page is archived before it lands: it can't be
+  // saved, so Sol stays signed in, with the text to copy.
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await call(o, 'POST', `/docs/${shelved.id}/archive`)
+  await expect(banner(page)).toHaveText('This page is archived, so it is read-only.')
+  saves.letGo()
+  const dialog = page.getByRole('dialog', { name: "Your change wasn't saved" })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('This page is archived. Restore it to change it.')
+  await expect(dialog.locator('.box')).toHaveText('Draft start. Gone soon.')
+  await expect(page.locator('#toasts')).toContainText("Your change wasn't saved: copy your text before you sign out.")
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toHaveCount(0)
+  // Closing the tab asks first too, while the text is only in the dialog.
+  const asked: string[] = []
+  page.on('dialog', async (question) => {
+    asked.push(question.type())
+    await question.dismiss()
+  })
+  await page.close({ runBeforeUnload: true })
+  await expect.poll(() => asked).toEqual(['beforeunload'])
+  expect(page.isClosed()).toBe(false)
+  await dialog.getByRole('button', { name: 'Copy my text' }).click()
+  await expect(toast(page, 'Copied.')).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Draft start. Gone soon.')
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect((await stored(o, shelved.id)).content).toBe('Draft start.')
+
+  // With nothing left to lose, signing out goes.
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  expect(problems).toEqual([])
+})
+
+test('offline, the editor can’t be typed in, and what waits to be saved is saved once back', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  const jot = await made(o, { title: 'Offline jottings', content: 'Jot one.' })
+  const { page, problems } = await opened(browser, OWNER.email)
+  await page.goto(`/w/acme/d/${jot.id}`)
+  const saves = await heldSaves(page, jot.id)
+  saves.hold()
+  await toEnd(page)
+  await page.keyboard.type(' Jot two.')
+  await expect.poll(saves.seen).toBe(1)
+
+  // The connection drops while the save is on its way: it waits, and nothing more can be typed.
+  await page.context().setOffline(true)
+  saves.letGo()
+  await expect(saveState(page)).toHaveText('Not saved yet: saves when back online')
+  await expect(editor(page)).toHaveAttribute('aria-readonly', 'true')
+  await expect(titleField(page)).toHaveAttribute('readonly', '')
+  await page.keyboard.type(' Lost?')
+  await page.keyboard.press('Enter')
+  await expect(lines(page)).toHaveText(['Jot one. Jot two.'])
+
+  // Back: it is saved, and the editor takes typing again.
+  await page.context().setOffline(false)
+  await expect(saveState(page)).toHaveText('Saved · v2', { timeout: 15_000 })
+  await expect(editor(page)).not.toHaveAttribute('aria-readonly')
+  expect((await stored(o, jot.id)).content).toBe('Jot one. Jot two.')
+  await toEnd(page)
+  await page.keyboard.type(' Jot three.')
+  await expect(saveState(page)).toHaveText('Saved · v3')
+  expect((await stored(o, jot.id)).content).toBe('Jot one. Jot two. Jot three.')
+  expect(problems).toEqual([])
+})
+
+test('signing out or closing the tab right after typing saves what was typed first', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  const tess = await join(o, playwright, baseURL!, { name: 'Tess Tabclose', email: 'tess.tabclose@example.com' })
+  const parting = await made(o, { title: 'Parting words', content: 'Parting.' })
+  const closing = await made(o, { title: 'Closing words', content: 'Closing.' })
+
+  // Signing out: the text is saved, then the person is signed out.
+  const first = await opened(browser, tess.email)
+  await first.page.goto(`/w/acme/d/${parting.id}`)
+  await toEnd(first.page)
+  await first.page.keyboard.type(' Bye.')
+  await first.page.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await expect(first.page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  expect((await stored(o, parting.id)).content).toBe('Parting. Bye.')
+  expect(first.problems).toEqual([])
+
+  // Closing the tab: the browser asks first; closed anyway, the text is still saved.
+  const second = await opened(browser, tess.email)
+  await second.page.goto(`/w/acme/d/${closing.id}`)
+  await toEnd(second.page)
+  const asked: string[] = []
+  second.page.on('dialog', async (dialog) => {
+    asked.push(dialog.type())
+    await dialog.accept()
+  })
+  await second.page.keyboard.type(' Later.')
+  await second.page.close({ runBeforeUnload: true })
+  await expect.poll(() => asked).toEqual(['beforeunload'])
+  await expect.poll(async () => (await stored(o, closing.id)).content).toBe('Closing. Later.')
+  expect(second.problems).toEqual([])
+})

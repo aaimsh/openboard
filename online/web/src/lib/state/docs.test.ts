@@ -6,6 +6,7 @@ import { ApiError } from '../api'
 import type { Snapshot } from '../types/Snapshot'
 import { Level } from './access'
 import { callRequest } from './calls'
+import { SUGGEST_PAGES, insertion, suggestions } from './chat'
 import { docMention } from './chat-rules'
 import {
   archived,
@@ -510,6 +511,47 @@ describe('what mentions a page', () => {
     const doc = uid(PLAN)
     expect(callRequest({ type: 'DocRevisions', doc }, uid(1))).toEqual({ method: 'GET', path: `/docs/${doc}/revisions` })
     expect(callRequest({ type: 'DocMentions', doc }, uid(1))).toEqual({ method: 'GET', path: `/docs/${doc}/mentions` })
+  })
+
+  it('@ offers the pages this person can see, near ones first, after people and work items', () => {
+    const snap = docsWorld(MEMBER)
+    const pages = (s: Snapshot, near: number | null, q: string) =>
+      suggestions(s, [], near === null ? null : uid(near), q).filter((x) => x.kind === 'doc')
+    const offered = (...ns: number[]) => ns.map((n) => ({ kind: 'doc', id: uid(n) }))
+    // Near the project first, then the newest; at most three.
+    snap.docs[uid(ONBOARDING)]!.updated_at = timeAt(T0 + 5 * 60_000)
+    expect(pages(snap, WEB, '')).toEqual(offered(PLAN, ONBOARDING, HANDBOOK))
+    expect(pages(snap, null, '')).toEqual(offered(ONBOARDING, HANDBOOK, PLAN))
+    expect(SUGGEST_PAGES).toBe(3)
+    snap.docs[uid(77)] = { ...fixtureDoc(77, null, null, 'Fourth page', '', 'b'), updated_at: timeAt(T0 - 60_000) }
+    expect(pages(snap, WEB, '')).toEqual(offered(PLAN, ONBOARDING, HANDBOOK))
+    expect(pages(snap, WEB, 'fourth')).toEqual(offered(77))
+    // By title, folding case and Arabic forms; never by the text.
+    expect(pages(snap, null, 'launch')).toEqual(offered(PLAN))
+    expect(pages(snap, null, 'how we work')).toEqual([])
+    snap.docs[uid(HANDBOOK)]!.title = 'دليل الإطلاق'
+    expect(pages(snap, null, 'اطلاق')).toEqual(offered(HANDBOOK))
+    // Pages come after people and work items.
+    const all = suggestions(snap, [snap.people[uid(OWNER)]!], null, '')
+    const first = all.findIndex((s) => s.kind === 'doc')
+    expect(all[0]).toEqual({ kind: 'person', id: uid(OWNER) })
+    expect(all.some((s) => s.kind === 'task')).toBe(true)
+    expect(first).toBeGreaterThan(0)
+    expect(all.slice(first).every((s) => s.kind === 'doc')).toBe(true)
+    // Archived pages are not offered; a guest has only their projects' pages.
+    snap.docs[uid(PLAN)]!.archived_at = t0
+    expect(pages(snap, null, 'launch')).toEqual([])
+    expect(pages(docsWorld(GUEST), null, '')).toEqual(offered(PLAN))
+    // Nor a page this person can't read, while the snapshot still holds it.
+    const guest = docsWorld(GUEST)
+    guest.docs[uid(HANDBOOK)] = fixtureDoc(HANDBOOK, null, null, 'Handbook', '', 'a')
+    expect(pages(guest, null, '')).toEqual(offered(PLAN))
+
+    // Picking writes the title, which stands for the page.
+    const [text, named] = insertion(docsWorld(MEMBER), { kind: 'doc', id: uid(PLAN) })!
+    expect(text).toBe('@Launch plan')
+    expect(named!.stored).toBe(docMention(uid(PLAN), 'Launch plan'))
+    expect(insertion(docsWorld(MEMBER), { kind: 'doc', id: uid(99) })).toBeNull()
   })
 })
 

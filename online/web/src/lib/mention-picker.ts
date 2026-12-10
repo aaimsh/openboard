@@ -1,6 +1,7 @@
-// What `@` offers while someone writes (the prototype's mentionPicker, M4's Picker): the people and
-// work items that match what was typed after the `@`, one of them chosen, and what picking writes.
-// The composer and a work item's notes use it (pages will too); `parts/Suggestions.svelte` draws it.
+// What `@` offers while someone writes (the prototype's mentionPicker, M4's Picker): the people, work
+// items and pages that match what was typed after the `@`, one of them chosen, and what picking
+// writes. The composer, a work item's notes and a page's editor use it; `parts/Suggestions.svelte`
+// draws it.
 import { insertion, suggestions, type Suggestion } from './state/chat'
 import { complete, mentionQuery, type Named } from './state/chat-rules'
 import type { PersonRecord } from './types/PersonRecord'
@@ -26,6 +27,30 @@ export function pickerFor(
   if (typed === null) return null
   const items = suggestions(snap, pool, near, typed[1])
   return items.length === 0 ? null : { at: typed[0], items, selected: 0 }
+}
+
+/** Where the list goes by the caret, in the box it is drawn in (a page's editor), in pixels from the
+ * box's left and top edges: under the caret's line, whose bottom is at `y`, or above it (`up`), its
+ * top at `y`. */
+export interface At {
+  x: number
+  y: number
+  up: boolean
+}
+
+/** The place for the list by a caret drawn at `caret`, in a box drawn at `box` (both as the page
+ * measures them): under the caret's line in the box's upper part, else above it, as far left as the
+ * caret but inside the box, `margin` from its edges. */
+export function placeBy(
+  caret: { left: number; top: number; bottom: number },
+  box: { left: number; top: number; width: number; height: number },
+  width: number,
+  margin = 8,
+): At {
+  const room = Math.max(0, box.width - width - margin)
+  const x = Math.min(Math.max(caret.left - box.left, margin), Math.max(room, margin))
+  const up = caret.bottom - box.top > box.height * 0.6
+  return { x: Math.round(x), y: Math.round((up ? caret.top : caret.bottom) - box.top + (up ? -4 : 4)), up }
 }
 
 /** The next suggestion down (`1`) or up (`-1`), round from the last to the first. */

@@ -577,11 +577,11 @@ export class Session {
       const next = this.#outgoing.shift()!
       const req =
         next.type === 'change' ? requestOf(next.cmd.change, this.#workspace) : callRequest(next.call, this.#workspace)
-      // A page's save still reaches the server if the tab closes while it is on its way (the
-      // browser takes only small ones so).
+      // A page's save, or its title, still reaches the server if the tab closes while it is on its
+      // way (the browser takes only small ones so).
       const keepalive =
         next.type === 'change' &&
-        next.cmd.change.type === 'SaveDoc' &&
+        (next.cmd.change.type === 'SaveDoc' || next.cmd.change.type === 'RenameDoc') &&
         byteLength(JSON.stringify(req.body)) <= KEEPALIVE_BYTES
       let error: ApiError | null = null
       try {

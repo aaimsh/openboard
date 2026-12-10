@@ -12,10 +12,29 @@ export interface NotesConflict {
   theirsVersion: number
 }
 
+/** Someone (`by`) saved a page while this person's save was on its way. Their page's editing waits
+ * until they choose what to keep; closing the dialog keeps both texts. */
+export interface PageConflict {
+  doc: string
+  mine: string
+  theirs: string
+  theirsVersion: number
+  by: string | null
+}
+
+/** Text typed in a page that couldn't be saved, and why, for the person to copy. */
+export interface PageUnsaved {
+  doc: string
+  mine: string
+  why: string
+}
+
 export type Overlay =
   /** New work item, in `lane` or the project's first To Do lane. */
   | { kind: 'new-task'; project: string; lane: string | null }
   | ({ kind: 'notes-conflict' } & NotesConflict)
+  | ({ kind: 'page-conflict' } & PageConflict)
+  | ({ kind: 'page-unsaved' } & PageUnsaved)
   | { kind: 'new-project' }
   /** Deleting a label or module that work items use asks first. */
   | { kind: 'delete'; what: 'label' | 'module'; id: string }
