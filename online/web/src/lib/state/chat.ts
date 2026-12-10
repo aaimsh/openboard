@@ -89,6 +89,12 @@ export function channelTitle(snap: Snapshot, channel: ChannelRecord): string {
   return channel.kind === 'dm' ? (dmOther(snap, channel.id)?.name ?? 'Direct message') : channel.name
 }
 
+/** A channel as a line of text names it (Cmd-K, "Mentioned in"): `#name`, or the other person's
+ * name in a direct message. */
+export function channelPlace(snap: Snapshot, channel: ChannelRecord): string {
+  return channel.kind === 'dm' ? channelTitle(snap, channel) : `#${channel.name}`
+}
+
 /** What kind of channel it is, in words, for its header. */
 export function kindText(snap: Snapshot, channel: ChannelRecord): string {
   switch (channel.kind) {

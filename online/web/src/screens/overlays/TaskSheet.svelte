@@ -4,7 +4,10 @@
   import { api } from '../../lib/api'
   import { named } from '../../lib/colors'
   import { ariaShortcuts, IS_MAC, shortcutText } from '../../lib/keys'
+  import { CARET_KEYS, moved, pick, pickerFor, pickerKey, type Picker } from '../../lib/mention-picker'
+  import { MentionedIn } from '../../lib/mentioned-in'
   import { formatted } from '../../lib/notes.svelte'
+  import { workspacePath } from '../../lib/route'
   import {
     ago,
     assigneeOptions,
@@ -15,25 +18,32 @@
     laneMove,
     notesEdit,
     showsValues,
+    storedNotes,
     titleEdit,
     toggledLabels,
   } from '../../lib/sheet'
+  import { shellContext } from '../../lib/shell-context'
   import { Level } from '../../lib/state/access'
+  import { channelPlace, mentionedInNotes, notePeople } from '../../lib/state/chat'
+  import { readable, type Named } from '../../lib/state/chat-rules'
   import { KIND_TITLES, PRIORITIES, PRIORITY_TITLES, TASK_KINDS } from '../../lib/state/model'
   import { standInPinId, type Op, type TaskPatch } from '../../lib/state/ops'
   import { labels, lanes, level, modules, pinOf, taskRef } from '../../lib/state/query'
   import { REFUSALS } from '../../lib/state/store'
   import { toasts } from '../../lib/toasts'
+  import type { MessageRecord } from '../../lib/types/MessageRecord'
   import type { Priority } from '../../lib/types/Priority'
   import type { Snapshot } from '../../lib/types/Snapshot'
   import type { TaskChange } from '../../lib/types/TaskChange'
   import type { TaskKind } from '../../lib/types/TaskKind'
   import type { TaskRecord } from '../../lib/types/TaskRecord'
+  import { itemHref, pathOf } from '../../lib/view'
   import Avatar from '../../parts/Avatar.svelte'
   import Icon from '../../parts/Icon.svelte'
   import KindIcon from '../../parts/KindIcon.svelte'
   import Menu from '../../parts/Menu.svelte'
   import Overlay from '../../parts/Overlay.svelte'
+  import Suggestions from '../../parts/Suggestions.svelte'
 
   interface Props {
     snap: Snapshot
@@ -52,6 +62,7 @@
 
   let { snap, task, live, now, change, context, onaction, onclose }: Props = $props()
   const id = $props.id()
+  const { call, chat } = shellContext()
 
   const project = $derived(snap.projects[task.project_id]!)
   const ref = $derived(taskRef(snap, task))
@@ -83,7 +94,12 @@
   // a change from elsewhere doesn't overwrite it.
   let title = $state(untrack(() => task.title))
   let titleShown = untrack(() => task.title)
-  let notes = $state(untrack(() => task.notes))
+  // The notes box shows people by name, as a message being edited does; `noteNames` says which
+  // mention each name stands for. `notesText` is the text the box last showed, of `notesShown`.
+  const [firstNotes, firstNames] = untrack(() => readable(task.notes))
+  let notes = $state(firstNotes)
+  let noteNames: Named[] = firstNames
+  let notesText = firstNotes
   let notesShown = untrack(() => task.notes)
   // The version of the notes an edit started from, sent with it: saved over someone else's newer
   // notes, it conflicts instead, and both texts are kept.
@@ -108,9 +124,10 @@
       titleShown = task.title
       title = task.title
     }
-    if (notes === notesShown && task.notes !== notesShown) {
+    if (notes === notesText && task.notes !== notesShown) {
       notesShown = task.notes
-      notes = task.notes
+      ;[notesText, noteNames] = readable(task.notes)
+      notes = notesText
       notesBase = task.notes_version
     }
     const date = task.due_date ?? ''
@@ -152,8 +169,11 @@
   }
 
   function saveNotes() {
-    const edit = notesEdit(notes, notesShown, item.notes)
-    if (edit !== null && patch({ notes: edit, notes_version: notesBase })) notesShown = edit
+    const edit = notesEdit(storedNotes(notes, notesText, noteNames, notesShown), notesShown, item.notes)
+    if (edit !== null && patch({ notes: edit, notes_version: notesBase })) {
+      notesShown = edit
+      notesText = notes
+    }
   }
 
   function saveDue(closing: boolean) {
@@ -169,7 +189,52 @@
 
   /** An edit begins from the version shown; one not saved yet keeps the version it began on. */
   function startNotes() {
-    if (notes === notesShown) notesBase = item.notes_version
+    if (notes === notesText) notesBase = item.notes_version
+  }
+
+  // --- What `@` offers in the notes: the people who can see the project, and work items, its own
+  // first (the prototype's notes picker). ---
+
+  let notesBox = $state<HTMLTextAreaElement>()
+  let picker = $state<Picker | null>(null)
+  const listId = `${id}-mentions`
+
+  function suggest() {
+    if (!notesBox) return
+    const { value, selectionStart: caret, selectionEnd } = notesBox
+    // Text chosen isn't a place to write a mention.
+    picker =
+      caret !== selectionEnd ? null : pickerFor(snap, notePeople(snap, item.project_id), item.project_id, value, caret)
+  }
+
+  /** The caret moved in the same text. */
+  function caretMoved() {
+    if (picker !== null) suggest()
+  }
+
+  /** While suggestions show, the arrows choose, Enter or Tab picks and Escape closes them (not the
+   * sheet, which leaves an Escape taken here alone). */
+  function notesKey(e: KeyboardEvent) {
+    const key = picker === null ? null : pickerKey(e)
+    if (picker === null || key === null) return
+    e.preventDefault()
+    if (key === 'pick') pickSuggestion(picker.selected)
+    else if (key === 'close') picker = null
+    else picker = moved(picker, key === 'down' ? 1 : -1)
+  }
+
+  /** Writes suggestion `index` over the `@` and what was typed after it: a person by name, a work
+   * item by its id. */
+  function pickSuggestion(index: number) {
+    if (picker === null || !notesBox) return
+    const done = pick(snap, picker, index, notesBox.value, notesBox.selectionStart, noteNames)
+    picker = null
+    if (done === null) return
+    notesBox.value = done.text
+    notesBox.setSelectionRange(done.caret, done.caret)
+    notes = done.text
+    noteNames = done.named
+    notesBox.focus()
   }
 
   function enter(save: () => void) {
@@ -206,6 +271,25 @@
       e.currentTarget.checked = task.label_ids.includes(label)
     }
   }
+
+  // --- Where the item is mentioned, among the places this person can see: messages, read from the
+  // server (again whenever messages change), and other work items' notes. ---
+
+  let mentions = $state.raw<readonly MessageRecord[]>([])
+  const mentionReads = new MentionedIn(
+    () => call<MessageRecord[]>({ type: 'TaskMentions', task: item.id }),
+    () => untrack(() => chat.messageEvents()),
+    (list) => (mentions = list),
+  )
+  $effect(() => {
+    void chat.messageEvents()
+    // A work item on its way to the server has no id there for a message to name.
+    if (task.number > 0) untrack(() => mentionReads.follow())
+  })
+  onDestroy(() => mentionReads.stop())
+  const mentionedMessages = $derived(mentions.filter((m) => Object.hasOwn(snap.channels, m.channel_id)))
+  const mentionedNotes = $derived(mentionedInNotes(snap, task))
+  const channelHref = (channel: string) => workspacePath(context.slug, ...pathOf({ kind: 'channel', id: channel }))
 
   // The history comes from the server: again whenever the item changes (each change is a new
   // record), and when the connection is back.
@@ -275,16 +359,32 @@
       />
       {#if canEdit}
         <label class="f" for="{id}-notes">Notes</label>
-        <textarea
-          class="in notes"
-          id="{id}-notes"
-          dir="auto"
-          placeholder="Add notes (Markdown)"
-          bind:value={notes}
-          disabled={!editable}
-          onfocus={startNotes}
-          onblur={leave(saveNotes)}
-        ></textarea>
+        <div class="nbox">
+          <textarea
+            class="in notes"
+            id="{id}-notes"
+            dir="auto"
+            placeholder="Add notes (Markdown)"
+            aria-autocomplete="list"
+            aria-controls={picker === null ? undefined : listId}
+            aria-activedescendant={picker === null ? undefined : `${listId}-${picker.selected}`}
+            bind:this={notesBox}
+            bind:value={notes}
+            disabled={!editable}
+            onfocus={startNotes}
+            oninput={suggest}
+            onkeydown={notesKey}
+            onkeyup={(e) => {
+              if (CARET_KEYS.has(e.key)) caretMoved()
+            }}
+            onclick={caretMoved}
+            onblur={() => {
+              picker = null
+              leave(saveNotes)()
+            }}
+          ></textarea>
+          {#if picker !== null}<Suggestions {snap} {picker} id={listId} below onpick={pickSuggestion} />{/if}
+        </div>
         <p class="note">
           Saved when you leave the field. Edits by the same person within 60 s fold into one history entry.
         </p>
@@ -296,6 +396,37 @@
         <div class="box"><div class="md">{@html notesHtml ?? ''}</div></div>
       {:else if !canEdit}
         <p class="muted">No notes.</p>
+      {/if}
+      {#if mentionedMessages.length + mentionedNotes.length > 0}
+        <h3 class="hh mi" id="{id}-mentioned">
+          Mentioned in <span class="cnt">{mentionedMessages.length + mentionedNotes.length}</span>
+        </h3>
+        <ul class="plain" aria-labelledby="{id}-mentioned">
+          {#each mentionedMessages as m (m.id)}
+            {@const channel = snap.channels[m.channel_id]!}
+            {@const author = Object.hasOwn(snap.people, m.author_id) ? snap.people[m.author_id] : undefined}
+            <li>
+              <a class="li" href={channelHref(channel.id)}>
+                <Icon name="msg" />
+                <span class="t" dir="auto">{channelPlace(snap, channel)}</span>
+                <span class="cnt"
+                  ><bdi>{author?.name ?? 'Someone'}</bdi> ·
+                  <time datetime={m.created_at} title={fullTime(m.created_at)}>{ago(m.created_at, now)}</time></span
+                >
+              </a>
+            </li>
+          {/each}
+          {#each mentionedNotes as t (t.id)}
+            {@const other = taskRef(snap, t)}
+            <li>
+              <a class="li" href={itemHref(other)}>
+                <Icon name="task" />
+                <span class="t" dir="auto">{other} {t.title}</span>
+              </a>
+            </li>
+          {/each}
+        </ul>
+        <p class="note">Only places you can see are listed.</p>
       {/if}
       <h3 class="hh" id="{id}-history">History</h3>
       {#if history === null}

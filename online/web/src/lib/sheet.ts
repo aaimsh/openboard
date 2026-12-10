@@ -1,6 +1,7 @@
 // The work item sheet's rules (M2's task sheet, with the prototype's words): what leaving a field
 // saves, the choices its selects offer, and how its history reads.
 import type { Choice } from './board'
+import { storable, type Named } from './state/chat-rules'
 import type { Op } from './state/ops'
 import { assignable, labels } from './state/query'
 import { requiredText, validDate } from './state/rules'
@@ -21,6 +22,14 @@ export function titleEdit(typed: string, shown: string, current: string): { save
 /** What leaving the notes saves: the notes as typed, when they were edited. */
 export function notesEdit(typed: string, shown: string, current: string): string | null {
   return typed !== shown && typed !== current ? typed : null
+}
+
+/** The notes box shows people and pages by name, as a message being edited does (`readable`), and
+ * `named` says which mention each name stands for. What it holds, as stored: the notes it showed
+ * (`shown`) while its text is what it showed then (`boxShown`), so a name typed by hand there stays
+ * text; once edited, its names written as their mentions. */
+export function storedNotes(box: string, boxShown: string, named: readonly Named[], shown: string): string {
+  return box === boxShown ? shown : storable(box, named)
 }
 
 /** What leaving the due date saves (null clears it), or why it can't. A date field's value is ''

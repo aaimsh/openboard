@@ -196,7 +196,7 @@ textarea.in{resize:vertical;min-height:80px;line-height:1.6;unicode-bidi:plainte
 .lease{display:flex;align-items:center;gap:8px;padding:6px 20px;font-size:13px;background:var(--sel);color:var(--acc-ink)}
 .detail .lease{margin:-16px -20px 12px}
 .detail textarea.notes{min-height:140px}
-.detail .hh{margin:18px 0 0;font-size:14px}
+.detail .hh{margin:18px 0 0;font-size:14px}.detail .hh.mi{margin-bottom:6px}.detail .nbox{position:relative}
 .prop{display:grid;grid-template-columns:78px minmax(0,1fr);align-items:center;gap:6px;margin-bottom:8px;font-size:13px}
 .prop.top{align-items:start}
 .prop>span,.prop>label{color:var(--mute);font-size:12px}

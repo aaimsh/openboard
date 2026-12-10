@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { personMention, readable } from './state/chat-rules'
 import { label, OWNER, uid, VIEWER, WEB, world } from './state/fixtures'
 import {
   ago,
@@ -9,6 +10,7 @@ import {
   laneMove,
   notesEdit,
   showsValues,
+  storedNotes,
   titleEdit,
   toggledLabels,
 } from './sheet'
@@ -29,6 +31,20 @@ describe('the work item sheet', () => {
     expect(notesEdit('Old', 'Old', 'Old')).toBeNull()
     expect(notesEdit('Theirs', 'Old', 'Theirs'), 'the same as saved').toBeNull()
     expect(notesEdit('', 'Old', 'Old'), 'emptied notes are saved empty').toBe('')
+  })
+
+  it('shows people in the notes by name, and stores them as mentions', () => {
+    const maya = personMention(uid(OWNER), 'Maya Owner')
+    // The second name was typed by hand: as long as the box is as it showed, it stays text.
+    const notes = `Ask ${maya} or @Maya Owner\n\nSee @WEB-2`
+    const [box, named] = readable(notes)
+    expect(box).toBe('Ask @Maya Owner or @Maya Owner\n\nSee @WEB-2')
+    expect(storedNotes(box, box, named, notes)).toBe(notes)
+    expect(storedNotes(`${box}!`, box, named, notes), 'once edited, each name shown stands for its mention').toBe(
+      `Ask ${maya} or ${maya}\n\nSee @WEB-2!`,
+    )
+    expect(storedNotes('Ask @Maya Owner', box, named, notes)).toBe(`Ask ${maya}`)
+    expect(storedNotes('', box, named, notes)).toBe('')
   })
 
   it('saves a due date when it was changed, clears an emptied one, and refuses a partial one', () => {

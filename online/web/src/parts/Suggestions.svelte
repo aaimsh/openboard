@@ -1,7 +1,8 @@
 <script lang="ts">
-  // What `@` offers (the prototype's .sugg list, M4's picker), above the text it writes into:
-  // people, then work items. The text keeps the keyboard and names the chosen option
-  // (aria-activedescendant, ids `<id>-<n>`); a click picks without taking the keyboard from it.
+  // What `@` offers (the prototype's .sugg list, M4's picker), above the text it writes into, or
+  // under it near the top of a sheet: people, then work items. The text keeps the keyboard and names
+  // the chosen option (aria-activedescendant, ids `<id>-<n>`); a click picks without taking the
+  // keyboard from it.
   import type { Picker } from '../lib/mention-picker'
   import { refFor } from '../lib/state/query'
   import type { Snapshot } from '../lib/types/Snapshot'
@@ -13,10 +14,12 @@
     picker: Picker
     /** The list's id, which the text names in aria-controls. */
     id: string
+    /** Under the text, lined up with its start (a work item's notes, which have the title above). */
+    below?: boolean
     onpick: (index: number) => void
   }
 
-  let { snap, picker, id, onpick }: Props = $props()
+  let { snap, picker, id, below = false, onpick }: Props = $props()
 
   const groups = $derived.by(() => {
     const people: number[] = []
@@ -29,7 +32,7 @@
   })
 </script>
 
-<div class="sugg" {id} role="listbox" aria-label="Mentions">
+<div class={['sugg', below && 'below']} {id} role="listbox" aria-label="Mentions">
   {#each groups as group (group.title)}
     <div role="group" aria-label={group.title}>
       <div class="g" aria-hidden="true">{group.title}</div>
@@ -80,6 +83,12 @@
     box-shadow: var(--shadow);
     border-radius: 8px;
     padding: 4px;
+  }
+  .below {
+    top: calc(100% + 4px);
+    bottom: auto;
+    inset-inline-start: 0;
+    width: min(380px, 100%);
   }
   .g {
     font-size: 11px;

@@ -4,10 +4,6 @@
   /** What was written and not sent in each channel, kept while the app is open, with the names
    * picked from the suggestions in it. */
   const drafts = new Map<string, { text: string; named: Named[] }>()
-
-  /** Keys that move the caret in the composer without changing its text (up and down choose a
-   * suggestion while they show). */
-  const CARET_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'Home', 'End'])
 </script>
 
 <script lang="ts">
@@ -35,7 +31,7 @@
   import { newId } from '../../lib/id'
   import { ariaShortcuts, IS_MAC, shortcutText } from '../../lib/keys'
   import { renderMarkdown } from '../../lib/markdown'
-  import { moved, pick, pickerFor, pickerKey, type Picker } from '../../lib/mention-picker'
+  import { CARET_KEYS, moved, pick, pickerFor, pickerKey, type Picker } from '../../lib/mention-picker'
   import { readerOf } from '../../lib/reader'
   import { ago, fullTime } from '../../lib/sheet'
   import { shellContext } from '../../lib/shell-context'

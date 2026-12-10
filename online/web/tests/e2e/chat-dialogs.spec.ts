@@ -271,9 +271,12 @@ test('New message opens the direct message there is, or starts one, and follows 
   await expect(dms(page).getByRole('link', { name: /Rae Racer/ })).toHaveAttribute('aria-current', 'page')
   await composer(page).fill('hello rae')
   await composer(page).press('Enter')
-  await expect
-    .poll(async () => (await call<MessageRecord[]>(rae, 'GET', `/channels/${withRae}/messages`)).map((m) => m.body))
-    .toEqual(['hello rae'])
+  // Rae reads it on the server, once the direct message and then the message are there.
+  const raeReads = async () => {
+    const r = await rae.api.fetch(`/api/v1/channels/${withRae}/messages`)
+    return r.ok() ? ((await r.json()) as MessageRecord[]).map((m) => m.body) : r.status()
+  }
+  await expect.poll(raeReads).toEqual(['hello rae'])
 
   // The owner starts one with this person at the same moment: the server answers with the owner's,
   // and the page goes there; Back doesn't come to the one that wasn't made.

@@ -259,6 +259,13 @@ describe('people and access', () => {
         '/me/password',
         { current_password: 'old one 123', new_password: 'new one 456' },
       ],
+      [
+        { type: 'Search', q: 'مرحبا & 50% #x' },
+        'GET',
+        `/workspaces/${ws}/search?q=%D9%85%D8%B1%D8%AD%D8%A8%D8%A7%20%26%2050%25%20%23x&limit=1`,
+        undefined,
+      ],
+      [{ type: 'TaskMentions', task: uid(4) }, 'GET', `/tasks/${uid(4)}/mentions`, undefined],
     ]
     for (const [call, method, path, body] of calls) {
       const req = callRequest(call, ws)

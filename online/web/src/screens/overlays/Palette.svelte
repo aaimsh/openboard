@@ -1,7 +1,19 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import type { ActionContext } from '../../lib/actions'
-  import { GROUPS, paletteItems, type PaletteItem } from '../../lib/palette'
+  import {
+    GROUPS,
+    messageItems,
+    messageQuery,
+    paletteItems,
+    SEARCH_PAUSE,
+    type PaletteItem,
+  } from '../../lib/palette'
+  import { shellContext } from '../../lib/shell-context'
+  import type { SearchAnswer } from '../../lib/state/calls'
+  import { dmOther } from '../../lib/state/chat'
+  import type { MessageRecord } from '../../lib/types/MessageRecord'
+  import Avatar from '../../parts/Avatar.svelte'
   import Icon from '../../parts/Icon.svelte'
   import Keys from '../../parts/Keys.svelte'
   import KindIcon from '../../parts/KindIcon.svelte'
@@ -16,12 +28,39 @@
 
   let { context, onchoose, onclose }: Props = $props()
   const id = $props.id()
+  const { call } = shellContext()
   let query = $state('')
   let selected = $state(0)
   let input: HTMLInputElement
   let pressedOutside = false
 
-  const items = $derived(paletteItems(context, query))
+  // Messages are the server's to find: asked for once typing pauses, and shown while what was asked
+  // for is what is typed. Offline, none are asked for, and the list says so.
+  const asked = $derived(messageQuery(query))
+  const live = $derived(context.live)
+  let found = $state.raw<{ q: string; messages: readonly MessageRecord[] | 'asking' | 'failed' } | null>(null)
+  $effect(() => {
+    const q = asked
+    if (q === null || !live) {
+      found = null
+      return
+    }
+    found = { q, messages: 'asking' }
+    const wait = setTimeout(() => {
+      call<SearchAnswer>({ type: 'Search', q }).then(
+        (answer) => {
+          if (found?.q === q) found = { q, messages: answer.messages }
+        },
+        () => {
+          if (found?.q === q) found = { q, messages: 'failed' }
+        },
+      )
+    }, SEARCH_PAUSE)
+    return () => clearTimeout(wait)
+  })
+  const messages = $derived(found === null || typeof found.messages === 'string' ? [] : found.messages)
+
+  const items = $derived([...paletteItems(context, query), ...messageItems(context.snap, messages)])
   const at = $derived(Math.min(selected, items.length - 1))
   // In groups for showing; each item keeps its number in the list, which the arrows go through.
   const groups = $derived.by(() => {
@@ -44,8 +83,18 @@
         return `task ${item.task.id}`
       case 'module':
         return `module ${item.module.id}`
+      case 'channel':
+        return `channel ${item.channel.id}`
+      case 'person':
+        return `person ${item.person.id}`
+      case 'message':
+        return `message ${item.message.id}`
     }
   }
+
+  /** A row that waits for the connection: a command that changes something, or someone with no
+   * direct message yet. */
+  const waits = (item: PaletteItem) => (item.kind === 'command' || item.kind === 'person') && item.offline
 
   $effect(() => input.focus())
 
@@ -94,7 +143,7 @@
     <input
       bind:this={input}
       bind:value={query}
-      placeholder="Search work items, projects, modules… or type a command"
+      placeholder="Search work items, projects, channels, people, messages… or type a command"
       aria-label="Search"
       dir="auto"
       autocomplete="off"
@@ -115,7 +164,7 @@
             {#each group.items as [n, item] (key(item))}
               <!-- The keyboard stays in the field (aria-activedescendant); a click chooses. -->
               <div
-                class={['o', n === at && 'on', item.kind === 'command' && item.offline && 'off']}
+                class={['o', n === at && 'on', waits(item) && 'off']}
                 id="{id}-{n}"
                 role="option"
                 aria-selected={n === at}
@@ -130,7 +179,14 @@
           </div>
         {/each}
       </div>
-      {#if items.length === 0}<div class="empty">Nothing you can see matches.</div>{/if}
+      {#if items.length === 0}
+        <div class="empty">{found?.messages === 'asking' ? 'Searching…' : 'Nothing you can see matches.'}</div>
+      {/if}
+      {#if asked !== null && !live}
+        <p class="said">Messages can be searched once the connection is back.</p>
+      {:else if found?.messages === 'failed'}
+        <p class="said">Couldn't search messages.</p>
+      {/if}
     </div>
     <div class="foot">
       ↑↓ to choose · Enter to open · Esc to close · Arabic search ignores tashkeel and alef forms, and ١٢ finds 12
@@ -151,9 +207,34 @@
     <KindIcon kind={item.task.kind} />
     <span class="mono faint">{item.ref}</span>
     <span class="t line" dir="auto">{item.task.title}</span>
-  {:else}
+  {:else if item.kind === 'module'}
     <Icon name="folder" />
     <span class="t line" dir="auto">{item.module.name}</span>
     <span class="faint" dir="auto">{item.project.name}</span>
+  {:else if item.kind === 'channel'}
+    {@const other = item.channel.kind === 'dm' ? dmOther(context.snap, item.channel.id) : undefined}
+    {#if other !== undefined}
+      <Avatar name={other.name} color={other.color} off={other.deactivated} beside />
+    {:else}
+      <Icon name={item.channel.kind === 'private' ? 'lock' : 'hash'} />
+    {/if}
+    <span class="t line" dir="auto">{item.title}</span>
+  {:else if item.kind === 'person'}
+    <Avatar name={item.person.name} color={item.person.color} beside />
+    <span class="t line" dir="auto">{item.person.name}</span>
+    {#if item.offline}<span class="faint">Offline</span>{/if}
+  {:else}
+    <!-- Each part in its own direction, so an Arabic name doesn't turn the line around. -->
+    <Icon name="msg" />
+    <span class="t line"><bdi>{item.place}</bdi> · <bdi>{item.who}</bdi>: <bdi>{item.text}</bdi></span>
   {/if}
 {/snippet}
+
+<style>
+  .said {
+    margin: 0;
+    padding: 6px 10px;
+    font-size: 12px;
+    color: var(--mute);
+  }
+</style>

@@ -23,6 +23,7 @@ import {
   channelAddable,
   channelById,
   channelMembers,
+  channelPlace,
   channelTitle,
   dmCandidates,
   dmWith,
@@ -146,6 +147,12 @@ describe('chat in the client', () => {
       dms.map((c) => channelTitle(snap, c)),
       'a direct message is called after the other person',
     ).toEqual(['Omar Member'])
+    expect([...named, ...dms].map((c) => channelPlace(snap, c)), 'in a line of text').toEqual([
+      '#general',
+      '#leads',
+      '#web',
+      'Omar Member',
+    ])
 
     const guest = chatWorld(GUEST)
     const [guestNamed, guestDms] = sidebar(guest)

@@ -36,6 +36,9 @@ export interface ChatContext {
   typing(channel: string): readonly string[]
   /** This person is typing in a channel: others are told, at most every few seconds. */
   typed(channel: string): void
+  /** Counts message events in any channel, and reloads: what is read from the server about messages
+   * (a work item's "Mentioned in") is read again when it moves. */
+  messageEvents(): number
 }
 
 export const [shellContext, setShellContext] = createContext<ShellContext>()

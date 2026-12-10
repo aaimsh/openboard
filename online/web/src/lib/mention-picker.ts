@@ -1,6 +1,6 @@
 // What `@` offers while someone writes (the prototype's mentionPicker, M4's Picker): the people and
 // work items that match what was typed after the `@`, one of them chosen, and what picking writes.
-// The composer and, later, notes and pages use it; `parts/Suggestions.svelte` draws it.
+// The composer and a work item's notes use it (pages will too); `parts/Suggestions.svelte` draws it.
 import { insertion, suggestions, type Suggestion } from './state/chat'
 import { complete, mentionQuery, type Named } from './state/chat-rules'
 import type { PersonRecord } from './types/PersonRecord'
@@ -33,6 +33,10 @@ export function moved(picker: Picker, by: 1 | -1): Picker {
   const n = picker.items.length
   return { ...picker, selected: (picker.selected + by + n) % n }
 }
+
+/** Keys that move the caret without changing the text: the suggestions follow the caret while they
+ * show. (Up and down choose a suggestion then.) */
+export const CARET_KEYS: ReadonlySet<string> = new Set(['ArrowLeft', 'ArrowRight', 'Home', 'End'])
 
 type Press = Pick<KeyboardEvent, 'key' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey' | 'isComposing'>
 

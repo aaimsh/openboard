@@ -127,8 +127,10 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   `motion.ts` cards a change moves sliding to their new place, only those in sight, and none for
   people who ask their system for less motion; `search.ts` searching by halving, so the slot and the
   cards in sight are found reading a few cards of a long lane; `filters.svelte.ts` each project's
-  filters; `sheet.ts` the work item sheet's rules: when a field's text is saved, the choices it
-  offers, its history's words;
+  filters; `sheet.ts` the work item sheet's rules: when a field's text is saved (the notes with
+  people by name, stored as mentions), the choices it offers, its history's words;
+  `mentioned-in.ts` a work item's "Mentioned in" messages, read again when messages change, one
+  request at a time;
   `new-project.ts` New project's rules: the key an empty field gives (the server's suggestion, which
   knows every project's key), what is wrong with the form; `structure.ts` the Labels and modules
   tab's rules: label colors in turn, renames, what deleting one costs; `people.ts` the owner's and
@@ -150,14 +152,16 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   after a failed load; `channel.ts` the channel page's rules (the composer's words, which key
   sends, what a message or an edit sends, when what is shown counts as read, where the New line
   goes, how the list follows what changes in it); `mention-picker.ts` what `@` offers while
-  someone writes, which keys choose, and what picking writes; `channel-forms.ts` chat's dialogs'
-  rules (what a new channel or an edit sends, or which field is wrong; where a direct message opens,
-  and where the page goes when a new one crossed the other person's or was refused; when a dialog
-  closes because what it is about went); `actions.ts` the table of actions:
+  someone writes (the composer, a work item's notes), which keys choose, and what picking writes;
+  `channel-forms.ts` chat's dialogs' rules (what a new channel or an edit sends, or which field is
+  wrong; where a direct message opens, and where the page goes when a new one crossed the other
+  person's or was refused; when a dialog closes because what it is about went); `actions.ts` the
+  table of actions:
   each one's name, menu, shortcuts and place in Cmd-K, where it makes sense and what it does, so
   the menus, the shortcuts and Cmd-K are made from one list; `keys.ts` the shortcuts: the table's
   notation, how they read on a Mac and elsewhere, and which presses make them on any keyboard
-  layout; `palette.ts` what Cmd-K lists),
+  layout; `palette.ts` what Cmd-K lists: commands, and the projects, work items, modules, channels
+  and people found here, then the messages the server finds, each on one line),
   `src/lib/state/` the client's state, ported from `ob-client` and `ob-shared` with their tests (the
   replica, changes shown at once, queries, the access rule, Arabic folding, positions; `chat.ts`
   channels, a channel's messages a page at a time, who is online and typing, what @ offers,
@@ -176,6 +180,7 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   board, the archive, labels and modules, `Access.svelte` who can do what in it and why),
   and the one thing open over the page, from `screens/overlays/` in `parts/Overlay.svelte`:
   `TaskSheet.svelte` the work item, which saves its fields when they are left and when it closes,
+  with what `@` offers in its notes and where it is mentioned,
   `NotesConflict.svelte` a notes save that crossed someone else's, `NewProject.svelte`,
   `ConfirmDelete.svelte` the question before deleting a label or module that work items use,
   `Palette.svelte` Cmd-K, `Invite.svelte` inviting people, `LinkReady.svelte` a new invite or reset
@@ -184,8 +189,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   `ChannelMembers.svelte` a private channel's members, `EditChannel.svelte` a channel's name and
   topic), `src/parts/` pieces they share (`Menu.svelte` a menu of the table's
   actions, as the workspace's name and the work item's ⋯ show them, `Suggestions.svelte` the list
-  `@` offers above the text it writes into), `src/fonts/` IBM Plex Sans
-  Arabic and IBM Plex Mono (OFL), served by the server itself.
+  `@` offers above the text it writes into, or under a work item's notes), `src/fonts/` IBM Plex
+  Sans Arabic and IBM Plex Mono (OFL), served by the server itself.
   `tests/spec/` the cases the Rust rules answer (`crates/ob-shared/tests/web_spec.rs`), which the
   ports must answer alike. `scripts/` compresses the build and checks its size budget. `tests/e2e/`
   the browser tests (Playwright), run against a real ob-server on a database of their own
@@ -196,7 +201,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   the server, without a page, and `chat.spec.ts` the sidebar's channels and a channel's page,
   including one of 230 messages scrolled both ways, what `@` suggests, who is typing, and editing
   and deleting one's own messages; `chat-dialogs.spec.ts` New channel, New message, a private
-  channel's members and Edit channel.
+  channel's members and Edit channel; `chat-find.spec.ts` Cmd-K's channels, people and messages,
+  a work item's "Mentioned in", and `@` in its notes.
 
 ## Build and check
 

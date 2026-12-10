@@ -1,7 +1,24 @@
 import { describe, expect, it } from 'vitest'
 import type { ActionContext } from './actions'
-import { GROUPS, paletteItems, type PaletteItem } from './palette'
-import { GUEST, module, OWNER, task, TODO, uid, WEB, world } from './state/fixtures'
+import { GROUPS, messageItems, messageQuery, paletteItems, type PaletteItem } from './palette'
+import {
+  chatWorld,
+  DM_OWNER_MEMBER,
+  doc,
+  GENERAL,
+  GUEST,
+  LEADS,
+  MEMBER,
+  message,
+  module,
+  OWNER,
+  task,
+  TODO,
+  uid,
+  WEB,
+  WEB_CHANNEL,
+  world,
+} from './state/fixtures'
 import type { View } from './view'
 
 const BOARD: View = { kind: 'project', key: 'WEB', tab: 'board' }
@@ -23,6 +40,12 @@ function shown(items: PaletteItem[]): string[] {
         return `${GROUPS[i.kind]}: ${i.ref} ${i.task.title}`
       case 'module':
         return `${GROUPS[i.kind]}: ${i.module.name} (${i.project.key})`
+      case 'channel':
+        return `${GROUPS[i.kind]}: ${i.title}`
+      case 'person':
+        return `${GROUPS[i.kind]}: ${i.person.name}${i.offline ? ' (offline)' : ''}`
+      case 'message':
+        return `${GROUPS[i.kind]}: ${i.place} · ${i.who}: ${i.text}`
     }
   })
 }
@@ -133,6 +156,94 @@ describe('Cmd-K', () => {
       'Work items: WEB-2 Plan the launch',
       'Modules: Launch plan (WEB)',
     ])
-    expect(Object.values(GROUPS)).toEqual(['Commands', 'Projects', 'Work items', 'Modules'])
+    expect(Object.values(GROUPS)).toEqual([
+      'Commands',
+      'Projects',
+      'Work items',
+      'Modules',
+      'Channels',
+      'People',
+      'Messages',
+    ])
+  })
+
+  it('finds channels by their names as rows show them, and people to message by name or email', () => {
+    const chat = (me: number) => at(me, { snap: chatWorld(me) })
+    expect(shown(paletteItems(chat(OWNER), 'gen'))).toEqual(['Channels: #general'])
+    expect(shown(paletteItems(chat(OWNER), '#LEA')), 'the # too, in any case').toEqual(['Channels: #leads'])
+    expect(shown(paletteItems(chat(OWNER), 'omar')), 'a direct message by the other person').toEqual([
+      'Channels: Omar Member',
+      'People: Omar Member',
+    ])
+    expect(shown(paletteItems(chat(OWNER), 'acme.test')), 'by email, by name, not oneself').toEqual([
+      'People: Gus Guest',
+      'People: Omar Member',
+      'People: Vera Viewer',
+    ])
+    expect(shown(paletteItems(chat(OWNER), '#')), 'as the sidebar lists them').toEqual([
+      'Channels: #general',
+      'Channels: #leads',
+      'Channels: #web',
+    ])
+    expect(shown(paletteItems(chat(OWNER), 'e')).filter((row) => row.startsWith('Channels'))).toEqual([
+      'Channels: #general',
+      'Channels: #leads',
+      'Channels: #web',
+      'Channels: Omar Member',
+    ])
+    // A guest finds only the channels they can see.
+    expect(shown(paletteItems(chat(GUEST), 'lead'))).toEqual([])
+    expect(shown(paletteItems(chat(GUEST), 'web'))).toEqual([
+      'Commands: New Work Item in Website…',
+      'Projects: Website',
+      'Channels: #web',
+    ])
+    expect(shown(paletteItems(at(OWNER, { snap: chatWorld(OWNER), live: false }), 'acme')), 'offline').toEqual([
+      'People: Gus Guest (offline)',
+      'People: Omar Member',
+      'People: Vera Viewer (offline)',
+    ])
+    const left = chatWorld(OWNER)
+    left.people[uid(MEMBER)] = { ...left.people[uid(MEMBER)]!, deactivated: true }
+    expect(shown(paletteItems(at(OWNER, { snap: left }), 'omar')), 'no one deactivated to message').toEqual([
+      'Channels: Omar Member',
+    ])
+  })
+
+  it('asks the server for messages once two characters are typed', () => {
+    expect(messageQuery('')).toBeNull()
+    expect(messageQuery(' a\u00a0')).toBeNull()
+    expect(messageQuery('😀'), 'one character, in two UTF-16 units').toBeNull()
+    expect(messageQuery('ab')).toBe('ab')
+    expect(messageQuery('  hello there\n')).toBe('hello there')
+    expect(messageQuery('مر')).toBe('مر')
+  })
+
+  it('shows each message found on one line: where, who, and its text with mentions as chips say them', () => {
+    const snap = chatWorld(OWNER)
+    snap.people[uid(OWNER)] = { ...snap.people[uid(OWNER)]!, name: 'Maya O.' }
+    snap.docs[uid(400)] = doc(400, WEB, null, 'دليل الفريق', '', 'a')
+    const said = message(
+      GENERAL,
+      7,
+      MEMBER,
+      `Ask @[Maya Owner](user:${uid(OWNER)})  about\n\nthe @WEB-1 and @SEC-9  thing, ` +
+        `@[دليل الفريق](doc:${uid(400)}) or @[Plans](doc:${uid(401)}), \`@WEB-2\` @[Ex](user:${uid(77)})`,
+    )
+    const dm = message(DM_OWNER_MEMBER, 3, OWNER, 'see you')
+    const gone = { ...message(GENERAL, 8, MEMBER, 'deleted one'), deleted_at: '2026-12-05T10:00:00Z' }
+    const hidden = message(999, 1, MEMBER, 'in a channel not here')
+    const stranger = message(LEADS, 2, 77, 'who wrote this?')
+    const long = message(WEB_CHANNEL, 4, OWNER, `${'ب'.repeat(100)} ${'😀'.repeat(30)}`)
+    // Each mention in its own direction (between U+2068 and U+2069): a name's `@` stays at its start.
+    const own = (text: string) => `\u2068${text}\u2069`
+    expect(shown(messageItems(snap, [said, dm, gone, hidden, stranger, long]))).toEqual([
+      `Messages: #general · Omar Member: Ask ${own('@Maya O.')} about the ${own('@WEB-1')} and ` +
+        `${own('@Hidden work item')} thing, ${own('@دليل الفريق')} or ${own('@Hidden page')}, \`@WEB-2\` ${own('@Ex')}`,
+      'Messages: Omar Member · Maya O.: see you',
+      'Messages: #leads · Someone: who wrote this?',
+      `Messages: #web · Maya O.: ${'ب'.repeat(100)} ${'😀'.repeat(19)}`,
+    ])
+    expect(messageItems(snap, [said])[0]).toMatchObject({ kind: 'message', message: said })
   })
 })

@@ -1,10 +1,12 @@
 // Requests whose answer the page needs, not only "accepted" (ob_client::calls): a new invite or
 // reset link (shown once: the server keeps only its hash), the audit log, the person's sessions,
-// a new password. Nothing is shown before the answer, so they don't go through the store's
-// changes shown at once; the live session sends them in the same queue as the changes, so an
-// invite naming a project made a moment ago arrives after that project.
+// a new password, messages found or mentioning a work item. Nothing is shown before the answer, so
+// they don't go through the store's changes shown at once; the live session sends them in the same
+// queue as the changes, so an invite naming a project made a moment ago arrives after that project,
+// and a search finds the message just sent.
 import type { AuditEntry } from '../types/AuditEntry'
 import type { InviteProjectRecord } from '../types/InviteProjectRecord'
+import type { MessageRecord } from '../types/MessageRecord'
 import type { JsonValue } from '../types/serde_json/JsonValue'
 import type { Snapshot } from '../types/Snapshot'
 import type { WorkspaceRole } from '../types/WorkspaceRole'
@@ -23,6 +25,10 @@ export type Call =
   | { type: 'Sessions' }
   | { type: 'EndSession'; id: string }
   | { type: 'ChangePassword'; current: string; new: string }
+  /** Messages with every word of `q`, in channels this person can see (Cmd-K's Messages). */
+  | { type: 'Search'; q: string }
+  /** The messages that mention a work item, newest first (its "Mentioned in"). */
+  | { type: 'TaskMentions'; task: string }
 
 /** A request, relative to `/api/v1`. */
 export interface CallRequest {
@@ -56,7 +62,19 @@ export function callRequest(call: Call, ws: string): CallRequest {
         path: '/me/password',
         body: { current_password: call.current, new_password: call.new },
       }
+    case 'Search':
+      // The server finds projects, work items and modules too, which the page finds itself: one work
+      // item is the fewest it sends.
+      return { method: 'GET', path: `/workspaces/${ws}/search?q=${encodeURIComponent(call.q)}&limit=1` }
+    case 'TaskMentions':
+      return { method: 'GET', path: `/tasks/${call.task}/mentions` }
   }
+}
+
+/** What a search answers that the page reads: the messages found, newest first. (The server builds
+ * it in its search service, which doesn't export its type.) */
+export interface SearchAnswer {
+  messages: MessageRecord[]
 }
 
 /** The answer to an invite or a reset link: the token, shown once. The server builds it with

@@ -244,6 +244,10 @@
       return store.typingIn(channel, Date.now())
     },
     typed: (channel) => session?.typing(channel),
+    messageEvents: () => {
+      void revision
+      return store.messageEvents
+    },
   }
 
   setShellContext({ change, open, call, chat })
@@ -276,10 +280,15 @@
   }
 
   /** Cmd-K's row chosen: a command runs, the rest open. Cmd-K closes unless what was chosen opened
-   * something in its place. */
+   * something in its place. A channel, a person (their direct message) or a message opens as from
+   * the sidebar, its composer taking the keyboard; a direct message that can't be started yet
+   * leaves Cmd-K open, and the toast says why. */
   function choose(chosen: PaletteItem) {
     const place = (key: string, tab: 'board' | 'labels') =>
       workspacePath(slug, ...pathOf({ kind: 'project', key, tab }))
+    if (chosen.kind === 'channel') return openChannel(chosen.channel.id)
+    if (chosen.kind === 'person') return openDm(chosen.person.id)
+    if (chosen.kind === 'message') return openChannel(chosen.message.channel_id)
     if (chosen.kind === 'command') act(chosen.action.id)
     else if (chosen.kind === 'project') go(place(chosen.project.key, 'board'))
     else if (chosen.kind === 'task') go(itemHref(chosen.ref))
