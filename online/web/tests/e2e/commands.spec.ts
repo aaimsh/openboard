@@ -110,7 +110,7 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
         const button = sheet(page).getByRole('button', { name: pinned ? 'Unpin' : 'Pin', exact: true })
         // Enabled once the server has made the pin, so it can be taken away again.
         await expect(button).toBeEnabled()
-        expect(await call<unknown[]>(o, 'GET', `/projects/${p.id}/pins`)).toHaveLength(pinned ? 1 : 0)
+        await expect.poll(() => call<unknown[]>(o, 'GET', `/projects/${p.id}/pins`)).toHaveLength(pinned ? 1 : 0)
       },
     },
     'archive-task': {

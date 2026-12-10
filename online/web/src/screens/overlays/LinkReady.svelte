@@ -5,26 +5,34 @@
   import Overlay from '../../parts/Overlay.svelte'
 
   interface Props {
-    /** Whose password the reset link sets. */
-    name: string
     link: string
+    /** Whose password a reset link sets; an invite link has none. */
+    name?: string
     onclose: () => void
   }
 
-  let { name, link, onclose }: Props = $props()
+  let { link, name, onclose }: Props = $props()
 
   async function copy() {
     toasts.show((await copyText(link)) ? COPIED : COPY_REFUSED)
   }
 </script>
 
-<!-- A new reset link (the prototype's reset-made, with M3's Done and last sentence): the server
-     keeps only its hash, so this is the one time it is shown. -->
+<!-- A new invite or reset link (the prototype's invite-made and reset-made, with M3's Done and last
+     sentence): the server keeps only its hash, so this is the one time it is shown. -->
 <Overlay {onclose}>
-  {#snippet heading()}Reset link for <bdi>{name}</bdi>{/snippet}
+  {#snippet heading()}
+    {#if name === undefined}Invite link ready{:else}Reset link for <bdi>{name}</bdi>{/if}
+  {/snippet}
+  {#if name === undefined}<p>Send this link yourself; OpenBoard Online sends no email.</p>{/if}
   <div class="box mono link" dir="ltr">{link}</div>
   <p class="note">
-    Works once, for 24 hours. Give it to <bdi>{name}</bdi> yourself. This is the only time the link is shown.
+    {#if name === undefined}
+      Accepting creates the account, the workspace membership and the project rows in one step. This is the only
+      time the link is shown.
+    {:else}
+      Works once, for 24 hours. Give it to <bdi>{name}</bdi> yourself. This is the only time the link is shown.
+    {/if}
   </p>
   {#snippet footer()}
     <button type="button" class="btn" onclick={onclose}>Done</button>

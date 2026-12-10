@@ -282,7 +282,9 @@ test('a snapshot plus the later events on people and access equals the later sna
     .map((t) => t.title)
   expect(stillAssigned.sort(), 'open work of those who can no longer edit is unassigned').toEqual(['Header', 'Logo'])
   expect(now.people[gone.id]?.deactivated, 'back again').toBe(false)
-  expect(Object.values(now.invites).filter((i) => i.revoked_at !== null).map((i) => i.id)).toEqual([revoked.id])
+  // Of this test's invites (other tests' share the workspace), the one revoked.
+  const made = Object.values(now.invites).filter((i) => !(i.id in viewers[0]![2].invites))
+  expect(made.filter((i) => i.revoked_at !== null).map((i) => i.id)).toEqual([revoked.id])
   // The guest's people change with their projects, so they reload rather than fetch App alone.
   const guestNow = caught.get('guest')!.snap
   expect(guestNow.projects[app], 'let into App').toBeDefined()

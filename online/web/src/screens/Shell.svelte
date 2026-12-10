@@ -19,10 +19,11 @@
   import { localDate } from '../lib/state/time'
   import { toasts } from '../lib/toasts'
   import type { Snapshot } from '../lib/types/Snapshot'
-  import { findProject, findTask, itemHref, itemOf, pathOf, viewOf } from '../lib/view'
+  import { findProject, findTask, itemHref, itemOf, pathOf, staffOnly, viewOf } from '../lib/view'
   import Banner from '../parts/Banner.svelte'
   import Sidebar from '../parts/Sidebar.svelte'
   import ConfirmDelete from './overlays/ConfirmDelete.svelte'
+  import Invite from './overlays/Invite.svelte'
   import LinkReady from './overlays/LinkReady.svelte'
   import NewProject from './overlays/NewProject.svelte'
   import NewTask from './overlays/NewTask.svelte'
@@ -31,6 +32,7 @@
   import TaskSheet from './overlays/TaskSheet.svelte'
   import Assigned from './shell/Assigned.svelte'
   import Home from './shell/Home.svelte'
+  import Invites from './shell/Invites.svelte'
   import Members from './shell/Members.svelte'
   import NotFound from './shell/NotFound.svelte'
   import Pinned from './shell/Pinned.svelte'
@@ -72,7 +74,7 @@
   const lost = $derived(snap !== null && item !== null && task === undefined)
   /** The owner's and admins' screens are Not found for everyone else (and stop showing for someone
    * who stops being one). */
-  const hidden = $derived(snap !== null && view.kind === 'members' && !isStaff(snap))
+  const hidden = $derived(snap !== null && staffOnly(view) && !isStaff(snap))
   /** What the menus, the shortcuts and Cmd-K act on. */
   const context = $derived<ActionContext | null>(snap === null ? null : { snap, slug, view, task, live })
 
@@ -309,6 +311,7 @@
       assigned: 'Assigned to me',
       pinned: 'Pinned',
       members: 'Members',
+      invites: 'Invites',
       'not-found': 'Not found',
     }
     const tabs = { board: '', archive: 'Archive · ', labels: 'Labels and modules · ' }
@@ -357,6 +360,7 @@
   {conn}
   {view}
   project={project?.id ?? null}
+  {now}
   inert={covered}
   {context}
   onaction={act}
@@ -377,6 +381,8 @@
     <Pinned {snap} {today} {slug} />
   {:else if view.kind === 'members'}
     <Members {snap} {live} />
+  {:else if view.kind === 'invites'}
+    <Invites {snap} {live} {now} />
   {:else if view.kind === 'project' && project !== undefined}
     <Project {snap} {project} tab={view.tab} {slug} {today} {live} {reveal} />
   {:else}
@@ -405,6 +411,10 @@
   <ConfirmDelete {snap} what={overlay.what} id={overlay.id} {change} onclose={close} />
 {:else if overlay?.kind === 'palette'}
   {#if context !== null}<Palette {context} onchoose={choose} onclose={close} />{/if}
+{:else if overlay?.kind === 'invite'}
+  <Invite {snap} {live} onclose={close} />
+{:else if overlay?.kind === 'invite-made'}
+  <LinkReady link={overlay.link} onclose={close} />
 {:else if overlay?.kind === 'reset-made'}
   <LinkReady name={overlay.name} link={overlay.link} onclose={close} />
 {:else if task !== undefined && context !== null}

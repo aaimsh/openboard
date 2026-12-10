@@ -206,7 +206,7 @@ test('the title, notes and due date save when their field is left or Enter is pr
     patch({ due_date: null }),
     patch({ due_date: '2026-12-25' }),
   ])
-  expect(await stored(o, item.id)).toMatchObject({
+  await expect.poll(() => stored(o, item.id)).toMatchObject({
     title: 'Entered title',
     notes: '# Plan\n\n- [x] Sketch\n- [x] Build',
     due_date: '2026-12-25',
@@ -262,7 +262,7 @@ test('closing the sheet, however it closes, saves what its fields hold', async (
     patch({ notes: 'Closed by its button', notes_version: 0 }),
     patch({ due_date: '2027-01-15' }),
   ])
-  expect(await stored(o, item.id)).toMatchObject({
+  await expect.poll(() => stored(o, item.id)).toMatchObject({
     title: 'Closed by Escape',
     notes: 'Closed by its button',
     due_date: '2027-01-15',
@@ -333,7 +333,7 @@ test('the side panel changes the status, assignee, priority, type, module and la
     patch({ label_ids: [design.id, bug.id] }),
     patch({ label_ids: [design.id] }),
   ])
-  expect(await stored(o, item.id)).toMatchObject({
+  await expect.poll(() => stored(o, item.id)).toMatchObject({
     lane_id: ln.done,
     assignee_id: hana.id,
     priority: 'high',
@@ -399,7 +399,7 @@ test('a change the server refuses goes back in the sheet, and the person is told
   await page.unroute('**/api/v1/tasks/*/history')
   await choice('Priority').selectOption({ label: 'Low' })
   await expect(history).toHaveText([/Priority by Maya Chen/, /Created by Maya Chen/])
-  expect(await stored(o, item.id)).toMatchObject({ title: 'Refuse me', priority: 'low', label_ids: [] })
+  await expect.poll(() => stored(o, item.id)).toMatchObject({ title: 'Refuse me', priority: 'low', label_ids: [] })
   expect(problems).toEqual([])
 })
 
@@ -484,7 +484,7 @@ test('Pin keeps the item in Pinned; archived, it stays open and loses its pin, a
     { method: 'POST', path: `/tasks/${item.id}/archive`, body: null },
     { method: 'POST', path: `/tasks/${item.id}/restore`, body: null },
   ])
-  expect(await stored(o, item.id)).toMatchObject({ archived_at: null })
+  await expect.poll(() => stored(o, item.id)).toMatchObject({ archived_at: null })
   expect(problems).toEqual([])
 })
 
@@ -645,7 +645,7 @@ test('the sheet shows what others change at once, but not over what the person i
   await expect(due).toHaveValue('2027-02-01')
   await due.press('Enter')
   await expect(cardLink(page, 'Mine now')).toContainText('Feb 1')
-  expect(await stored(o, item.id)).toMatchObject({ title: 'Mine now', due_date: '2027-02-01' })
+  await expect.poll(() => stored(o, item.id)).toMatchObject({ title: 'Mine now', due_date: '2027-02-01' })
   expect(problems).toEqual([])
 })
 

@@ -4,8 +4,9 @@
   import { workspacePath } from '../lib/route'
   import { isStaff } from '../lib/people'
   import { connection } from '../lib/shell'
-  import { activeCount, assignedToMe, me as meIn, pinned, projects } from '../lib/state/query'
+  import { activeCount, assignedToMe, me as meIn, openInvites, pinned, projects } from '../lib/state/query'
   import { REFUSALS, type Conn } from '../lib/state/store'
+  import { timeAt } from '../lib/state/time'
   import type { Snapshot } from '../lib/types/Snapshot'
   import type { User } from '../lib/types/User'
   import type { WorkspaceRef } from '../lib/types/WorkspaceRef'
@@ -25,6 +26,8 @@
     view: View
     /** The project on screen. */
     project: string | null
+    /** The clock, which closes invites as they expire. */
+    now: Date
     /** Something is open over the page: the sidebar can't be used meanwhile. */
     inert?: boolean
     /** What the workspace menu's actions act on; null until the workspace is loaded. */
@@ -41,6 +44,7 @@
     conn,
     view,
     project,
+    now,
     inert = false,
     context,
     onaction,
@@ -55,7 +59,7 @@
   const href = (to: Place) => workspacePath(workspace.slug, ...pathOf(to))
   const board = (key: string) => href({ kind: 'project', key, tab: 'board' })
   const current = (on: boolean) => (on ? 'page' : undefined)
-  const ICONS = { home: 'home', assigned: 'user', pinned: 'pin', members: 'users' } as const
+  const ICONS = { home: 'home', assigned: 'user', pinned: 'pin', members: 'users', invites: 'mail' } as const
 </script>
 
 <nav class="side" aria-label="Workspace" {inert}>
@@ -123,6 +127,7 @@
       {#if isStaff(snap)}
         <div class="sec">Workspace</div>
         {@render item('members', 'Members', activeCount(snap))}
+        {@render item('invites', 'Invites', openInvites(snap, timeAt(now.getTime())).length)}
       {/if}
     {/if}
   </div>
@@ -136,7 +141,7 @@
   </div>
 </nav>
 
-{#snippet item(kind: 'home' | 'assigned' | 'pinned' | 'members', title: string, count: number | null)}
+{#snippet item(kind: keyof typeof ICONS, title: string, count: number | null)}
   <a class={['it', view.kind === kind && 'on']} href={href({ kind })} aria-current={current(view.kind === kind)}>
     <Icon name={ICONS[kind]} />
     <span class="t">{title}</span>

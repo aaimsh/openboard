@@ -577,7 +577,7 @@ test('Add work item makes an item at the bottom of its lane, and the dialog keep
   await expect(fresh.locator('.top .mono')).toHaveText('ADDER-2')
   await expect(fresh.getByRole('img', { name: 'Hana Adder' })).toBeVisible()
   await expect(fresh).not.toHaveClass(/\bflash\b/)
-  expect(await call(o, 'GET', `/tasks/${body.id}`)).toMatchObject({ number: 2, lane_id: ln.doing })
+  await expect.poll(() => call(o, 'GET', `/tasks/${body.id}`)).toMatchObject({ number: 2, lane_id: ln.doing })
 
   // The head's button starts in the first To Do lane. Escape, Cancel, the close button and a click
   // beside the sheet each close it, and the keyboard goes back to the button.

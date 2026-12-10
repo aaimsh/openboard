@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MEMBER, OWNER, SECRET, uid, VIEWER, WEB, world } from './state/fixtures'
-import { findProject, findTask, itemHref, itemOf, pathOf, viewOf, type Place } from './view'
+import { findProject, findTask, itemHref, itemOf, pathOf, staffOnly, viewOf, type Place } from './view'
 
 describe('a workspace’s addresses', () => {
   it('name its screens', () => {
@@ -8,6 +8,7 @@ describe('a workspace’s addresses', () => {
     expect(viewOf(['assigned'])).toEqual({ kind: 'assigned' })
     expect(viewOf(['pinned'])).toEqual({ kind: 'pinned' })
     expect(viewOf(['members'])).toEqual({ kind: 'members' })
+    expect(viewOf(['invites'])).toEqual({ kind: 'invites' })
     expect(viewOf(['p', 'WEB'])).toEqual({ kind: 'project', key: 'WEB', tab: 'board' })
     expect(viewOf(['p', 'WEB', 'archive'])).toEqual({ kind: 'project', key: 'WEB', tab: 'archive' })
     expect(viewOf(['p', 'WEB', 'labels'])).toEqual({ kind: 'project', key: 'WEB', tab: 'labels' })
@@ -18,6 +19,7 @@ describe('a workspace’s addresses', () => {
       ['nope'],
       ['assigned', 'x'],
       ['members', 'x'],
+      ['invites', 'x'],
       ['p'],
       ['p', 'WEB', 'board'],
       ['p', 'WEB', 'archive', 'x'],
@@ -33,11 +35,20 @@ describe('a workspace’s addresses', () => {
       { kind: 'assigned' },
       { kind: 'pinned' },
       { kind: 'members' },
+      { kind: 'invites' },
       { kind: 'project', key: 'WEB', tab: 'board' },
       { kind: 'project', key: 'WEB', tab: 'archive' },
       { kind: 'project', key: 'WEB', tab: 'labels' },
     ]
     for (const view of views) expect(viewOf(pathOf(view))).toEqual(view)
+  })
+
+  it('keep the owner’s and admins’ screens apart', () => {
+    const staff = (['members', 'invites'] as const).map((kind) => staffOnly({ kind }))
+    expect(staff).toEqual([true, true])
+    const others = (['home', 'assigned', 'pinned', 'not-found'] as const).map((kind) => staffOnly({ kind }))
+    expect(others).toEqual([false, false, false, false])
+    expect(staffOnly({ kind: 'project', key: 'WEB', tab: 'board' })).toBe(false)
   })
 
   it('find a project by its key, in any case, only when the person can see it', () => {

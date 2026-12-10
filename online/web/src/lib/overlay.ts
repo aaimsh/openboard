@@ -21,5 +21,9 @@ export type Overlay =
   | { kind: 'delete'; what: 'label' | 'module'; id: string }
   /** Cmd-K. */
   | { kind: 'palette' }
-  /** A password reset link just made for `name`, shown this once: the server keeps only its hash. */
+  /** Inviting people: a link with a role, projects and a number of uses. */
+  | { kind: 'invite' }
+  /** A link just made, shown this once: the server keeps only its hash. An invite link, or a
+   * password reset link for `name`. */
+  | { kind: 'invite-made'; link: string }
   | { kind: 'reset-made'; name: string; link: string }

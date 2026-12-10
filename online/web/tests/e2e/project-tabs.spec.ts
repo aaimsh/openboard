@@ -157,7 +157,7 @@ test('editors add labels in the colors in turn, change a color by its dot, renam
   await expect(c.labels.getByText('None yet.')).toBeVisible()
   await expect(c.newLabel).toBeFocused()
   await expect.poll(() => sent[5]).toEqual({ method: 'DELETE', path: `/labels/${bug!.id}`, body: null })
-  expect((await stored(o, item.id)).label_ids).toEqual([])
+  await expect.poll(async () => (await stored(o, item.id)).label_ids).toEqual([])
 
   // Someone else deletes the label being asked about: the question goes.
   const temp = await call(o, 'POST', `/projects/${p.id}/labels`, { name: 'Temp', color: 'red' })
@@ -258,7 +258,7 @@ test('modules: their open work items, pins, a rename that keeps the description,
   await ask.getByRole('button', { name: 'Delete module' }).click()
   await expect(c.modules.getByText('None yet.')).toBeVisible()
   await expect.poll(() => sent[4]).toEqual({ method: 'DELETE', path: `/modules/${launch}`, body: null })
-  expect((await stored(o, open.id)).module_id).toBeNull()
+  await expect.poll(async () => (await stored(o, open.id)).module_id).toBeNull()
   const history = await call<TaskChange[]>(o, 'GET', `/tasks/${open.id}/history`)
   expect(history[0]).toMatchObject({ field: 'module', old_value: 'Release', new_value: '' })
   expect(problems).toEqual([])

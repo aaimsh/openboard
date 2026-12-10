@@ -10,6 +10,7 @@
   import type { Snapshot } from '../../lib/types/Snapshot'
   import type { WorkspaceRole } from '../../lib/types/WorkspaceRole'
   import Avatar from '../../parts/Avatar.svelte'
+  import Icon from '../../parts/Icon.svelte'
 
   let { snap, live }: { snap: Snapshot; live: boolean } = $props()
   const shell = shellContext()
@@ -18,6 +19,7 @@
   const offline = $derived(live ? undefined : REFUSALS.offline)
   // One reset link at a time: its dialog shows when the server answers.
   let resetting = $state(false)
+  let invite: HTMLElement
 
   /** A role chosen: the change, or the menu back as it was when it can't be made. */
   function choose(e: Event & { currentTarget: HTMLSelectElement }, person: PersonRecord) {
@@ -41,7 +43,14 @@
   }
 </script>
 
-<div class="head"><h1>Members</h1><span class="muted">{activeCount(snap)} active</span></div>
+<div class="head">
+  <h1>Members</h1>
+  <span class="muted">{activeCount(snap)} active</span>
+  <span class="sp"></span>
+  <button type="button" class="btn p" bind:this={invite} onclick={() => shell.open({ kind: 'invite' }, invite)}
+    ><Icon name="plus" /> Invite people</button
+  >
+</div>
 <div class="body">
   <div class="pad">
     <table class="t">

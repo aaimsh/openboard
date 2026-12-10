@@ -4,6 +4,7 @@
 //   /assigned          Assigned to me
 //   /pinned            Pinned
 //   /members           Members (the owner and admins only)
+//   /invites           Invites (the owner and admins only)
 //   /p/WEB             the board of the project with key WEB
 //   /p/WEB/archive     its archive
 //   /p/WEB/labels      its labels and modules
@@ -30,6 +31,7 @@ export type View =
   | { kind: 'assigned' }
   | { kind: 'pinned' }
   | { kind: 'members' }
+  | { kind: 'invites' }
   | { kind: 'project'; key: string; tab: Tab }
   | { kind: 'not-found' }
 
@@ -37,7 +39,8 @@ export type View =
 export type Place = Exclude<View, { kind: 'not-found' }>
 
 const TABS: Readonly<Record<string, Tab>> = { archive: 'archive', labels: 'labels' }
-const SCREENS = ['assigned', 'pinned', 'members'] as const
+const SCREENS = ['assigned', 'pinned', 'members', 'invites'] as const
+const STAFF_ONLY: ReadonlySet<View['kind']> = new Set(['members', 'invites'])
 
 export function viewOf(path: readonly string[]): View {
   const [first, key, tab, ...rest] = path
@@ -59,10 +62,16 @@ export function pathOf(view: Place): string[] {
     case 'assigned':
     case 'pinned':
     case 'members':
+    case 'invites':
       return [view.kind]
     case 'project':
       return view.tab === 'board' ? ['p', view.key] : ['p', view.key, view.tab]
   }
+}
+
+/** The owner's and admins' screens, Not found for everyone else. */
+export function staffOnly(view: View): boolean {
+  return STAFF_ONLY.has(view.kind)
 }
 
 /** The project with this key, if the person can see it. Keys are capital letters and digits, so
