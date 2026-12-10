@@ -27,3 +27,9 @@ export type Overlay =
    * password reset link for `name`. */
   | { kind: 'invite-made'; link: string }
   | { kind: 'reset-made'; name: string; link: string }
+  /** Chat's dialogs: a new channel; a new direct message (choosing whom); a private channel's
+   * members; a channel's name and topic. */
+  | { kind: 'new-channel' }
+  | { kind: 'new-dm' }
+  | { kind: 'channel-members'; channel: string }
+  | { kind: 'edit-channel'; channel: string }

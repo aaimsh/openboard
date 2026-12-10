@@ -19,6 +19,7 @@
   // one's own messages can be edited and deleted, and who is typing shows above the composer.
   import { tick, untrack } from 'svelte'
   import { Virtualizer, type VirtualizerHandle } from 'virtua/svelte'
+  import { action, type ActionId } from '../../lib/actions'
   import {
     atEnd,
     changedAtStart,
@@ -32,13 +33,16 @@
     startText,
   } from '../../lib/channel'
   import { newId } from '../../lib/id'
+  import { ariaShortcuts, IS_MAC, shortcutText } from '../../lib/keys'
   import { renderMarkdown } from '../../lib/markdown'
   import { moved, pick, pickerFor, pickerKey, type Picker } from '../../lib/mention-picker'
   import { readerOf } from '../../lib/reader'
   import { ago, fullTime } from '../../lib/sheet'
   import { shellContext } from '../../lib/shell-context'
   import {
+    canEditChannel,
     canPostIn,
+    channelMembers,
     channelTitle,
     dmOther,
     kindText,
@@ -48,6 +52,7 @@
   } from '../../lib/state/chat'
   import { readable } from '../../lib/state/chat-rules'
   import { Invalid } from '../../lib/state/invalid'
+  import { REFUSALS } from '../../lib/state/store'
   import { trim } from '../../lib/state/text'
   import { toasts } from '../../lib/toasts'
   import type { ChannelRecord } from '../../lib/types/ChannelRecord'
@@ -65,9 +70,11 @@
     covered: boolean
     /** The clock, for how long ago each message was written. */
     now: Date
+    /** Runs one of the Channel menu's actions, which the header's buttons are. */
+    onaction: (id: ActionId) => void
   }
 
-  let { snap, channel, live, covered, now }: Props = $props()
+  let { snap, channel, live, covered, now, onaction }: Props = $props()
   const { change, chat } = shellContext()
   const uid = $props.id()
 
@@ -83,6 +90,12 @@
   const start = $derived(startText(snap, channel))
   const reader = $derived(readerOf(snap))
   const typing = $derived(typingLine(snap, chat.typing(channel.id)))
+  // A private channel's members and editing a channel are the Channel menu's actions: their
+  // buttons run them, and say their keys.
+  const membersKeys = action('channel-members').keys
+  const editKeys = action('edit-channel').keys
+  const said = (keys: readonly string[]) => shortcutText(keys[0]!, IS_MAC).join(' ')
+  const memberCount = $derived(channel.kind === 'private' ? channelMembers(snap, channel.id).length : 0)
 
   // What others wrote after this shows under "New": the read mark when the channel was opened, or
   // the newest message when this person last wrote here.
@@ -319,13 +332,23 @@
       if (!covered && composer !== undefined && !composer.disabled) composer.focus()
     })
   })
+  const idle = () => document.activeElement === null || document.activeElement === document.body
   let couldPost = untrack(() => canPost)
   $effect(() => {
     const can = canPost
     untrack(() => {
-      const idle = document.activeElement === null || document.activeElement === document.body
-      if (can && !couldPost && idle && !covered && composer !== undefined) composer.focus()
+      if (can && !couldPost && idle() && !covered && composer !== undefined) composer.focus()
       couldPost = can
+    })
+  })
+  // And when what was open over the page closes without giving the keyboard back to anything (a
+  // dialog that chose this channel).
+  let wasCovered = untrack(() => covered)
+  $effect(() => {
+    const now = covered
+    untrack(() => {
+      if (wasCovered && !now && idle() && canPost && composer !== undefined) composer.focus()
+      wasCovered = now
     })
   })
 </script>
@@ -343,6 +366,26 @@
   {#if channel.topic !== ''}<span class="muted" dir="auto">{channel.topic}</span>{/if}
   <span class="sp"></span>
   <span class="chip">{kindText(snap, channel)}</span>
+  {#if channel.kind === 'private'}
+    <button
+      type="button"
+      class="btn s"
+      title="Members ({said(membersKeys)})"
+      aria-label="{memberCount} {memberCount === 1 ? 'member' : 'members'}"
+      aria-keyshortcuts={ariaShortcuts(membersKeys, IS_MAC)}
+      onclick={() => onaction('channel-members')}><Icon name="users" /> {memberCount}</button
+    >
+  {/if}
+  {#if canEditChannel(snap, channel.id)}
+    <button
+      type="button"
+      class="btn s"
+      title={live ? `Edit channel (${said(editKeys)})` : REFUSALS.offline}
+      aria-keyshortcuts={ariaShortcuts(editKeys, IS_MAC)}
+      disabled={!live}
+      onclick={() => onaction('edit-channel')}>Edit</button
+    >
+  {/if}
 </div>
 <div class="body chat">
   <div class="msgs" role="region" aria-label="Messages" bind:this={scroller}>

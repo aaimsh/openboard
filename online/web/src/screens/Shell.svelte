@@ -2,7 +2,9 @@
   import { tick, untrack } from 'svelte'
   import { ACTIONS, action, readiness, type ActionContext, type ActionHost, type ActionId } from '../lib/actions'
   import { api, ApiError } from '../lib/api'
+  import { chatDialogStays, dmOpening, followDm, type OpeningDm } from '../lib/channel-forms'
   import { filters } from '../lib/filters.svelte'
+  import { newId } from '../lib/id'
   import { IS_MAC, matches, parseShortcut, Shortcuts, writing } from '../lib/keys'
   import { Lazy } from '../lib/lazy.svelte'
   import type { Me, WorkspaceRef } from '../lib/me'
@@ -23,6 +25,7 @@
   import type { Snapshot } from '../lib/types/Snapshot'
   import { findProject, findTask, itemHref, itemOf, pathOf, staffOnly, viewOf } from '../lib/view'
   import Banner from '../parts/Banner.svelte'
+  import OverlayFrame from '../parts/Overlay.svelte'
   import Sidebar from '../parts/Sidebar.svelte'
   import ConfirmDelete from './overlays/ConfirmDelete.svelte'
   import Invite from './overlays/Invite.svelte'
@@ -88,6 +91,8 @@
   // One thing open over the page at a time. The keyboard goes back to where it was when it closes.
   // A work item's sheet shows when nothing else is open.
   let overlay = $state<Overlay | null>(null)
+  /** Chat's dialogs, which come in a chunk of their own. */
+  const CHAT_DIALOGS: readonly Overlay['kind'][] = ['new-channel', 'new-dm', 'channel-members', 'edit-channel']
   let opener: Element | null = null
   let fallback: HTMLElement | null = null
   const covered = $derived(overlay !== null || task !== undefined)
@@ -107,12 +112,15 @@
     overlay = next
   }
 
-  function close() {
+  /** Closes what is open over the page. The keyboard goes back to what had it, unless what closed
+   * it puts it somewhere else (`restore` false). */
+  function close(restore = true) {
     if (overlay === null) return
     overlay = null
     const back = [opener, fallback]
     opener = null
     fallback = null
+    if (!restore) return
     void tick().then(() => back.find((e): e is HTMLElement => e instanceof HTMLElement && e.isConnected)?.focus())
   }
 
@@ -142,6 +150,63 @@
   function unmade(key: string) {
     const board = workspacePath(slug, ...pathOf({ kind: 'project', key, tab: 'board' }))
     if (location.pathname === board && (history.state as { from?: string } | null)?.from !== undefined) history.back()
+  }
+
+  // --- Chat's dialogs ---
+
+  // A direct message started here and not in the server's copy yet (one at a time, as in the Mac
+  // app): the page follows it to where it ends up.
+  let openingDm: OpeningDm | null = null
+
+  function channelAddress(id: string): string {
+    return workspacePath(slug, ...pathOf({ kind: 'channel', id }))
+  }
+
+  /** A channel made or chosen in a dialog opens, and the dialog closes. The keyboard goes to the
+   * channel's composer, not back to what opened the dialog (as when a channel opens from the
+   * sidebar). */
+  function openChannel(id: string) {
+    close(false)
+    go(channelAddress(id))
+  }
+
+  /** Opens the direct message with `user`, starting it if there is none. */
+  function openDm(user: string) {
+    if (snap === null) return
+    const opening = dmOpening(snap, user, newId())
+    if (opening.op !== null) {
+      // Refused here (offline), the dialog stays open; the toast says why.
+      if (!change(opening.op)) return
+      openingDm = { user, made: opening.channel }
+    }
+    openChannel(opening.channel)
+  }
+
+  /** The server didn't make a channel or direct message: from its page, which shows nothing now,
+   * the person goes back to where they were, or Home. The toast says why. */
+  function unmadeChannel(id: string) {
+    if (location.pathname !== channelAddress(id)) return
+    if ((history.state as { from?: string } | null)?.from !== undefined) history.back()
+    else go(workspacePath(slug), { replace: true })
+  }
+
+  /** After a change: a direct message on its way that ended up elsewhere takes the page with it. */
+  function followOpeningDm(shown: Snapshot) {
+    if (openingDm === null) return
+    const made = openingDm.made
+    const now = followDm(openingDm, shown, store.replica)
+    if (now.kind === 'wait') return
+    openingDm = null
+    if (now.kind === 'gone') unmadeChannel(made)
+    else if (now.kind === 'moved' && location.pathname === channelAddress(made)) {
+      go(channelAddress(now.channel), { replace: true })
+    }
+  }
+
+  /** This person left a private channel: it is gone from what they see, and the page goes Home. */
+  function leftChannel() {
+    close(false)
+    go(workspacePath(slug))
   }
 
   function made(id: string) {
@@ -186,6 +251,8 @@
   // A channel's page is its own chunk, with the Markdown renderer and the list that draws only the
   // messages in sight: most visits never open one.
   const channelScreen = new Lazy(() => import('./shell/Channel.svelte').then((m) => m.default))
+  // So are chat's dialogs.
+  const chatDialogs = new Lazy(() => import('./overlays/chat-dialogs'))
 
   // The table of actions (lib/actions.ts) gives the menus, the shortcuts and Cmd-K; this runs them.
   const host: ActionHost = {
@@ -256,6 +323,10 @@
   $effect(() => {
     if (overlay?.kind === 'new-task' && snap !== null && !(overlay.project in snap.projects)) untrack(close)
   })
+  // A chat dialog goes with what it is about: the channel, or the right to make or edit one.
+  $effect(() => {
+    if (overlay !== null && snap !== null && !chatDialogStays(snap, overlay)) untrack(close)
+  })
   // Nothing to delete any more: someone else did.
   $effect(() => {
     if (overlay?.kind !== 'delete' || snap === null) return
@@ -305,11 +376,13 @@
           if (notice.type === 'refused') {
             toasts.show(notice.message)
             if (notice.op.type === 'CreateProject') unmade(notice.op.project.key)
+            else if (notice.op.type === 'CreateChannel') unmadeChannel(notice.op.channel.id)
           } else {
             const { task, mine, theirs, theirsVersion } = notice
             conflicts = [...conflicts, { task, mine, theirs, theirsVersion }]
           }
         }
+        if (store.shown !== null) followOpeningDm(store.shown)
         if (store.conn === 'signed-out' && !leaving) onSignedOut(true)
       })
       const started = new Session({ workspace: id, store })
@@ -443,7 +516,7 @@
       <div class="body"><div class="pad"><p class="note">Loading…</p></div></div>
     {:else}
       {#key channel.id}
-        <Channel {snap} {channel} {live} {covered} {now} />
+        <Channel {snap} {channel} {live} {covered} {now} onaction={act} />
       {/key}
     {/if}
   {:else}
@@ -478,6 +551,20 @@
   <LinkReady link={overlay.link} onclose={close} />
 {:else if overlay?.kind === 'reset-made'}
   <LinkReady name={overlay.name} link={overlay.link} onclose={close} />
+{:else if overlay !== null && CHAT_DIALOGS.includes(overlay.kind)}
+  {@const dialogs = chatDialogs.get()}
+  {@const about = 'channel' in overlay ? channelById(snap, overlay.channel) : undefined}
+  {#if dialogs === null}
+    <OverlayFrame name="Loading" late onclose={close}><p class="note">Loading…</p></OverlayFrame>
+  {:else if overlay.kind === 'new-channel'}
+    <dialogs.NewChannel {snap} {change} onclose={close} onmade={openChannel} />
+  {:else if overlay.kind === 'new-dm'}
+    <dialogs.NewDm {snap} onclose={close} onpick={openDm} />
+  {:else if about !== undefined && overlay.kind === 'channel-members'}
+    <dialogs.ChannelMembers {snap} channel={about} {live} {change} onclose={close} onleft={leftChannel} />
+  {:else if about !== undefined}
+    <dialogs.EditChannel channel={about} {change} onclose={close} />
+  {/if}
 {:else if task !== undefined && context !== null}
   {#key task.id}
     <TaskSheet {snap} {task} {live} {now} {change} {context} onaction={act} onclose={closeItem} />

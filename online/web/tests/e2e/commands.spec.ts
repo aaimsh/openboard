@@ -5,6 +5,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { ACTIONS, type ActionId } from '../../src/lib/actions.ts'
 import { parseShortcut, shortcutText } from '../../src/lib/keys.ts'
+import type { ChannelRecord } from '../../src/lib/types/ChannelRecord.ts'
 import { call, owner } from './owner.ts'
 import { OWNER, WORKSPACE } from './people.ts'
 import { lanes, project, task } from './projects.ts'
@@ -50,6 +51,12 @@ async function at(page: Page, address: string) {
   }
   if (address.includes('?item=')) await expect(sheet(page)).toBeVisible()
   else await expect(page.getByRole('main')).not.toHaveAttribute('inert')
+  // A channel's composer has the keyboard when the channel opens, and single keys wait while it
+  // writes: they are pressed with the keyboard elsewhere.
+  if (address.includes('/c/')) {
+    await expect(page.getByRole('textbox', { name: /^Message / })).toBeEnabled()
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  }
 }
 
 test('every action has its menu item, which shows its shortcut, its shortcut, and its place in Cmd-K', async ({
@@ -62,11 +69,16 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
   const p = await project(o, 'Commands', 'CMDS')
   const ln = await lanes(o, p)
   await task(o, p, { title: 'Ship it', lane_id: ln.todo })
+  const room = await call<ChannelRecord>(o, 'POST', `/workspaces/${o.ws}/channels`, {
+    kind: 'private',
+    name: 'cmds-room',
+  })
   const page = await signedIn(browser, OWNER.email)
   const problems = await watch(page)
 
   const board = '/w/acme/p/CMDS'
   const item = `${board}?item=CMDS-1`
+  const channel = `/w/acme/c/${room.id}`
   const url = (path: string) => new RegExp(`${path}$`)
 
   // Where each action is tried, and what shows that it ran (and puts the page back as it was).
@@ -84,6 +96,20 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
       from: board,
       ran: async (page) => {
         await expect(page.getByRole('dialog', { name: 'New project' })).toBeVisible()
+        await page.keyboard.press('Escape')
+      },
+    },
+    'new-channel': {
+      from: board,
+      ran: async (page) => {
+        await expect(page.getByRole('dialog', { name: 'New channel' })).toBeVisible()
+        await page.keyboard.press('Escape')
+      },
+    },
+    'new-dm': {
+      from: board,
+      ran: async (page) => {
+        await expect(page.getByRole('dialog', { name: 'New message' })).toBeVisible()
         await page.keyboard.press('Escape')
       },
     },
@@ -130,6 +156,20 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
         await expect(sheet(page).locator('.sh').getByText('Archived', { exact: true })).toHaveCount(archived ? 1 : 0)
         const button = archived ? 'Restore' : 'Archive'
         await expect(sheet(page).getByRole('button', { name: button, exact: true })).toBeEnabled()
+      },
+    },
+    'channel-members': {
+      from: channel,
+      ran: async (page) => {
+        await expect(page.getByRole('dialog', { name: 'Members of #cmds-room' })).toBeVisible()
+        await page.keyboard.press('Escape')
+      },
+    },
+    'edit-channel': {
+      from: channel,
+      ran: async (page) => {
+        await expect(page.getByRole('dialog', { name: 'Edit channel' })).toBeVisible()
+        await page.keyboard.press('Escape')
       },
     },
     account: { from: board, ran: (page) => expect(page).toHaveURL(url('/w/acme/account')) },
@@ -180,14 +220,15 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
         await page.keyboard.press('Escape')
         return
       }
-      const words =
-        a.id === 'new-task'
-          ? 'New Work Item in Commands'
-          : a.id === 'pin'
-            ? `${pinned ? 'Unpin' : 'Pin'} CMDS-1`
-            : a.id === 'archive-task'
-              ? `${archived ? 'Restore' : 'Archive'} CMDS-1`
-              : a.name
+      // What Cmd-K says where the page behind it can't be seen.
+      const said: Partial<Record<ActionId, string>> = {
+        'new-task': 'New Work Item in Commands',
+        pin: `${pinned ? 'Unpin' : 'Pin'} CMDS-1`,
+        'archive-task': `${archived ? 'Restore' : 'Archive'} CMDS-1`,
+        'channel-members': 'Members of #cmds-room',
+        'edit-channel': 'Edit #cmds-room',
+      }
+      const words = said[a.id] ?? a.name
       await page.keyboard.type(words)
       await expect(options(page).first()).toContainText(words)
       await page.keyboard.press('Enter')
@@ -227,6 +268,7 @@ test('Cmd-K finds the work items, projects and modules the person can see, in an
   await expect(palette(page)).toBeFocused()
   await expect(options(page)).toHaveText([
     /^\s*New Work Item in Palette Place…/,
+    /^\s*New Direct Message…/,
     /^\s*Go to Home/,
     /^\s*Show Work Assigned to Me/,
     /^\s*Show Pinned/,
@@ -512,7 +554,7 @@ test('the menus work by keyboard, keep keys to themselves, and the work item men
   await expect(items.nth(1)).toHaveText(/^New Project…/)
   await expect(items.nth(1)).toBeFocused()
   // Its groups are the Mac app's menus.
-  await expect(page.getByRole('menu').getByRole('group')).toHaveText([/^File/, /^Go/, /^View/, /^Account/])
+  await expect(page.getByRole('menu').getByRole('group')).toHaveText([/^File/, /^Go/, /^View/, /^Channel/, /^Account/])
   // Keys in a menu are the menu's: G then H goes nowhere.
   await page.keyboard.press('g')
   await page.keyboard.press('h')

@@ -1,24 +1,26 @@
 // Every action of the signed-in page, once: its name, its menu, its shortcuts, whether Cmd-K offers
 // it, where it makes sense, and what it does. The workspace menu, the work item's menu, the
 // shortcuts and Cmd-K are all made from this table, so an action can't have one without the
-// others (the Mac app's `actions.rs`, with M2's and M3's actions). Closing isn't an action here:
+// others (the Mac app's `actions.rs`, with M2's to M4's actions). Closing isn't an action here:
 // whatever is open over the page closes with Esc and its × button.
 import type { Overlay } from './overlay'
 import { isStaff } from './people'
 import { workspacePath } from './route'
 import { Level } from './state/access'
+import { canEditChannel, canMakeChannels, channelById } from './state/chat'
 import { standInPinId, type Op } from './state/ops'
 import { level, myRole, pinOf, taskRef } from './state/query'
+import type { ChannelRecord } from './types/ChannelRecord'
 import type { ProjectRecord } from './types/ProjectRecord'
 import type { Snapshot } from './types/Snapshot'
 import type { TaskRecord } from './types/TaskRecord'
 import { findProject, pathOf, staffOnly, type Place, type Tab, type View } from './view'
 
 /** The Mac app's menus. */
-export type MenuName = 'File' | 'Go' | 'View' | 'Work Item' | 'Account'
+export type MenuName = 'File' | 'Go' | 'View' | 'Work Item' | 'Channel' | 'Account'
 
 /** The workspace menu, on the workspace's name in the sidebar, has these. */
-export const PAGE_MENUS: readonly MenuName[] = ['File', 'Go', 'View', 'Account']
+export const PAGE_MENUS: readonly MenuName[] = ['File', 'Go', 'View', 'Channel', 'Account']
 /** The open work item's menu, in its sheet, has these: the page under the sheet can't be used
  * while it is open, the workspace menu with it. */
 export const ITEM_MENUS: readonly MenuName[] = ['Work Item']
@@ -26,6 +28,8 @@ export const ITEM_MENUS: readonly MenuName[] = ['Work Item']
 export type ActionId =
   | 'new-task'
   | 'new-project'
+  | 'new-channel'
+  | 'new-dm'
   | 'invite'
   | 'search'
   | 'home'
@@ -40,6 +44,8 @@ export type ActionId =
   | 'access'
   | 'pin'
   | 'archive-task'
+  | 'channel-members'
+  | 'edit-channel'
   | 'account'
   | 'sign-out'
 
@@ -87,6 +93,11 @@ export interface Action {
 /** The project on screen. */
 function shown(c: ActionContext): ProjectRecord | undefined {
   return c.view.kind === 'project' ? findProject(c.snap, c.view.key) : undefined
+}
+
+/** The channel on screen. */
+function inChannel(c: ActionContext): ChannelRecord | undefined {
+  return c.view.kind === 'channel' ? channelById(c.snap, c.view.id) : undefined
 }
 
 function address(c: ActionContext, place: Place): string {
@@ -155,6 +166,27 @@ export const ACTIONS: readonly Action[] = [
       return role !== undefined && role !== 'guest'
     },
     run: (_, host) => host.open({ kind: 'new-project' }),
+  },
+  {
+    id: 'new-channel',
+    name: 'New Channel…',
+    menu: 'File',
+    keys: ['n c'],
+    palette: true,
+    changes: true,
+    available: (c) => canMakeChannels(c.snap),
+    run: (_, host) => host.open({ kind: 'new-channel' }),
+  },
+  {
+    id: 'new-dm',
+    name: 'New Direct Message…',
+    menu: 'File',
+    keys: ['n m'],
+    palette: true,
+    // The dialog opens offline too: a direct message there already opens; only starting one waits.
+    changes: false,
+    available: () => true,
+    run: (_, host) => host.open({ kind: 'new-dm' }),
   },
   {
     id: 'invite',
@@ -231,6 +263,33 @@ export const ACTIONS: readonly Action[] = [
       const t = c.task!
       host.change({ type: t.archived_at === null ? 'ArchiveTask' : 'RestoreTask', id: t.id })
     },
+  },
+  {
+    id: 'channel-members',
+    name: 'Channel Members…',
+    menu: 'Channel',
+    keys: ['shift+u'],
+    palette: true,
+    // The list opens offline too; adding people and taking them out wait.
+    changes: false,
+    // Only a private channel has a list: the others follow roles and project access.
+    available: (c) => inChannel(c)?.kind === 'private',
+    paletteLabel: (c) => `Members of #${inChannel(c)?.name ?? ''}…`,
+    run: (c, host) => host.open({ kind: 'channel-members', channel: inChannel(c)!.id }),
+  },
+  {
+    id: 'edit-channel',
+    name: 'Edit Channel…',
+    menu: 'Channel',
+    keys: ['shift+r'],
+    palette: true,
+    changes: true,
+    available: (c) => {
+      const channel = inChannel(c)
+      return channel !== undefined && canEditChannel(c.snap, channel.id)
+    },
+    paletteLabel: (c) => `Edit #${inChannel(c)?.name ?? ''}…`,
+    run: (c, host) => host.open({ kind: 'edit-channel', channel: inChannel(c)!.id }),
   },
   goTo('account', 'Account…', 'g u', 'account', 'Account'),
   {

@@ -150,7 +150,10 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   after a failed load; `channel.ts` the channel page's rules (the composer's words, which key
   sends, what a message or an edit sends, when what is shown counts as read, where the New line
   goes, how the list follows what changes in it); `mention-picker.ts` what `@` offers while
-  someone writes, which keys choose, and what picking writes; `actions.ts` the table of actions:
+  someone writes, which keys choose, and what picking writes; `channel-forms.ts` chat's dialogs'
+  rules (what a new channel or an edit sends, or which field is wrong; where a direct message opens,
+  and where the page goes when a new one crossed the other person's or was refused; when a dialog
+  closes because what it is about went); `actions.ts` the table of actions:
   each one's name, menu, shortcuts and place in Cmd-K, where it makes sense and what it does, so
   the menus, the shortcuts and Cmd-K are made from one list; `keys.ts` the shortcuts: the table's
   notation, how they read on a Mac and elsewhere, and which presses make them on any keyboard
@@ -164,7 +167,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   `src/screens/` the screens (`Shell.svelte` the signed-in page: the session, the shortcuts, the
   sidebar, the screens in `screens/shell/` (`Members.svelte` the owner's and admins' list of people,
   `Invites.svelte` the links that still work, `Audit.svelte` the audit log, `Account.svelte` the
-  person's name, password and sessions, `Channel.svelte` a channel or direct message: its header,
+  person's name, password and sessions, `Channel.svelte` a channel or direct message: its header
+  (a private channel's members, Edit),
   its messages drawn a screen at a time (virtua) with older pages coming in as it is scrolled up,
   the New line, the composer with what `@` suggests, editing and deleting one's own messages, who
   is typing, read marks; loaded the first time a channel opens) with a project's
@@ -175,7 +179,10 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   `NotesConflict.svelte` a notes save that crossed someone else's, `NewProject.svelte`,
   `ConfirmDelete.svelte` the question before deleting a label or module that work items use,
   `Palette.svelte` Cmd-K, `Invite.svelte` inviting people, `LinkReady.svelte` a new invite or reset
-  link, shown once, with Copy), `src/parts/` pieces they share (`Menu.svelte` a menu of the table's
+  link, shown once, with Copy; chat's dialogs, a chunk of their own (`chat-dialogs.ts`) loaded the
+  first time one opens: `NewChannel.svelte`, `NewDm.svelte` whom to message,
+  `ChannelMembers.svelte` a private channel's members, `EditChannel.svelte` a channel's name and
+  topic), `src/parts/` pieces they share (`Menu.svelte` a menu of the table's
   actions, as the workspace's name and the work item's ⋯ show them, `Suggestions.svelte` the list
   `@` offers above the text it writes into), `src/fonts/` IBM Plex Sans
   Arabic and IBM Plex Mono (OFL), served by the server itself.
@@ -188,7 +195,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   `chat-session.spec.ts` people's chat sessions (`session.ts` and the store) run under Node against
   the server, without a page, and `chat.spec.ts` the sidebar's channels and a channel's page,
   including one of 230 messages scrolled both ways, what `@` suggests, who is typing, and editing
-  and deleting one's own messages.
+  and deleting one's own messages; `chat-dialogs.spec.ts` New channel, New message, a private
+  channel's members and Edit channel.
 
 ## Build and check
 

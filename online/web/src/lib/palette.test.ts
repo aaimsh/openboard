@@ -32,6 +32,8 @@ describe('Cmd-K', () => {
     expect(shown(paletteItems(at(OWNER), ''))).toEqual([
       'Commands: New Work Item in Website…',
       'Commands: New Project…',
+      'Commands: New Channel…',
+      'Commands: New Direct Message…',
       'Commands: Invite People…',
       'Commands: Go to Home',
       'Commands: Show Work Assigned to Me',
@@ -50,6 +52,8 @@ describe('Cmd-K', () => {
     expect(shown(paletteItems({ ...c, task: c.snap.tasks[uid(11)] }, '  ')), 'over a work item').toEqual([
       'Commands: New Work Item in Website…',
       'Commands: New Project…',
+      'Commands: New Channel…',
+      'Commands: New Direct Message…',
       'Commands: Invite People…',
       'Commands: Go to Home',
       'Commands: Show Work Assigned to Me',
@@ -68,6 +72,7 @@ describe('Cmd-K', () => {
     ])
     // A guest: none of the owner's and admins' commands, and no project's away from one.
     expect(shown(paletteItems(at(GUEST, { view: { kind: 'home' } }), ''))).toEqual([
+      'Commands: New Direct Message…',
       'Commands: Go to Home',
       'Commands: Show Work Assigned to Me',
       'Commands: Show Pinned',
@@ -80,6 +85,8 @@ describe('Cmd-K', () => {
     expect(shown(paletteItems(at(OWNER, { live: false }), 'new'))).toEqual([
       'Commands: New Work Item in Website… (offline)',
       'Commands: New Project… (offline)',
+      'Commands: New Channel… (offline)',
+      'Commands: New Direct Message…',
     ])
   })
 

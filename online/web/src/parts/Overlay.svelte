@@ -13,13 +13,16 @@
     wide?: boolean
     /** The work item's sheet: tall, and its body lays itself out (`.detail`). */
     tall?: boolean
+    /** Shows only if it is still open after a moment: it stands in for a dialog whose code is
+     * still loading, which mostly comes sooner. */
+    late?: boolean
     onclose: () => void
     children: Snippet
     /** The buttons along the bottom. */
     footer?: Snippet
   }
 
-  let { heading, bar, name, wide = false, tall = false, onclose, children, footer }: Props = $props()
+  let { heading, bar, name, wide = false, tall = false, late = false, onclose, children, footer }: Props = $props()
   const id = $props.id()
   let sheet: HTMLElement
   let pressedOutside = false
@@ -45,7 +48,7 @@
      while it is open, so the keyboard and the pointer stay here; a click beside the sheet and
      Escape close it. -->
 <div
-  class="scrim"
+  class={['scrim', late && 'late']}
   role="presentation"
   onpointerdown={(e) => (pressedOutside = e.target === e.currentTarget)}
   onclick={(e) => {
@@ -77,3 +80,17 @@
     {#if footer}<div class="sf">{@render footer()}</div>{/if}
   </div>
 </div>
+
+<style>
+  .late {
+    animation: late 0s 300ms both;
+  }
+  @keyframes late {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+</style>

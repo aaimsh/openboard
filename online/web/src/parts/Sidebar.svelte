@@ -4,7 +4,7 @@
   import { workspacePath } from '../lib/route'
   import { isStaff } from '../lib/people'
   import { connection } from '../lib/shell'
-  import { channelTitle, dmOther, sidebar, unread } from '../lib/state/chat'
+  import { canMakeChannels, channelTitle, dmOther, sidebar, unread } from '../lib/state/chat'
   import { activeCount, assignedToMe, me as meIn, openInvites, pinned, projects } from '../lib/state/query'
   import { REFUSALS, type Conn } from '../lib/state/store'
   import { timeAt } from '../lib/state/time'
@@ -140,7 +140,18 @@
           {/each}
         </ul>
       {/if}
-      <div class="sec"><span id="channels-title">Channels</span></div>
+      <div class="sec">
+        <span id="channels-title">Channels</span>
+        {#if canMakeChannels(snap)}
+          <button
+            type="button"
+            title={conn === 'live' ? 'New channel' : REFUSALS.offline}
+            aria-label="New channel"
+            disabled={conn !== 'live'}
+            onclick={() => onaction('new-channel')}><Icon name="plus" /></button
+          >
+        {/if}
+      </div>
       {#if channels.length > 0}
         <ul class="plain" aria-labelledby="channels-title">
           {#each channels as c (c.id)}
@@ -148,7 +159,13 @@
           {/each}
         </ul>
       {/if}
-      <div class="sec"><span id="dms-title">Direct messages</span></div>
+      <!-- Opens offline too: a direct message there already opens. -->
+      <div class="sec">
+        <span id="dms-title">Direct messages</span>
+        <button type="button" title="New message" aria-label="New message" onclick={() => onaction('new-dm')}
+          ><Icon name="plus" /></button
+        >
+      </div>
       {#if dms.length === 0}
         <div class="note">None yet.</div>
       {:else}

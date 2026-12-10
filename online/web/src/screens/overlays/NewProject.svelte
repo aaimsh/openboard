@@ -108,9 +108,10 @@
   .key::placeholder {
     text-transform: none;
   }
+  /* The space above it is the fieldset's: a legend's own top margin isn't kept. */
   fieldset {
     border: 0;
-    margin: 0;
+    margin: 12px 0 0;
     padding: 0;
   }
   /* The prototype's field label (label.f). */
@@ -118,7 +119,7 @@
     font-size: 12px;
     font-weight: 600;
     color: var(--mute);
-    margin: 12px 0 4px;
+    margin: 0 0 4px;
     padding: 0;
   }
 </style>

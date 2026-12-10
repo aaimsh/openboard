@@ -12,7 +12,21 @@ import {
 } from './actions'
 import { parseShortcut, Shortcuts } from './keys'
 import type { Overlay } from './overlay'
-import { GUEST, MEMBER, OWNER, pin, uid, VIEWER, WEB, world } from './state/fixtures'
+import {
+  chatWorld,
+  DM_OWNER_MEMBER,
+  GENERAL,
+  GUEST,
+  LEADS,
+  MEMBER,
+  OWNER,
+  pin,
+  uid,
+  VIEWER,
+  WEB,
+  WEB_CHANNEL,
+  world,
+} from './state/fixtures'
 import type { Op } from './state/ops'
 import type { View } from './view'
 
@@ -20,6 +34,11 @@ const BOARD: View = { kind: 'project', key: 'WEB', tab: 'board' }
 
 function at(me: number, more: Partial<ActionContext> = {}): ActionContext {
   return { snap: world(me), slug: 'acme', view: BOARD, task: undefined, live: true, ...more }
+}
+
+/** In a channel, with the chat fixtures. */
+function inChannel(me: number, channel: number, more: Partial<ActionContext> = {}): ActionContext {
+  return at(me, { snap: chatWorld(me), view: { kind: 'channel', id: uid(channel) }, ...more })
 }
 
 /** With WEB-1 (Header) open over the board. */
@@ -77,6 +96,8 @@ describe('the table of actions', () => {
     expect(Object.fromEntries(ACTIONS.map((a) => [a.id, a.keys]))).toEqual({
       'new-task': ['c'],
       'new-project': ['shift+c'],
+      'new-channel': ['n c'],
+      'new-dm': ['n m'],
       invite: ['shift+i'],
       search: ['mod+k', '/'],
       home: ['g h'],
@@ -91,6 +112,8 @@ describe('the table of actions', () => {
       access: ['4'],
       pin: ['p'],
       'archive-task': ['e'],
+      'channel-members': ['shift+u'],
+      'edit-channel': ['shift+r'],
       account: ['g u'],
       'sign-out': ['alt+shift+q'],
     })
@@ -111,13 +134,15 @@ describe('the table of actions', () => {
 
   it("lists the page's actions in the workspace menu, in the Mac app's menus, and the work item's in its sheet", () => {
     const page = menu(at(OWNER), PAGE_MENUS)
-    expect(page.map((g) => g.menu)).toEqual(['File', 'Go', 'View', 'Account'])
+    expect(page.map((g) => g.menu)).toEqual(['File', 'Go', 'View', 'Channel', 'Account'])
     expect(page.flatMap((g) => g.items.map((i) => i.action.id))).toEqual(
       ACTIONS.filter((a) => a.menu !== 'Work Item').map((a) => a.id),
     )
     expect(page.flatMap((g) => g.items.map((i) => i.text))).toEqual([
       'New Work Item…',
       'New Project…',
+      'New Channel…',
+      'New Direct Message…',
       'Invite People…',
       'Search…',
       'Go to Home',
@@ -130,6 +155,8 @@ describe('the table of actions', () => {
       'Archive',
       'Labels and Modules',
       'Members & Access',
+      'Channel Members…',
+      'Edit Channel…',
       'Account…',
       'Sign Out',
     ])
@@ -142,7 +169,7 @@ describe('the table of actions', () => {
   })
 
   it("keeps the table in its menus' order, so Cmd-K lists commands that way, Sign Out last", () => {
-    const order = ['File', 'Go', 'View', 'Work Item', 'Account']
+    const order = ['File', 'Go', 'View', 'Work Item', 'Channel', 'Account']
     const places = ACTIONS.map((a) => order.indexOf(a.menu))
     expect(places).toEqual([...places].sort((a, b) => a - b))
     expect(ACTIONS.at(-1)!.id).toBe('sign-out')
@@ -152,6 +179,8 @@ describe('the table of actions', () => {
     expect(ready(at(OWNER))).toEqual([
       'new-task',
       'new-project',
+      'new-channel',
+      'new-dm',
       'invite',
       'search',
       'home',
@@ -169,6 +198,8 @@ describe('the table of actions', () => {
     ])
     expect(ready(at(OWNER, { view: { kind: 'home' } })), 'no project on screen').toEqual([
       'new-project',
+      'new-channel',
+      'new-dm',
       'invite',
       'search',
       'home',
@@ -232,18 +263,25 @@ describe('the table of actions', () => {
     expect(ACTIONS.filter((a) => readiness(a, offline) === 'offline').map((a) => a.id)).toEqual([
       'new-task',
       'new-project',
+      'new-channel',
       'pin',
       'archive-task',
     ])
     const guest = at(GUEST, { live: false })
     expect(readiness(action('new-project'), guest), "what can't be done at all isn't waiting").toBe('unavailable')
     const page = menu(offline, PAGE_MENUS)
-    expect(page[0]!.items.map((i) => i.state), 'Invite People opens; its dialog waits').toEqual([
+    // New Direct Message and Invite People open; what their dialogs change waits.
+    expect(page[0]!.items.map((i) => i.state)).toEqual([
       'offline',
       'offline',
+      'offline',
+      'ready',
       'ready',
       'ready',
     ])
+    const channel = inChannel(OWNER, LEADS, { live: false })
+    expect(readiness(action('channel-members'), channel), 'the list opens; adding and taking out wait').toBe('ready')
+    expect(readiness(action('edit-channel'), channel)).toBe('offline')
   })
 
   it('does what each says', () => {
@@ -276,6 +314,43 @@ describe('the table of actions', () => {
     const archived = sheet(OWNER)
     const gone = { ...archived, task: { ...archived.task!, archived_at: '2026-12-06T10:00:00Z' } }
     expect(run('archive-task', gone)).toEqual([{ type: 'RestoreTask', id: uid(11) }])
+  })
+
+  it("offers chat's actions where they make sense, and to whom", () => {
+    // Channels are made by everyone but guests; a private channel lists its members; a public or
+    // private channel is edited by its maker, the owner and admins.
+    const chat: ActionId[] = ['new-channel', 'new-dm', 'channel-members', 'edit-channel']
+    const offered = (c: ActionContext) => ready(c).filter((id) => chat.includes(id))
+    expect(offered(inChannel(OWNER, LEADS))).toEqual(chat)
+    expect(offered(inChannel(MEMBER, LEADS)), 'a member of it who did not make it').toEqual([
+      'new-channel',
+      'new-dm',
+      'channel-members',
+    ])
+    expect(offered(inChannel(OWNER, GENERAL)), 'a public channel has no list of members').toEqual([
+      'new-channel',
+      'new-dm',
+      'edit-channel',
+    ])
+    expect(offered(inChannel(MEMBER, GENERAL))).toEqual(['new-channel', 'new-dm'])
+    expect(offered(inChannel(OWNER, WEB_CHANNEL)), 'a project’s channel follows the project').toEqual([
+      'new-channel',
+      'new-dm',
+    ])
+    expect(offered(inChannel(OWNER, DM_OWNER_MEMBER)), 'nor a direct message').toEqual(['new-channel', 'new-dm'])
+    expect(offered(inChannel(OWNER, 999)), 'a channel not there').toEqual(['new-channel', 'new-dm'])
+    expect(offered(inChannel(GUEST, WEB_CHANNEL)), 'guests make no channels').toEqual(['new-dm'])
+    const admin = inChannel(MEMBER, LEADS)
+    admin.snap.people[uid(MEMBER)] = { ...admin.snap.people[uid(MEMBER)]!, role: 'admin' }
+    expect(offered(admin)).toEqual(chat)
+
+    const c = inChannel(OWNER, LEADS)
+    expect(run('new-channel', c)).toEqual([{ kind: 'new-channel' }])
+    expect(run('new-dm', c)).toEqual([{ kind: 'new-dm' }])
+    expect(run('channel-members', c)).toEqual([{ kind: 'channel-members', channel: uid(LEADS) }])
+    expect(run('edit-channel', c)).toEqual([{ kind: 'edit-channel', channel: uid(LEADS) }])
+    expect(action('channel-members').paletteLabel?.(c)).toBe('Members of #leads…')
+    expect(action('edit-channel').paletteLabel?.(c)).toBe('Edit #leads…')
   })
 
   it("names the project and the work item where the page can't be seen: in Cmd-K, and in the item's menu", () => {
