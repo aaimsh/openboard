@@ -2,6 +2,7 @@
 // card goes and what the server is told, the slot under the pointer, how lists scroll while a
 // card is dragged, what the filters offer, and the work item the New work item form makes. The
 // page measures; these decide.
+import { firstWhere } from './search'
 import { PRIORITIES, PRIORITY_TITLES, STATUS_TITLES } from './state/model'
 import type { NewTask, Op } from './state/ops'
 import { assignable, labels, modules, type AssigneeFilter, type Filter, type LaneView } from './state/query'
@@ -68,11 +69,16 @@ export function laneAt(
 }
 
 /** The slot for a pointer at `y` in a lane's content: after every card whose middle is above it.
- * `middles` are the cards' middles in order, without the dragged card. */
-export function indexAt(middles: readonly number[], y: number): number {
-  let index = 0
-  while (index < middles.length && middles[index]! < y) index++
-  return index
+ * The lane's list holds `count` items; those at `holes` aren't cards (the dragged one, kept out of
+ * sight, and the slot), and `middle(i)` is where item `i` has its middle as if they weren't there.
+ * Middles grow along the list, so they are asked by halving: a lane of hundreds is measured in a
+ * few places. */
+export function indexAt(count: number, holes: readonly number[], middle: (i: number) => number, y: number): number {
+  const at = firstWhere(0, count, (i) => {
+    while (holes.includes(i)) i++
+    return i >= count || middle(i) >= y
+  })
+  return at - holes.filter((h) => h < at).length
 }
 
 /** Within this many pixels of a list's end, a dragged card scrolls the list. */

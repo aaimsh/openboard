@@ -117,7 +117,8 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
       from: item,
       ran: async (page) => {
         archived = !archived
-        await expect(sheet(page).getByText('Archived', { exact: true })).toHaveCount(archived ? 1 : 0)
+        // The sheet's top bar says it, not its History (which keeps the word once it was archived).
+        await expect(sheet(page).locator('.sh').getByText('Archived', { exact: true })).toHaveCount(archived ? 1 : 0)
         const button = archived ? 'Restore' : 'Archive'
         await expect(sheet(page).getByRole('button', { name: button, exact: true })).toBeEnabled()
       },

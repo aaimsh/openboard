@@ -864,22 +864,46 @@ test('cards a change moves slide to their new places, only those in sight, and n
       }
     })
 
+    const list = lane(page, 'To Do').locator('.cards')
+    const slidNow = async () => {
+      const slid = await page.evaluate(() => (window as unknown as { slid: { id: string; from: string }[] }).slid)
+      await page.evaluate(() => ((window as unknown as { slid: unknown[] }).slid = []))
+      return slid
+    }
+
     // Someone else moves the top card to the bottom: the others move up a place.
     const before = await shown()
     const moved = before[0]!
+    // The first card below the lane's box comes into sight on the way.
+    const below = await list.evaluate((l) => {
+      const bottom = l.getBoundingClientRect().bottom
+      return [...l.children].find((c) => c.getBoundingClientRect().top >= bottom)!.getAttribute('data-task')!
+    })
     await call(o, 'POST', `/tasks/${moved}/move`, { lane_id: ln.todo, after: before.at(-1), before: null })
     await expect.poll(shown).toEqual([...before.slice(1), moved])
-    const slid = await page.evaluate(() => (window as unknown as { slid: { id: string; from: string }[] }).slid)
+    const slid = await slidNow()
     if (motion === 'reduce') {
       expect(slid, 'less motion: everything takes its place at once').toEqual([])
     } else {
       const ids = slid.map((s) => s.id)
       expect(ids, 'the card leaves its place in sight').toContain(moved)
       expect(ids, 'the cards in sight move up into its place').toEqual(expect.arrayContaining(before.slice(1, 6)))
+      expect(ids, 'the card just below slides into sight').toContain(below)
       for (const id of before.slice(16)) expect(ids, 'cards out of sight just take their place').not.toContain(id)
       const up = slid.find((s) => s.id === before[1])!.from
       expect(up, 'from a place lower down').toMatch(/^translate\(0px, (\d+(\.\d+)?)px\)$/)
       expect(parseFloat(up.split(', ')[1]!)).toBeGreaterThan(30)
+
+      // Scrolled down the lane, what is in sight there slides.
+      const order = await shown()
+      await list.evaluate((l, id) => {
+        l.scrollTop = (l.querySelector(`[data-task="${id}"]`) as HTMLElement).offsetTop - 4
+      }, order[12]!)
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+      await call(o, 'POST', `/tasks/${order[13]}/move`, { lane_id: ln.todo, after: order[15], before: order[16] })
+      await expect.poll(shown).toEqual([...order.slice(0, 13), order[14], order[15], order[13], ...order.slice(16)])
+      const scrolled = (await slidNow()).map((s) => s.id)
+      expect(scrolled, 'the cards in sight that moved').toEqual(expect.arrayContaining(order.slice(13, 16)))
     }
     expect(problems).toEqual([])
     await page.context().close()

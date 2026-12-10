@@ -26,8 +26,9 @@ const GLIDE_MS = 170
 
 /** What the board gives the drag. */
 export interface DragHost {
-  /** The board: lanes (`[data-lane]`) holding their list of cards (`.cards`, positioned), whose
-   * items are the cards (`[data-task]`, the dragged one `.away`) and the slot. */
+  /** The board: its children are the lanes (`[data-lane]`), holding their list of cards
+   * (`.cards`, positioned), whose items are the cards (`[data-task]`, the dragged one `.away`)
+   * and the slot. */
   board(): HTMLElement | null
   /** The lifted card, once drawn. */
   lifted(): HTMLElement | null
@@ -251,7 +252,9 @@ export class CardDrag {
   #find(x: number, y: number): { slot: Slot | null; list: HTMLElement | null } {
     const board = this.#host.board()
     if (board === null) return { slot: null, list: null }
-    const lanes = [...board.querySelectorAll<HTMLElement>('[data-lane]')]
+    const lanes = [...board.children].filter(
+      (lane): lane is HTMLElement => lane instanceof HTMLElement && lane.dataset.lane !== undefined,
+    )
     const i = laneAt(
       x,
       y,
@@ -262,7 +265,7 @@ export class CardDrag {
     const list = lane?.querySelector<HTMLElement>('.cards')
     if (lane === undefined || list == null) return { slot: null, list: null }
     const top = list.getBoundingClientRect().top + list.clientTop - list.scrollTop
-    return { slot: { lane: lane.dataset.lane!, index: indexAt(middles(list), y - top) }, list }
+    return { slot: { lane: lane.dataset.lane!, index: slotIn(list, y - top) }, list }
   }
 
   /** The drag ends: the move is made at once (none for `null`, or where the card was) and the
@@ -308,22 +311,29 @@ export class CardDrag {
   }
 }
 
-/** The middles of a list's cards in its content, from the top of its content, as if the dragged
- * card and the slot weren't there: what the pointer is measured against stays put while the slot
- * moves. (Layout positions, so cards sliding into place don't throw it off.) */
-function middles(list: HTMLElement): number[] {
-  const gap = parseFloat(getComputedStyle(list).rowGap) || 0
-  const found: number[] = []
-  let shift = 0
-  for (const item of list.children) {
-    if (!(item instanceof HTMLElement)) continue
-    if (item.dataset.task === undefined || item.classList.contains('away')) {
-      if (item.offsetHeight > 0) shift += item.offsetHeight + gap
-    } else {
-      found.push(item.offsetTop + item.offsetHeight / 2 - shift)
-    }
+/** The slot for a pointer `y` px below the top of a list's content (indexAt). Each card's middle is
+ * taken as if the dragged card and the slot weren't there, so what the pointer is measured against
+ * stays put while the slot moves, and from layout positions, so cards sliding into place don't
+ * throw it off. */
+export function slotIn(list: HTMLElement, y: number): number {
+  const items = list.children as HTMLCollectionOf<HTMLElement>
+  const holes: number[] = []
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!
+    if (item.dataset.task === undefined || item.classList.contains('away')) holes.push(i)
   }
-  return found
+  const gap = parseFloat(getComputedStyle(list).rowGap) || 0
+  const shifts = holes.map((i) => {
+    const height = items[i]!.offsetHeight
+    return { after: i, by: height > 0 ? height + gap : 0 }
+  })
+  const middle = (i: number) => {
+    const item = items[i]!
+    let at = item.offsetTop + item.offsetHeight / 2
+    for (const shift of shifts) if (shift.after < i) at -= shift.by
+    return at
+  }
+  return indexAt(items.length, holes, middle, y)
 }
 
 /** Scrolls `element` by `step`; true when it moved. */

@@ -125,9 +125,10 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   long lane draws each frame; `drag.svelte.ts` dragging cards with the pointer, as the Mac app's
   `BoardDrag.swift` does (it measures the page and moves things; the rules stay in `board.ts`);
   `motion.ts` cards a change moves sliding to their new place, only those in sight, and none for
-  people who ask their system for less motion; `filters.svelte.ts` each project's filters;
-  `sheet.ts` the work item sheet's rules: when a field's text is saved, the choices it offers, its
-  history's words;
+  people who ask their system for less motion; `search.ts` searching by halving, so the slot and the
+  cards in sight are found reading a few cards of a long lane; `filters.svelte.ts` each project's
+  filters; `sheet.ts` the work item sheet's rules: when a field's text is saved, the choices it
+  offers, its history's words;
   `new-project.ts` New project's rules: the key an empty field gives (the server's suggestion, which
   knows every project's key), what is wrong with the form; `structure.ts` the Labels and modules
   tab's rules: label colors in turn, renames, what deleting one costs; `markdown.ts` notes as HTML

@@ -110,14 +110,51 @@ describe('the slot under the pointer', () => {
     expect(laneAt(300, 400, boardBox, []), 'a board without lanes').toBeNull()
   })
 
+  /** The slot among `middles`, items that are null not being cards: like the dragged card, kept
+   * out of sight, they measure at the top. */
+  const slotAt = (middles: readonly (number | null)[], y: number) => {
+    const holes = middles.flatMap((m, i) => (m === null ? [i] : []))
+    return indexAt(middles.length, holes, (i) => middles[i] ?? 0, y)
+  }
+
   it('is before the first card whose middle is below the pointer', () => {
     const middles = [30, 100, 170]
-    expect(indexAt(middles, 0)).toBe(0)
-    expect(indexAt(middles, 30), 'on a middle goes before that card').toBe(0)
-    expect(indexAt(middles, 31)).toBe(1)
-    expect(indexAt(middles, 120)).toBe(2)
-    expect(indexAt(middles, 500)).toBe(3)
-    expect(indexAt([], 50)).toBe(0)
+    expect(slotAt(middles, 0)).toBe(0)
+    expect(slotAt(middles, 30), 'on a middle goes before that card').toBe(0)
+    expect(slotAt(middles, 31)).toBe(1)
+    expect(slotAt(middles, 120)).toBe(2)
+    expect(slotAt(middles, 500)).toBe(3)
+    expect(slotAt([], 50)).toBe(0)
+  })
+
+  it('counts only cards, wherever the dragged card and the slot are in the list', () => {
+    // The slot after the first card, the dragged card (out of sight) after the second.
+    const list = [30, null, 100, null, 170]
+    expect(slotAt(list, 0)).toBe(0)
+    expect(slotAt(list, 31)).toBe(1)
+    expect(slotAt(list, 100)).toBe(1)
+    expect(slotAt(list, 101)).toBe(2)
+    expect(slotAt(list, 170)).toBe(2)
+    expect(slotAt(list, 500)).toBe(3)
+    expect(slotAt([null, 30, 100], 50), 'the dragged card first').toBe(1)
+    expect(slotAt([30, 100, null], 500), 'the slot last').toBe(2)
+    expect(slotAt([30, 100, null], 60)).toBe(1)
+    expect(slotAt([null, null], 50), 'no other card').toBe(0)
+    expect(slotAt([30, 100, null, 170], 50), 'not measured where the dragged card is').toBe(1)
+  })
+
+  it('measures a long lane in a few places', () => {
+    const asked = new Set<number>()
+    const middle = (i: number) => {
+      asked.add(i)
+      return 40 + i * 70
+    }
+    expect(indexAt(1000, [], middle, 40 + 600 * 70)).toBe(600)
+    expect(indexAt(1000, [], middle, 40 + 600 * 70 + 1)).toBe(601)
+    expect(asked.size).toBeLessThanOrEqual(25)
+    asked.clear()
+    expect(indexAt(1000, [3, 640], middle, 40 + 700 * 70), 'with the slot and the dragged card').toBe(698)
+    expect(asked.size).toBeLessThanOrEqual(15)
   })
 })
 
