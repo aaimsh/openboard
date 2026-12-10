@@ -10,6 +10,7 @@
   import { pathOf, type Tab } from '../../lib/view'
   import Icon from '../../parts/Icon.svelte'
   import ProjectGlyph from '../../parts/ProjectGlyph.svelte'
+  import Access from './project/Access.svelte'
   import Archive from './project/Archive.svelte'
   import Board from './project/Board.svelte'
   import Structure from './project/Structure.svelte'
@@ -35,6 +36,7 @@
     ['board', 'Board'],
     ['archive', 'Archive'],
     ['labels', 'Labels and modules'],
+    ['access', 'Members & access'],
   ]
 </script>
 
@@ -50,28 +52,46 @@
   {#if project.archived_at !== null}<span class="chip">Archived: read-only</span>{/if}
   <span class={['role', levelName(mine)]} title="Your access">You can {levelName(mine)}</span>
   <span class="sp"></span>
-  <nav class="tabs" aria-label="Project">
-    {#each TABS as [to, title] (to)}
-      <a
-        class={[to === tab && 'on']}
-        href={workspacePath(slug, ...pathOf({ kind: 'project', key: project.key, tab: to }))}
-        aria-current={to === tab ? 'page' : undefined}>{title}</a
-      >
-    {/each}
-  </nav>
-  <button
-    type="button"
-    class="btn p"
-    disabled={!editable}
-    title={!canEdit ? 'You can view this project, not edit it' : !live ? REFUSALS.offline : undefined}
-    onclick={() => shell.open({ kind: 'new-task', project: project.id, lane: null })}
-    ><Icon name="plus" /> New work item</button
-  >
+  <!-- The tabs and the button stay together, at the end of the line, when a long name moves them
+       to a line of their own. -->
+  <div class="end">
+    <nav class="tabs" aria-label="Project">
+      {#each TABS as [to, title] (to)}
+        <a
+          class={[to === tab && 'on']}
+          href={workspacePath(slug, ...pathOf({ kind: 'project', key: project.key, tab: to }))}
+          aria-current={to === tab ? 'page' : undefined}>{title}</a
+        >
+      {/each}
+    </nav>
+    <button
+      type="button"
+      class="btn p"
+      disabled={!editable}
+      title={!canEdit ? 'You can view this project, not edit it' : !live ? REFUSALS.offline : undefined}
+      onclick={() => shell.open({ kind: 'new-task', project: project.id, lane: null })}
+      ><Icon name="plus" /> New work item</button
+    >
+  </div>
 </div>
 {#if tab === 'board'}
   <Board {snap} {project} {today} {canEdit} {editable} {reveal} />
 {:else if tab === 'archive'}
   <Archive {snap} {project} {today} {canEdit} {live} />
-{:else}
+{:else if tab === 'labels'}
   <Structure {snap} {project} {canEdit} {live} />
+{:else}
+  <!-- Made again for another project, so the add row starts over. -->
+  {#key project.id}<Access {snap} {project} {live} />{/key}
 {/if}
+
+<style>
+  .end {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 10px;
+    margin-inline-start: auto;
+  }
+</style>

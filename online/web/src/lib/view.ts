@@ -8,6 +8,7 @@
 //   /p/WEB             the board of the project with key WEB
 //   /p/WEB/archive     its archive
 //   /p/WEB/labels      its labels and modules
+//   /p/WEB/access      its members and access
 //
 // Anything else is Not found, and so is a project the person can't see, as the server answers:
 // an address can't tell whether a hidden project exists. The owner's and admins' screens are Not
@@ -24,7 +25,7 @@ import { level } from './state/query'
 import { parseRef } from './state/rules'
 import { trim } from './state/text'
 
-export type Tab = 'board' | 'archive' | 'labels'
+export type Tab = 'board' | 'archive' | 'labels' | 'access'
 
 export type View =
   | { kind: 'home' }
@@ -38,7 +39,7 @@ export type View =
 /** A screen that has an address. */
 export type Place = Exclude<View, { kind: 'not-found' }>
 
-const TABS: Readonly<Record<string, Tab>> = { archive: 'archive', labels: 'labels' }
+const TABS: Readonly<Record<string, Tab>> = { archive: 'archive', labels: 'labels', access: 'access' }
 const SCREENS = ['assigned', 'pinned', 'members', 'invites'] as const
 const STAFF_ONLY: ReadonlySet<View['kind']> = new Set(['members', 'invites'])
 

@@ -12,6 +12,7 @@ describe('a workspace’s addresses', () => {
     expect(viewOf(['p', 'WEB'])).toEqual({ kind: 'project', key: 'WEB', tab: 'board' })
     expect(viewOf(['p', 'WEB', 'archive'])).toEqual({ kind: 'project', key: 'WEB', tab: 'archive' })
     expect(viewOf(['p', 'WEB', 'labels'])).toEqual({ kind: 'project', key: 'WEB', tab: 'labels' })
+    expect(viewOf(['p', 'WEB', 'access'])).toEqual({ kind: 'project', key: 'WEB', tab: 'access' })
   })
 
   it('name nothing else', () => {
@@ -39,8 +40,10 @@ describe('a workspace’s addresses', () => {
       { kind: 'project', key: 'WEB', tab: 'board' },
       { kind: 'project', key: 'WEB', tab: 'archive' },
       { kind: 'project', key: 'WEB', tab: 'labels' },
+      { kind: 'project', key: 'WEB', tab: 'access' },
     ]
     for (const view of views) expect(viewOf(pathOf(view))).toEqual(view)
+    expect(pathOf({ kind: 'project', key: 'WEB', tab: 'access' })).toEqual(['p', 'WEB', 'access'])
   })
 
   it('keep the owner’s and admins’ screens apart', () => {

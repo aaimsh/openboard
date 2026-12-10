@@ -314,7 +314,7 @@
       invites: 'Invites',
       'not-found': 'Not found',
     }
-    const tabs = { board: '', archive: 'Archive · ', labels: 'Labels and modules · ' }
+    const tabs = { board: '', archive: 'Archive · ', labels: 'Labels and modules · ', access: 'Members & access · ' }
     const here =
       snap === null
         ? null

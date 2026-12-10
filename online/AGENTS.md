@@ -135,7 +135,9 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   admins' screens' rules: who sees them, and Members' rows (who can be changed there, to which
   roles, which projects each person sees); `invite.ts` the invite dialog's rules (a guest invite
   names a project, a guest is never a manager, a role picked for a project picks it) and Invites'
-  rows; `clipboard.ts` copying a link, the older way where the page can't use the Clipboard API (a
+  rows; `project-access.ts` a project's Members & access tab's rules (the add row offers the first
+  person who can be added; a guest picked as manager is added as editor, and told so);
+  `clipboard.ts` copying a link, the older way where the page can't use the Clipboard API (a
   plain-http server); `markdown.ts` notes as HTML
   (markdown-it with HTML off: each block's direction from its first letter, checklists, links that
   open outside, work item ids that open their sheet), loaded the first time notes show, by
@@ -149,7 +151,7 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   `src/screens/` the screens (`Shell.svelte` the signed-in page: the session, the shortcuts, the
   sidebar, the screens in `screens/shell/` (`Members.svelte` the owner's and admins' list of people,
   `Invites.svelte` the links that still work) with a project's tabs in `screens/shell/project/` (the
-  board, the archive, labels and modules),
+  board, the archive, labels and modules, `Access.svelte` who can do what in it and why),
   and the one thing open over the page, from `screens/overlays/` in `parts/Overlay.svelte`:
   `TaskSheet.svelte` the work item, which saves its fields when they are left and when it closes,
   `NotesConflict.svelte` a notes save that crossed someone else's, `NewProject.svelte`,
