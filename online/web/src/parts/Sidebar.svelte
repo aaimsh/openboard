@@ -3,6 +3,7 @@
   import { ariaShortcuts, IS_MAC } from '../lib/keys'
   import { workspacePath } from '../lib/route'
   import { isStaff } from '../lib/people'
+  import { pageRows } from '../lib/page'
   import { connection } from '../lib/shell'
   import { canMakeChannels, channelTitle, dmOther, sidebar, unread } from '../lib/state/chat'
   import { activeCount, assignedToMe, me as meIn, openInvites, pinned, projects } from '../lib/state/query'
@@ -30,6 +31,8 @@
     project: string | null
     /** The channel on screen. */
     channel: string | null
+    /** The page on screen. */
+    page: string | null
     /** Whether someone is online now. */
     online: (user: string) => boolean
     /** The clock, which closes invites as they expire. */
@@ -51,6 +54,7 @@
     view,
     project,
     channel,
+    page,
     online,
     now,
     inert = false,
@@ -65,6 +69,8 @@
   const name = $derived(snap?.workspace.name ?? workspace.name)
   const [active, archived] = $derived(snap === null ? [[], []] : projects(snap))
   const [channels, dms] = $derived(snap === null ? [[], []] : sidebar(snap))
+  // The workspace's pages; a project's are in its Docs tab.
+  const pages = $derived(snap === null ? [] : pageRows(snap, null))
   const href = (to: Place) => workspacePath(workspace.slug, ...pathOf(to))
   const board = (key: string) => href({ kind: 'project', key, tab: 'board' })
   const current = (on: boolean) => (on ? 'page' : undefined)
@@ -172,6 +178,34 @@
         <ul class="plain" aria-labelledby="dms-title">
           {#each dms as c (c.id)}
             <li>{@render channelItem(snap, c)}</li>
+          {/each}
+        </ul>
+      {/if}
+      <!-- The workspace's pages as a tree, archived ones after them, dimmed (as the Mac app's). -->
+      <div class="sec"><span id="docs-title">Docs</span></div>
+      {#if pages.length === 0}
+        <div class="note">
+          {person.role === 'guest'
+            ? 'Workspace pages are for members. Your project pages are in each project.'
+            : 'No pages yet.'}
+        </div>
+      {:else}
+        <ul class="plain" aria-labelledby="docs-title">
+          {#each pages as [depth, d] (d.id)}
+            {@const on = d.id === page}
+            {@const gone = d.archived_at !== null}
+            <li>
+              <a
+                class={['it', gone && 'gone', on && 'on']}
+                style:padding-inline-start="{8 + depth * 14}px"
+                href={href({ kind: 'doc', id: d.id })}
+                aria-current={current(on)}
+              >
+                <Icon name="doc" />
+                <span class="t line" dir="auto">{d.title}</span>
+                {#if gone}<span class="cnt">archived</span>{/if}
+              </a>
+            </li>
           {/each}
         </ul>
       {/if}

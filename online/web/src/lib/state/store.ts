@@ -19,6 +19,7 @@
 // this person's editing are beside it too (docs.ts).
 import { ApiError } from '../api'
 import type { ChannelBundle } from '../types/ChannelBundle'
+import type { DocLease } from '../types/DocLease'
 import type { EventEnvelope } from '../types/EventEnvelope'
 import type { MessageRecord } from '../types/MessageRecord'
 import type { ProjectBundle } from '../types/ProjectBundle'
@@ -499,6 +500,11 @@ export class Store {
    * with every frame of typing, which shows no new snapshot. */
   editor(doc: string, now: number): string | null {
     return this.#docs.editorOf(doc, now)
+  }
+
+  /** Who is editing a page now, and until when, if anyone (read here, as `editor`). */
+  lease(doc: string, now: number): DocLease | null {
+    return this.#docs.leaseOf(doc, now)
   }
 
   /** The text someone else is typing in a page, while they hold it. */

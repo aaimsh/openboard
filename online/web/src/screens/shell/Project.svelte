@@ -13,6 +13,7 @@
   import Access from './project/Access.svelte'
   import Archive from './project/Archive.svelte'
   import Board from './project/Board.svelte'
+  import Docs from './project/Docs.svelte'
   import Structure from './project/Structure.svelte'
 
   interface Props {
@@ -34,6 +35,7 @@
   const editable = $derived(canEdit && live)
   const TABS: [Tab, string][] = [
     ['board', 'Board'],
+    ['docs', 'Docs'],
     ['archive', 'Archive'],
     ['labels', 'Labels and modules'],
     ['access', 'Members & access'],
@@ -76,6 +78,8 @@
 </div>
 {#if tab === 'board'}
   <Board {snap} {project} {today} {canEdit} {editable} {reveal} />
+{:else if tab === 'docs'}
+  <Docs {snap} {project} {slug} />
 {:else if tab === 'archive'}
   <Archive {snap} {project} {today} {canEdit} {live} />
 {:else if tab === 'labels'}

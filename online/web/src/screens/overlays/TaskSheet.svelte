@@ -25,6 +25,7 @@
   import { shellContext } from '../../lib/shell-context'
   import { Level } from '../../lib/state/access'
   import { channelPlace, mentionedInNotes, notePeople } from '../../lib/state/chat'
+  import { pagesMentioningTask } from '../../lib/state/docs'
   import { readable, type Named } from '../../lib/state/chat-rules'
   import { KIND_TITLES, PRIORITIES, PRIORITY_TITLES, TASK_KINDS } from '../../lib/state/model'
   import { standInPinId, type Op, type TaskPatch } from '../../lib/state/ops'
@@ -273,7 +274,7 @@
   }
 
   // --- Where the item is mentioned, among the places this person can see: messages, read from the
-  // server (again whenever messages change), and other work items' notes. ---
+  // server (again whenever messages change), pages, and other work items' notes. ---
 
   let mentions = $state.raw<readonly MessageRecord[]>([])
   const mentionReads = new MentionedIn(
@@ -288,7 +289,9 @@
   })
   onDestroy(() => mentionReads.stop())
   const mentionedMessages = $derived(mentions.filter((m) => Object.hasOwn(snap.channels, m.channel_id)))
+  const mentionedPages = $derived(pagesMentioningTask(snap, task))
   const mentionedNotes = $derived(mentionedInNotes(snap, task))
+  const mentionCount = $derived(mentionedMessages.length + mentionedPages.length + mentionedNotes.length)
   const channelHref = (channel: string) => workspacePath(context.slug, ...pathOf({ kind: 'channel', id: channel }))
 
   // The history comes from the server: again whenever the item changes (each change is a new
@@ -397,9 +400,9 @@
       {:else if !canEdit}
         <p class="muted">No notes.</p>
       {/if}
-      {#if mentionedMessages.length + mentionedNotes.length > 0}
+      {#if mentionCount > 0}
         <h3 class="hh mi" id="{id}-mentioned">
-          Mentioned in <span class="cnt">{mentionedMessages.length + mentionedNotes.length}</span>
+          Mentioned in <span class="cnt">{mentionCount}</span>
         </h3>
         <ul class="plain" aria-labelledby="{id}-mentioned">
           {#each mentionedMessages as m (m.id)}
@@ -413,6 +416,14 @@
                   ><bdi>{author?.name ?? 'Someone'}</bdi> ·
                   <time datetime={m.created_at} title={fullTime(m.created_at)}>{ago(m.created_at, now)}</time></span
                 >
+              </a>
+            </li>
+          {/each}
+          {#each mentionedPages as d (d.id)}
+            <li>
+              <a class="li" href={workspacePath(context.slug, ...pathOf({ kind: 'doc', id: d.id }))}>
+                <Icon name="doc" />
+                <span class="t line" dir="auto">{d.title}</span>
               </a>
             </li>
           {/each}

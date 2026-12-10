@@ -4,57 +4,15 @@
 // person types reaches the other within 2 s, one person edits a page at a time, the text is saved
 // after a pause and reaches the other as the page's text, and a save that crossed someone else's
 // keeps both texts.
-import './app-version.ts'
 import { expect, test } from '@playwright/test'
-import { send } from '../../src/lib/api.ts'
-import { Session } from '../../src/lib/session.ts'
-import { Store } from '../../src/lib/state/store.ts'
 import type { DocRecord } from '../../src/lib/types/DocRecord.ts'
 import type { RevisionRecord } from '../../src/lib/types/RevisionRecord.ts'
-import type { SignedIn } from '../../src/lib/types/SignedIn.ts'
 import { call, owner } from './owner.ts'
-import { OWNER, PASSWORD } from './people.ts'
+import { OWNER } from './people.ts'
+import { client, stopSessions } from './sessions.ts'
 import { join } from './team.ts'
 
-const running: Session[] = []
-
-test.afterEach(() => {
-  for (const session of running.splice(0)) session.stop()
-})
-
-/** Someone's session and store, signed in with a sign-in of their own as in the web app, but with
- * a token where a page has its cookie. While `net.offline`, nothing reaches the server. */
-async function client(baseURL: string, email: string) {
-  const login = await fetch(`${baseURL}/api/v1/auth/login`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ email, password: PASSWORD, device: 'session check', cookie: false }),
-  })
-  const text = await login.text()
-  expect(login.ok, text).toBe(true)
-  const signed = JSON.parse(text) as SignedIn
-  const auth = { authorization: `Bearer ${signed.token}` }
-  const net = { offline: false }
-  const store = new Store()
-  const { protocol, host } = new URL(baseURL)
-  const session = new Session({
-    workspace: signed.workspaces[0]!.id,
-    store,
-    request: (method, path, body) =>
-      send(method, path, body, (input, init) =>
-        net.offline
-          ? Promise.reject(new TypeError('offline'))
-          : fetch(`${baseURL}${input}`, { ...init, headers: { ...(init.headers as Record<string, string>), ...auth } }),
-      ),
-    // Node's WebSocket (undici's) takes headers.
-    open: (url) => new WebSocket(net.offline ? 'ws://127.0.0.1:9/' : url, { headers: auth } as unknown as string),
-    location: { protocol, host },
-  })
-  running.push(session)
-  session.start()
-  await expect.poll(() => store.conn).toBe('live')
-  return { id: signed.user.id, store, session, net }
-}
+test.afterEach(stopSessions)
 
 test('what one person types in a page reaches the other within 2 s, and a crossed save keeps both texts', async ({
   playwright,

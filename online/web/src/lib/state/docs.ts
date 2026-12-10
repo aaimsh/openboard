@@ -301,9 +301,9 @@ export class Docs {
     return e !== undefined && !e.leaving ? e : undefined
   }
 
-  /** Who holds a page as shown: the live lease, unless a change on its way archived the page (the
+  /** The lease on a page as shown: the live one, unless a change on its way archived the page (the
    * server lets an archived page go). */
-  editorOf(doc: string, now: number): string | null {
+  leaseOf(doc: string, now: number): DocLease | null {
     const shown = this.#host.shown()
     const replica = this.#host.replica()
     if (shown === null || replica === null) return null
@@ -311,7 +311,12 @@ export class Docs {
     if (page === undefined) return null
     const there = find(replica.docs, doc)
     if (page.archived_at !== null && (there === undefined || there.archived_at === null)) return null
-    return editor(replica.leases, doc, now)
+    return editor(replica.leases, doc, now) === null ? null : replica.leases[doc]!
+  }
+
+  /** Who holds a page as shown (`leaseOf`). */
+  editorOf(doc: string, now: number): string | null {
+    return this.leaseOf(doc, now)?.user_id ?? null
   }
 
   /** The text someone else is typing in a page, while they hold it. */

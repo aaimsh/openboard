@@ -107,9 +107,10 @@ describe('the table of actions', () => {
       invites: ['g i'],
       audit: ['g l'],
       board: ['1'],
-      archive: ['2'],
-      labels: ['3'],
-      access: ['4'],
+      docs: ['2'],
+      archive: ['3'],
+      labels: ['4'],
+      access: ['5'],
       pin: ['p'],
       'archive-task': ['e'],
       'channel-members': ['shift+u'],
@@ -152,6 +153,7 @@ describe('the table of actions', () => {
       'Invites',
       'Audit Log',
       'Board',
+      'Docs',
       'Archive',
       'Labels and Modules',
       'Members & Access',
@@ -190,6 +192,7 @@ describe('the table of actions', () => {
       'invites',
       'audit',
       'board',
+      'docs',
       'archive',
       'labels',
       'access',
@@ -293,6 +296,7 @@ describe('the table of actions', () => {
     expect(run('assigned', c)).toEqual(['/w/acme/assigned'])
     expect(run('pinned', c)).toEqual(['/w/acme/pinned'])
     expect(run('board', { ...c, view: { kind: 'project', key: 'WEB', tab: 'labels' } })).toEqual(['/w/acme/p/WEB'])
+    expect(run('docs', c)).toEqual(['/w/acme/p/WEB/docs'])
     expect(run('archive', c)).toEqual(['/w/acme/p/WEB/archive'])
     expect(run('labels', c)).toEqual(['/w/acme/p/WEB/labels'])
     expect(run('access', c)).toEqual(['/w/acme/p/WEB/access'])

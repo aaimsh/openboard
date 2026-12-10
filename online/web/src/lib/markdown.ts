@@ -24,9 +24,8 @@ export interface Reader {
   person(id: string): { name: string; me: boolean } | null
   /** The work item a mention names (`@WEB-14`), if the reader can see it. */
   task(key: string, number: number): MentionedTask | null
-  /** The page a mention names, if the reader can see it: its title now, and where it leads (none
-   * until pages have their screens). */
-  page(id: string): { title: string; href: string | null } | null
+  /** The page a mention names, if the reader can see it: its title now, and its address. */
+  page(id: string): { title: string; href: string } | null
 }
 
 /** A work item a mention names, as its chip shows it. */
@@ -194,10 +193,7 @@ function taskChip(reader: Reader, key: string, number: number): string {
 function pageChip(reader: Reader, id: string): string {
   const page = reader.page(id)
   if (page === null) return hiddenChip('page')
-  const inside = `${iconHtml('doc')}<bdi>${escape(page.title)}</bdi>`
-  return page.href === null
-    ? `<span class="mention obj">${inside}</span>`
-    : `<a class="mention obj" href="${escape(page.href)}">${inside}</a>`
+  return `<a class="mention obj" href="${escape(page.href)}">${iconHtml('doc')}<bdi>${escape(page.title)}</bdi></a>`
 }
 
 function hiddenChip(what: string): string {

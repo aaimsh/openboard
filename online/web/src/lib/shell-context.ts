@@ -3,7 +3,9 @@ import { createContext } from 'svelte'
 import type { Overlay } from './overlay'
 import type { Call } from './state/calls'
 import type { ShownMessage, Thread } from './state/chat'
+import type { LiveText } from './state/docs'
 import type { Op } from './state/ops'
+import type { DocLease } from './types/DocLease'
 
 export interface ShellContext {
   /** Shows the change at once and sends it. False when it can't be made; the person is told why. */
@@ -18,6 +20,8 @@ export interface ShellContext {
   /** Chat beside the snapshot. What its readers return follows the live session: a screen that
    * reads them shows their changes. */
   chat: ChatContext
+  /** Pages beside the snapshot: who is editing which, and what they type. */
+  pages: PagesContext
 }
 
 export interface ChatContext {
@@ -39,6 +43,14 @@ export interface ChatContext {
   /** Counts message events in any channel, and reloads: what is read from the server about messages
    * (a work item's "Mentioned in") is read again when it moves. */
   messageEvents(): number
+}
+
+export interface PagesContext {
+  /** Who is editing a page now, and until when; null while nobody is. It changes with what the
+   * live session hears (no new snapshot shows), so it is read here, never from the snapshot. */
+  lease(doc: string): DocLease | null
+  /** The text someone else is typing in a page now, while they are editing it. */
+  liveText(doc: string): LiveText | undefined
 }
 
 export const [shellContext, setShellContext] = createContext<ShellContext>()

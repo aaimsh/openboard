@@ -164,7 +164,10 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   the menus, the shortcuts and Cmd-K are made from one list; `keys.ts` the shortcuts: the table's
   notation, how they read on a Mac and elsewhere, and which presses make them on any keyboard
   layout; `palette.ts` what Cmd-K lists: commands, and the projects, work items, modules, channels
-  and people found here, then the messages the server finds, each on one line),
+  and people found here, then the messages the server finds, each on one line; `page.ts` a page's
+  screen's rules: the lists of pages (the sidebar's, a project's Docs tab), what shows under a
+  page's header (who is editing it and for how long, or why it can only be read), the text it
+  shows, and where it is mentioned),
   `src/lib/state/` the client's state, ported from `ob-client` and `ob-shared` with their tests (the
   replica, changes shown at once, queries, the access rule, Arabic folding, positions; `chat.ts`
   channels, a channel's messages a page at a time, who is online and typing, what @ offers,
@@ -183,9 +186,11 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   (a private channel's members, Edit),
   its messages drawn a screen at a time (virtua) with older pages coming in as it is scrolled up,
   the New line, the composer with what `@` suggests, editing and deleting one's own messages, who
-  is typing, read marks; loaded the first time a channel opens) with a project's
-  tabs in `screens/shell/project/` (the
-  board, the archive, labels and modules, `Access.svelte` who can do what in it and why),
+  is typing, read marks; loaded the first time a channel opens, `Page.svelte` a page: where it is,
+  its title and version, who is editing it (their text shows as they type it) or why it can only
+  be read, its text formatted, and where it is mentioned; loaded the first time a page opens) with
+  a project's tabs in `screens/shell/project/` (the board, `Docs.svelte` its pages, the archive,
+  labels and modules, `Access.svelte` who can do what in it and why),
   and the one thing open over the page, from `screens/overlays/` in `parts/Overlay.svelte`:
   `TaskSheet.svelte` the work item, which saves its fields when they are left and when it closes,
   with what `@` offers in its notes and where it is mentioned,
@@ -208,14 +213,17 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   invite to reset link in two browsers, and M4's, a guest seeing and finding only their project's
   channel and their own conversations, in the page and from the server, `chat-session.spec.ts`
   people's chat sessions (`session.ts` and the store) run under Node against the server, without
-  a page, `docs-session.spec.ts` M5's exit check the same way, two people's sessions on one page
+  a page (`sessions.ts` runs them for pages), `docs-session.spec.ts` M5's exit check the same way,
+  two people's sessions on one page
   (what one types reaches the other within 2 s, one editor at a time, a save that crossed another
   keeps both texts), `sign-in.spec.ts` signing in and out, and closing the tab or signing out while
   a change is on its way, and `chat.spec.ts` the sidebar's channels and a channel's page,
   including one of 230 messages scrolled both ways, what `@` suggests, who is typing, and editing
   and deleting one's own messages; `chat-dialogs.spec.ts` New channel, New message, a private
   channel's members and Edit channel; `chat-find.spec.ts` Cmd-K's channels, people and messages, a
-  work item's "Mentioned in", and `@` in its notes.
+  work item's "Mentioned in", and `@` in its notes; `docs.spec.ts` the sidebar's Docs and a
+  project's Docs tab, a page's header, someone else's text as they type it with who they are and
+  for how long, where a page is mentioned, and who can see which page.
 
 ## Build and check
 

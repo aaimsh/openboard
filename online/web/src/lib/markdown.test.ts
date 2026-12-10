@@ -20,7 +20,7 @@ const reader: Reader = {
     key === 'WEB' && number === 3
       ? { ref: 'WEB-3', title: 'Login & sign up', kind: 'bug', done: true, href: '?item=WEB-3' }
       : null,
-  page: (id) => (id === PLAN ? { title: 'Launch plan', href: null } : null),
+  page: (id) => (id === PLAN ? { title: 'Launch plan', href: `/w/acme/d/${PLAN}` } : null),
 }
 
 const html = (text: string) => renderMarkdown(text, reader)
@@ -124,7 +124,8 @@ describe('notes in Markdown', () => {
         '<span class="mention" dir="auto">@Omar &lt;Old&gt;</span> and ' +
         '<span class="mention" dir="auto">@Gus &lt;G&gt;</span>; ' +
         `see ${task}, ${hidden('work item')}, ${hidden('work item')}, ` +
-        `<span class="mention obj">${iconHtml('doc')}<bdi>Launch plan</bdi></span> and ${hidden('page')}.</p>\n`,
+        `<a class="mention obj" href="/w/acme/d/${PLAN}">${iconHtml('doc')}<bdi>Launch plan</bdi></a> and ` +
+        `${hidden('page')}.</p>\n`,
     )
     expect(html(`- @[Maya](user:${ME})\n\n| @WEB-3 |\n|---|\n| x |`), 'in lists and tables too').toBe(
       `<ul>\n<li><span class="mention me" dir="auto">@Maya Chen</span></li>\n</ul>\n` +

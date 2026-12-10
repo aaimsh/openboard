@@ -3,6 +3,7 @@ import { MEMBER, OWNER, SECRET, uid, VIEWER, WEB, world } from './state/fixtures
 import { findProject, findTask, itemHref, itemOf, pathOf, staffOnly, viewOf, type Place } from './view'
 
 const CHANNEL = uid(300)
+const PAGE = uid(400)
 
 describe('a workspace’s addresses', () => {
   it('name its screens', () => {
@@ -14,6 +15,7 @@ describe('a workspace’s addresses', () => {
     expect(viewOf(['audit'])).toEqual({ kind: 'audit' })
     expect(viewOf(['account'])).toEqual({ kind: 'account' })
     expect(viewOf(['p', 'WEB'])).toEqual({ kind: 'project', key: 'WEB', tab: 'board' })
+    expect(viewOf(['p', 'WEB', 'docs'])).toEqual({ kind: 'project', key: 'WEB', tab: 'docs' })
     expect(viewOf(['p', 'WEB', 'archive'])).toEqual({ kind: 'project', key: 'WEB', tab: 'archive' })
     expect(viewOf(['p', 'WEB', 'labels'])).toEqual({ kind: 'project', key: 'WEB', tab: 'labels' })
     expect(viewOf(['p', 'WEB', 'access'])).toEqual({ kind: 'project', key: 'WEB', tab: 'access' })
@@ -22,6 +24,8 @@ describe('a workspace’s addresses', () => {
       kind: 'channel',
       id: CHANNEL,
     })
+    expect(viewOf(['d', PAGE])).toEqual({ kind: 'doc', id: PAGE })
+    expect(viewOf(['d', PAGE.toUpperCase()])).toEqual({ kind: 'doc', id: PAGE })
   })
 
   it('name nothing else', () => {
@@ -39,6 +43,10 @@ describe('a workspace’s addresses', () => {
       ['c', 'general'],
       ['c', `${CHANNEL}x`],
       ['c', CHANNEL, 'x'],
+      ['d'],
+      ['d', 'handbook'],
+      ['d', PAGE, 'x'],
+      ['p', 'WEB', 'docs', PAGE],
     ]
     for (const path of paths) {
       expect(viewOf(path), path.join('/')).toEqual({ kind: 'not-found' })
@@ -55,12 +63,16 @@ describe('a workspace’s addresses', () => {
       { kind: 'audit' },
       { kind: 'account' },
       { kind: 'project', key: 'WEB', tab: 'board' },
+      { kind: 'project', key: 'WEB', tab: 'docs' },
       { kind: 'project', key: 'WEB', tab: 'archive' },
       { kind: 'project', key: 'WEB', tab: 'labels' },
       { kind: 'project', key: 'WEB', tab: 'access' },
       { kind: 'channel', id: CHANNEL },
+      { kind: 'doc', id: PAGE },
     ]
     for (const view of views) expect(viewOf(pathOf(view))).toEqual(view)
+    expect(pathOf({ kind: 'project', key: 'WEB', tab: 'docs' })).toEqual(['p', 'WEB', 'docs'])
+    expect(pathOf({ kind: 'doc', id: PAGE })).toEqual(['d', PAGE])
     expect(pathOf({ kind: 'project', key: 'WEB', tab: 'access' })).toEqual(['p', 'WEB', 'access'])
     expect(pathOf({ kind: 'channel', id: CHANNEL })).toEqual(['c', CHANNEL])
   })
@@ -72,6 +84,7 @@ describe('a workspace’s addresses', () => {
     expect(others).toEqual([false, false, false, false, false])
     expect(staffOnly({ kind: 'project', key: 'WEB', tab: 'board' })).toBe(false)
     expect(staffOnly({ kind: 'channel', id: CHANNEL })).toBe(false)
+    expect(staffOnly({ kind: 'doc', id: PAGE })).toBe(false)
   })
 
   it('find a project by its key, in any case, only when the person can see it', () => {

@@ -8,15 +8,17 @@
 //   /audit             the audit log (the owner and admins only)
 //   /account           the person's own account
 //   /p/WEB             the board of the project with key WEB
+//   /p/WEB/docs        its pages
 //   /p/WEB/archive     its archive
 //   /p/WEB/labels      its labels and modules
 //   /p/WEB/access      its members and access
 //   /c/<id>            a channel or direct message, by its id
+//   /d/<id>            a page, the workspace's or a project's, by its id
 //
-// Anything else is Not found, and so is a project or channel the person can't see, as the server
-// answers: an address can't tell whether a hidden one exists. The owner's and admins' screens are
-// Not found for everyone else. A project's key can change, so an old link to it finds nothing,
-// like an old `WEB-12` mention.
+// Anything else is Not found, and so is a project, channel or page the person can't see, as the
+// server answers: an address can't tell whether a hidden one exists. The owner's and admins'
+// screens are Not found for everyone else. A project's key can change, so an old link to it finds
+// nothing, like an old `WEB-12` mention.
 //
 // A work item opens over whichever screen is open: `?item=WEB-12` after any of them. An item that
 // isn't there, or that the person can't see, is Not found in the same way.
@@ -29,7 +31,7 @@ import { level } from './state/query'
 import { parseRef } from './state/rules'
 import { trim } from './state/text'
 
-export type Tab = 'board' | 'archive' | 'labels' | 'access'
+export type Tab = 'board' | 'docs' | 'archive' | 'labels' | 'access'
 
 export type View =
   | { kind: 'home' }
@@ -41,12 +43,13 @@ export type View =
   | { kind: 'account' }
   | { kind: 'project'; key: string; tab: Tab }
   | { kind: 'channel'; id: string }
+  | { kind: 'doc'; id: string }
   | { kind: 'not-found' }
 
 /** A screen that has an address. */
 export type Place = Exclude<View, { kind: 'not-found' }>
 
-const TABS: Readonly<Record<string, Tab>> = { archive: 'archive', labels: 'labels', access: 'access' }
+const TABS: Readonly<Record<string, Tab>> = { docs: 'docs', archive: 'archive', labels: 'labels', access: 'access' }
 const SCREENS = ['assigned', 'pinned', 'members', 'invites', 'audit', 'account'] as const
 const STAFF_ONLY: ReadonlySet<View['kind']> = new Set(['members', 'invites', 'audit'])
 
@@ -59,9 +62,9 @@ export function viewOf(path: readonly string[]): View {
     if (tab === undefined) return { kind: 'project', key, tab: 'board' }
     if (Object.hasOwn(TABS, tab)) return { kind: 'project', key, tab: TABS[tab]! }
   }
-  // A channel's id, written as the server writes ids.
-  const id = first === 'c' && key !== undefined && path.length === 2 ? parseUuid(key) : null
-  if (id !== null) return { kind: 'channel', id }
+  // A channel's or page's id, written as the server writes ids.
+  const id = (first === 'c' || first === 'd') && key !== undefined && path.length === 2 ? parseUuid(key) : null
+  if (id !== null) return first === 'c' ? { kind: 'channel', id } : { kind: 'doc', id }
   return { kind: 'not-found' }
 }
 
@@ -81,6 +84,8 @@ export function pathOf(view: Place): string[] {
       return view.tab === 'board' ? ['p', view.key] : ['p', view.key, view.tab]
     case 'channel':
       return ['c', view.id]
+    case 'doc':
+      return ['d', view.id]
   }
 }
 

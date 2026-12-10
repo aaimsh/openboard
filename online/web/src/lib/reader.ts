@@ -6,10 +6,11 @@ import { taskByRef } from './state/chat'
 import { visibleDoc } from './state/docs'
 import { refFor, status } from './state/query'
 import type { Snapshot } from './types/Snapshot'
-import { findTask, itemHref } from './view'
+import { workspacePath } from './route'
+import { findTask, itemHref, pathOf } from './view'
 
 /** What this person can see: a work item's id leads to it when they can see it, and mentions show
- * people by their names now, and the work items and pages they can see. */
+ * people by their names now, and the work items and pages they can see, which lead to them. */
 export function readerOf(snap: Snapshot, origin = location.origin): Reader {
   return {
     origin,
@@ -28,7 +29,8 @@ export function readerOf(snap: Snapshot, origin = location.origin): Reader {
     },
     page: (id) => {
       const doc = visibleDoc(snap, id)
-      return doc === undefined ? null : { title: doc.title, href: null }
+      const href = workspacePath(snap.workspace.slug, ...pathOf({ kind: 'doc', id }))
+      return doc === undefined ? null : { title: doc.title, href }
     },
   }
 }

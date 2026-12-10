@@ -39,6 +39,7 @@ export type ActionId =
   | 'invites'
   | 'audit'
   | 'board'
+  | 'docs'
   | 'archive'
   | 'labels'
   | 'access'
@@ -104,8 +105,8 @@ function address(c: ActionContext, place: Place): string {
   return workspacePath(c.slug, ...pathOf(place))
 }
 
-/** The workspace's screens, which aren't a project's or a channel. */
-type Screen = Exclude<Place['kind'], 'project' | 'channel'>
+/** The workspace's screens, which aren't a project's, a channel or a page. */
+type Screen = Exclude<Place['kind'], 'project' | 'channel' | 'doc'>
 
 /** A screen of the workspace. The owner's and admins' are theirs only, as the screens are. */
 function goTo(id: ActionId, name: string, keys: string, kind: Screen, menu: MenuName = 'Go'): Action {
@@ -216,9 +217,10 @@ export const ACTIONS: readonly Action[] = [
   goTo('invites', 'Invites', 'g i', 'invites'),
   goTo('audit', 'Audit Log', 'g l', 'audit'),
   tab('board', 'Board', '1', 'board'),
-  tab('archive', 'Archive', '2', 'archive'),
-  tab('labels', 'Labels and Modules', '3', 'labels'),
-  tab('access', 'Members & Access', '4', 'access'),
+  tab('docs', 'Docs', '2', 'docs'),
+  tab('archive', 'Archive', '3', 'archive'),
+  tab('labels', 'Labels and Modules', '4', 'labels'),
+  tab('access', 'Members & Access', '5', 'access'),
   {
     id: 'pin',
     name: 'Pin or Unpin Work Item',

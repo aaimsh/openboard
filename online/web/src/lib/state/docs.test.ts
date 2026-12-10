@@ -314,6 +314,11 @@ describe('editing a page', () => {
     s.receive(frame('Live text'), ms(0))
     expect(s.liveText(doc, ms(10))?.content).toBe('Live text')
     expect(s.editor(doc, ms(10))).toBe(uid(OWNER))
+    expect(s.lease(doc, ms(10)), 'until when, for the page to count down').toEqual({
+      doc_id: doc,
+      user_id: uid(OWNER),
+      until: timeAt(ms(30_000)),
+    })
     expect(s.startEditing(doc, ms(10))).toBe(false)
     // Their lease ends: the saved text shows again.
     s.receive({ type: 'live', live: { kind: 'doc.lease', doc_id: doc, user_id: null, until: null } }, ms(20))
@@ -329,6 +334,7 @@ describe('editing a page', () => {
     expect(s.takeNotices()).toEqual([{ type: 'lease-ended', doc, mine: false }])
     expect(s.liveText(doc, ms(30_001))).toBeUndefined()
     expect(s.editor(doc, ms(30_001))).toBeNull()
+    expect(s.lease(doc, ms(30_001))).toBeNull()
   })
 
   it('this person’s lease runs out 30 s after their last frame', () => {
@@ -544,6 +550,7 @@ describe('pages on the web', () => {
     expect(s.editor(doc, ms(1))).toBe(uid(MEMBER))
     expect(typeof s.begin({ type: 'ArchiveDoc', id: uid(HANDBOOK) }, ms(1))).toBe('object')
     expect(s.editor(doc, ms(2)), 'the server lets an archived page go').toBeNull()
+    expect(s.lease(doc, ms(2))).toBeNull()
     expect(s.editor(uid(PLAN), ms(2)), 'nobody').toBeNull()
   })
 
@@ -797,6 +804,8 @@ describe('pages, closely', () => {
     s.receive(frame(doc, OWNER, 'draft', end), ms(0))
     expect(s.liveText(doc, ms(29_999))?.content).toBe('draft')
     expect(s.liveText(doc, ms(30_000))).toBeUndefined()
+    expect(s.lease(doc, ms(29_999))?.user_id).toBe(uid(OWNER))
+    expect(s.lease(doc, ms(30_000))).toBeNull()
     // A frame without its end lasts a lease's 30 s.
     s = live(MEMBER)
     s.receive(frame(doc, OWNER, 'draft', null), ms(0))

@@ -34,8 +34,14 @@ describe('what a person can see, for Markdown', () => {
   })
 
   it('shows the pages the reader can see', () => {
-    expect(readerOf(docsWorld(OWNER), ORIGIN).page(uid(SPEC))).toEqual({ title: 'Spec', href: null })
-    expect(readerOf(docsWorld(VIEWER), ORIGIN).page(uid(PLAN))).toEqual({ title: 'Launch plan', href: null })
+    expect(readerOf(docsWorld(OWNER), ORIGIN).page(uid(SPEC))).toEqual({ title: 'Spec', href: `/w/acme/d/${uid(SPEC)}` })
+    const plan = { title: 'Launch plan', href: `/w/acme/d/${uid(PLAN)}` }
+    expect(readerOf(docsWorld(VIEWER), ORIGIN).page(uid(PLAN))).toEqual(plan)
+    const renamed = docsWorld(VIEWER)
+    renamed.workspace.slug = 'acme-co'
+    expect(readerOf(renamed, ORIGIN).page(uid(PLAN))?.href, 'in the workspace as it is named now').toBe(
+      `/w/acme-co/d/${uid(PLAN)}`,
+    )
     expect(readerOf(docsWorld(GUEST), ORIGIN).page(uid(HANDBOOK)), 'guests don’t see workspace pages').toBeNull()
     expect(readerOf(docsWorld(VIEWER), ORIGIN).page(uid(SPEC))).toBeNull()
     // Pages held that the reader may not see (yet): a guest given a workspace page, someone deactivated.

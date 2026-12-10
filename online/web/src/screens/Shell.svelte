@@ -14,9 +14,10 @@
   import { closeItem, go } from '../lib/router.svelte'
   import { Session } from '../lib/session'
   import type { PaletteItem } from '../lib/palette'
-  import { setShellContext, type ChatContext } from '../lib/shell-context'
+  import { setShellContext, type ChatContext, type PagesContext } from '../lib/shell-context'
   import type { Call } from '../lib/state/calls'
   import { channelById, channelTitle } from '../lib/state/chat'
+  import { visibleDoc } from '../lib/state/docs'
   import type { Op } from '../lib/state/ops'
   import { taskRef } from '../lib/state/query'
   import { REFUSALS, Store, type Conn } from '../lib/state/store'
@@ -77,6 +78,7 @@
   const view = $derived(viewOf(path))
   const project = $derived(snap !== null && view.kind === 'project' ? findProject(snap, view.key) : undefined)
   const channel = $derived(snap !== null && view.kind === 'channel' ? channelById(snap, view.id) : undefined)
+  const page = $derived(snap !== null && view.kind === 'doc' ? visibleDoc(snap, view.id) : undefined)
   const today = $derived(localDate(now))
   const slug = $derived(workspace.slug)
   const live = $derived(conn === 'live')
@@ -252,11 +254,25 @@
     },
   }
 
-  setShellContext({ change, open, call, chat })
+  // Pages beside the snapshot, read from the store as chat is, at the time they are read.
+  const pages: PagesContext = {
+    lease: (doc) => {
+      void revision
+      return store.lease(doc, Date.now())
+    },
+    liveText: (doc) => {
+      void revision
+      return store.liveText(doc, Date.now())
+    },
+  }
+
+  setShellContext({ change, open, call, chat, pages })
 
   // A channel's page is its own chunk, with the Markdown renderer and the list that draws only the
   // messages in sight: most visits never open one.
   const channelScreen = new Lazy(() => import('./shell/Channel.svelte').then((m) => m.default))
+  // So is a page's screen, with the renderer too.
+  const pageScreen = new Lazy(() => import('./shell/Page.svelte').then((m) => m.default))
   // So are chat's dialogs.
   const chatDialogs = new Lazy(() => import('./overlays/chat-dialogs'))
 
@@ -449,7 +465,13 @@
       account: 'Account',
       'not-found': 'Not found',
     }
-    const tabs = { board: '', archive: 'Archive · ', labels: 'Labels and modules · ', access: 'Members & access · ' }
+    const tabs = {
+      board: '',
+      docs: 'Docs · ',
+      archive: 'Archive · ',
+      labels: 'Labels and modules · ',
+      access: 'Members & access · ',
+    }
     const place = (): string => {
       if (snap === null) return ''
       switch (view.kind) {
@@ -458,6 +480,8 @@
         case 'channel':
           if (channel === undefined) return titles['not-found']
           return channel.kind === 'dm' ? channelTitle(snap, channel) : `#${channel.name}`
+        case 'doc':
+          return page === undefined ? titles['not-found'] : page.title
         default:
           return titles[view.kind]
       }
@@ -521,6 +545,7 @@
   {view}
   project={project?.id ?? null}
   channel={channel?.id ?? null}
+  page={page?.id ?? null}
   online={chat.online}
   {now}
   inert={covered}
@@ -558,6 +583,15 @@
     {:else}
       {#key channel.id}
         <Channel {snap} {channel} {live} {covered} {now} onaction={act} />
+      {/key}
+    {/if}
+  {:else if view.kind === 'doc' && page !== undefined}
+    {@const Page = pageScreen.get()}
+    {#if Page === null}
+      <div class="body"><div class="pad"><p class="note">Loading…</p></div></div>
+    {:else}
+      {#key page.id}
+        <Page {snap} doc={page} {now} />
       {/key}
     {/if}
   {:else}
