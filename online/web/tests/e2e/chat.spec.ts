@@ -133,7 +133,7 @@ test('the sidebar lists channels and direct messages, with unread and @ counts a
   await expect(page.getByText('No messages yet.')).toBeVisible()
   await expect(page.getByRole('textbox', { name: 'Message Pip Presence' })).toHaveAttribute(
     'placeholder',
-    'Message Pip Presence · @ mentions people, work items and pages · Enter to send',
+    'Message Pip Presence · @ mentions people and work items · Enter to send',
   )
 
   // A private channel this person isn't in can't be opened by its address either.
@@ -230,7 +230,7 @@ test('a channel shows its messages with mentions as chips, what is new, and chan
   await expect(composer).toBeFocused()
   await expect(composer).toHaveAttribute(
     'placeholder',
-    'Message #page-checks · @ mentions people, work items and pages · Enter to send',
+    'Message #page-checks · @ mentions people and work items · Enter to send',
   )
   await composer.press('Enter')
   await composer.pressSequentially('line one')

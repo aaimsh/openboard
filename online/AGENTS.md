@@ -195,14 +195,16 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   ports must answer alike. `scripts/` compresses the build and checks its size budget. `tests/e2e/`
   the browser tests (Playwright), run against a real ob-server on a database of their own
   (`tests/e2e/server.mjs`); `speed.spec.ts` measures the plan's speed targets on the demo's
-  projects and a board of 1,000 work items, `arabic.spec.ts` every screen in Arabic,
-  `guest.spec.ts` M3's exit check: a guest's whole path, from invite to reset link, in two browsers,
-  `chat-session.spec.ts` people's chat sessions (`session.ts` and the store) run under Node against
-  the server, without a page, and `chat.spec.ts` the sidebar's channels and a channel's page,
-  including one of 230 messages scrolled both ways, what `@` suggests, who is typing, and editing
-  and deleting one's own messages; `chat-dialogs.spec.ts` New channel, New message, a private
-  channel's members and Edit channel; `chat-find.spec.ts` Cmd-K's channels, people and messages,
-  a work item's "Mentioned in", and `@` in its notes.
+  projects, a board of 1,000 work items and a channel of 10,000 messages, `arabic.spec.ts` every
+  screen in Arabic, chat's included, `guest.spec.ts` M3's exit check, a guest's whole path from
+  invite to reset link in two browsers, and M4's, a guest seeing and finding only their project's
+  channel and their own conversations, in the page and from the server, `chat-session.spec.ts`
+  people's chat sessions (`session.ts` and the store) run under Node against the server, without
+  a page, and `chat.spec.ts` the sidebar's channels and a channel's page, including one of 230
+  messages scrolled both ways, what `@` suggests, who is typing, and editing and deleting one's
+  own messages; `chat-dialogs.spec.ts` New channel, New message, a private channel's members and
+  Edit channel; `chat-find.spec.ts` Cmd-K's channels, people and messages, a work item's
+  "Mentioned in", and `@` in its notes.
 
 ## Build and check
 
@@ -248,10 +250,11 @@ and leaves it behind; `scripts/pg-dev.sh clean` drops them.
 - The web app stays small and fast: at most 100 KB of scripts and 25 KB of styles, compressed,
   and 50 KB of preloaded fonts on first load (`web/scripts/budget.mjs`); code for the editor and
   chat loads when first used. A change from someone else shows within 50 ms of reaching the page,
-  a board of 1,000 work items draws within 150 ms, and dragging on it misses no frame
-  (`web/tests/e2e/speed.spec.ts`). On long lists, work only on what is in sight: the browser skips
-  cards out of sight (`content-visibility`), a long lane draws in batches, a channel draws only the
-  messages in sight (virtua), and a change touches only the cards it changes.
+  a board of 1,000 work items draws within 150 ms, dragging on it misses no frame, and a channel
+  of 10,000 messages scrolls at the display's frame rate (`web/tests/e2e/speed.spec.ts`). On long
+  lists, work only on what is in sight: the browser skips cards out of sight
+  (`content-visibility`), a long lane draws in batches, a channel draws only the messages in sight
+  (virtua), and a change touches only the cards it changes.
 - No inline scripts and nothing from other sites: the Content-Security-Policy allows only the
   server's own files. Browsers sign in with an HttpOnly cookie, so the page never holds a token.
 - Pages and API answers come from the same address; the server refuses changes and live

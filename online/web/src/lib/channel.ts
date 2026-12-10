@@ -11,11 +11,12 @@ import type { Snapshot } from './types/Snapshot'
 /** How near the top of the list, in pixels, the page before it is asked for. */
 export const OLDER_WITHIN = 400
 
-/** The composer's placeholder, as the prototype words it. */
+/** The composer's placeholder, as the prototype words it, but naming only what `@` offers: pages
+ * join people and work items in W4, with the pages themselves (the prototype's "and pages"). */
 export function placeholder(snap: Snapshot, channel: ChannelRecord, canPost: boolean): string {
   if (!canPost) return 'Read-only'
   const to = channel.kind === 'dm' ? channelTitle(snap, channel) : `#${channel.name}`
-  return `Message ${to} · @ mentions people, work items and pages · Enter to send`
+  return `Message ${to} · @ mentions people and work items · Enter to send`
 }
 
 /** Where the New line goes: above the first message after `mark` by someone else (`firstNew`), but

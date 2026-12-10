@@ -1,13 +1,15 @@
 // The plan's speed targets (docs/web-plan.md): a change someone else makes shows within 50 ms of
-// reaching the browser, a board of 1,000 work items draws in under 150 ms, and dragging on it keeps
-// the display's frame rate. Measured on the demo's projects (the sample file, imported as the demo
-// does) and on a project of 1,000 work items made here. The numbers are attached to each test's
+// reaching the browser, a board of 1,000 work items draws in under 150 ms, dragging on it keeps
+// the display's frame rate, and so does a channel of 10,000 messages, scrolled through. Measured
+// on the demo's projects (the sample file, imported as the demo does), on a project of 1,000 work
+// items and on a channel of 10,000 messages made here. The numbers are attached to each test's
 // report; a build that misses a target fails.
 //
 // "On screen" is after the frame that shows the change is drawn: a task queued from that frame's
 // requestAnimationFrame runs once the frame's style, layout and paint are done.
 import { readFileSync } from 'node:fs'
 import { expect, test, type Browser, type Page, type PlaywrightWorkerArgs, type TestInfo } from '@playwright/test'
+import type { ChannelRecord } from '../../src/lib/types/ChannelRecord.ts'
 import type { PersonRecord } from '../../src/lib/types/PersonRecord.ts'
 import type { ProjectBundle } from '../../src/lib/types/ProjectBundle.ts'
 import type { ProjectRecord } from '../../src/lib/types/ProjectRecord.ts'
@@ -27,6 +29,7 @@ test.beforeAll(async ({ browser }) => {
 const CHANGE_MS = 50
 const DRAW_MS = 150
 const LARGE = 1000
+const MESSAGES = 10_000
 
 type Export = Record<string, unknown> & { pins: unknown[]; history: unknown[] }
 
@@ -443,5 +446,156 @@ test('dragging a card across a board of 1,000 work items keeps the display’s f
   )
   for (const { gaps } of drags) expect(gaps.length, 'frames drawn during a drag').toBeGreaterThan(100)
   expect(drags.at(-1)!.late, 'frames that came late in every drag').toEqual([])
+  expect(problems).toEqual([])
+})
+
+/** What a busy channel's people say: mostly a line, some a paragraph, a list or code, some in
+ * Arabic, some mentioning someone and a work item, so rows differ in height as a team's do. */
+function said(n: number, team: { id: string; name: string }[]): string {
+  const verb = VERBS[n % VERBS.length]!
+  const thing = THINGS[(n * 7) % THINGS.length]!
+  if (n % 23 === 0) return `Steps for ${thing}:\n\n1. ${verb} it\n2. Check it on a phone\n3. Ask for a review`
+  if (n % 19 === 0) return 'Run this first:\n\n```\nnpm run build && npm test\n```'
+  if (n % 11 === 0) return `${ARABIC[n % ARABIC.length]}: ${verb.toLowerCase()} ${thing} قبل الخميس`
+  if (n % 7 === 0) {
+    const who = team[n % team.length]!
+    return `@[${who.name}](user:${who.id}) can you ${verb.toLowerCase()} ${thing}? See @BIG-${(n % LARGE) + 1}.`
+  }
+  if (n % 5 === 0) {
+    const more = 'It touches more than it looks: the copy, the layout on narrow screens, the way errors read. '
+    return `${verb} ${thing} once the **release** is out. ${more.repeat(1 + (n % 3)).trim()}`
+  }
+  return `${verb} ${thing} (${n})`
+}
+
+let busy: Promise<ChannelRecord> | null = null
+
+/** A public channel of 10,000 messages, made once for these tests: the owner and three others
+ * taking turns, posted through the API a few at a time. */
+function busyChannel(o: Owner, playwright: PlaywrightWorkerArgs['playwright'], baseURL: string) {
+  busy ??= (async () => {
+    await made(o, playwright, baseURL)
+    const members = await call<PersonRecord[]>(o, 'GET', `/workspaces/${o.ws}/members`)
+    const team = members.filter((m) => ['Sam Speed', 'Rana Rapid', 'Kofi Quick', OWNER.name].includes(m.name))
+    const apis = new Map<string, Owner>()
+    for (const who of team) {
+      apis.set(who.id, who.email === OWNER.email ? o : await apiOf(playwright, baseURL, who.email))
+    }
+    const c = await call<ChannelRecord>(o, 'POST', `/workspaces/${o.ws}/channels`, {
+      kind: 'public',
+      name: 'busy',
+      topic: 'Ten thousand messages',
+    })
+    const all = Array.from({ length: MESSAGES }, (_, n) => n + 1)
+    await inTurn(all, 16, (n) =>
+      call(apis.get(team[Math.floor(n / 3) % team.length]!.id)!, 'POST', `/channels/${c.id}/messages`, {
+        body: said(n, team),
+      }),
+    )
+    return c
+  })()
+  return busy
+}
+
+test('a channel of 10,000 messages keeps the display’s frame rate, scrolled through', async ({
+  browser,
+  playwright,
+  baseURL,
+}, info) => {
+  test.setTimeout(600_000)
+  const o = await owner(playwright, baseURL!)
+  const began = Date.now()
+  const busy = await busyChannel(o, playwright, baseURL!)
+  note(info, `Posting ${MESSAGES} messages through the API: ${((Date.now() - began) / 1000).toFixed(1)} s`)
+  const { page, problems } = await live(browser)
+  await expect(connection(page)).toContainText('Connected')
+  const list = page.getByRole('region', { name: 'Messages' })
+
+  // As information: opened from Home, as people do, from the click to its newest messages drawn,
+  // the server's answer included (the first time, chat's code too).
+  const opened: number[] = []
+  for (let n = 0; n < 4; n++) {
+    await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Home', exact: true }).click()
+    await expect(greeting(page)).toBeVisible()
+    opened.push(
+      await page.evaluate(async (id) => {
+        const frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)))
+        const start = performance.now()
+        document.querySelector<HTMLAnchorElement>(`nav a[href="/w/acme/c/${id}"]`)!.click()
+        do await frame()
+        while (document.querySelectorAll('.msgs .msg').length === 0)
+        return performance.now() - start
+      }, busy.id),
+    )
+  }
+  report(info, `A channel of ${MESSAGES} messages, from the click on it to its newest drawn`, opened)
+
+  // Scrolled up to its start, the pages before coming in as the top comes near (50 messages each,
+  // so 199 of them): no frame meanwhile is a long one (50 ms, as browsers count them).
+  const loading = await list.evaluate(async (e) => {
+    const times: number[] = []
+    const frame = () => new Promise<void>((done) => requestAnimationFrame((t) => done(void times.push(t))))
+    const start = performance.now()
+    while (e.querySelector('.top .faint') === null) {
+      e.scrollTop = 0
+      await frame()
+    }
+    const gaps = times.slice(1).map((t, i) => t - times[i]!)
+    return { ms: performance.now() - start, gaps, height: e.scrollHeight }
+  })
+  const longest = Math.max(...loading.gaps)
+  note(
+    info,
+    `Scrolled up through ${MESSAGES} messages, a page at a time: ${(loading.ms / 1000).toFixed(1)} s, ` +
+      `${loading.gaps.length} frames, the longest ${longest.toFixed(1)} ms`,
+  )
+  await expect(page.getByText('This is the start of #busy.')).toBeVisible()
+  expect(loading.height, 'every message in the list').toBeGreaterThan(MESSAGES * 30)
+  expect(longest, 'the longest frame while pages came in').toBeLessThan(50)
+
+  /** From its start to near its end, `step` px a frame, and from its end back up as far: how far
+   * apart the frames came, and the most messages in the page meanwhile. */
+  const through = (step: number) =>
+    list.evaluate(async (e, step) => {
+      const gaps: number[] = []
+      let most = 0
+      const frame = () => new Promise<number>((done) => requestAnimationFrame(done))
+      for (const way of [1, -1]) {
+        e.scrollTop = way === 1 ? 0 : e.scrollHeight
+        await new Promise((done) => setTimeout(done, 300))
+        let last = await frame()
+        for (let i = 0; i < 400; i++) {
+          e.scrollTop += way * step
+          const t = await frame()
+          gaps.push(t - last)
+          last = t
+          most = Math.max(most, e.querySelectorAll('.msg').length)
+        }
+      }
+      const interval = [...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 2)]!
+      return { gaps, interval, late: gaps.filter((g) => g > interval * 1.5), most }
+    }, step)
+
+  // As fast as a wheel or a trackpad flings it, and as a scroll bar dragged, which skips over
+  // messages never drawn. The machine running the tests can show a frame late on its own (see the
+  // drag above), so a pass with a late frame is done again, up to three times.
+  for (const step of [240, 1200]) {
+    const passes = [await through(step)]
+    while (passes.length < 3 && passes.at(-1)!.late.length > 0) passes.push(await through(step))
+    note(
+      info,
+      `Scrolling ${step} px a frame: ` +
+        passes
+          .map(
+            ({ gaps, interval, late, most }) =>
+              `${gaps.length} frames, ${interval.toFixed(1)} ms apart, ${late.length} late` +
+              (late.length > 0 ? ` (${late.map((g) => g.toFixed(1)).join(', ')} ms)` : '') +
+              `, at most ${most} messages in the page`,
+          )
+          .join('; then '),
+    )
+    expect(passes.at(-1)!.late, `frames that came late in every pass, ${step} px a frame`).toEqual([])
+    for (const { most } of passes) expect(most, 'messages in the page: only those in sight').toBeLessThan(40)
+  }
   expect(problems).toEqual([])
 })

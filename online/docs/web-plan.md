@@ -1,8 +1,8 @@
 # OpenBoard Online on the web: stack and plan
 
-Date: 2026-12-08. Status: W0, W1 and W2 are done (`docs/w0-report.md`, `docs/w1-report.md`,
-`docs/w2-report.md`), built with Svelte 5 as proposed below; you confirmed the stack on 2026-12-10.
-W3 is next.
+Date: 2026-12-08. Status: W0 to W3 are done (`docs/w0-report.md`, `docs/w1-report.md`,
+`docs/w2-report.md`, `docs/w3-report.md`), built with Svelte 5 as proposed below; you confirmed the
+stack on 2026-12-10. W4 is next.
 
 You asked to drop the desktop app and make a web version, with performance first and the stack
 chosen on merit. The server, its rules and its tests stay; the app becomes a web page that the

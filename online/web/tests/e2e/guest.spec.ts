@@ -3,14 +3,22 @@
 // from the server; the owner gives them a work item, adds them to a second project and removes them
 // again, deactivates them, which signs them out at once, and gives them a reset link to come back
 // with a new password.
+//
+// M4's exit check: a guest can't see or find other channels. Their page shows and finds only their
+// project's channel, offers no new channel, and opens no other by link; nothing said, typed or
+// done elsewhere reaches it live; and the server answers them as if the rest weren't there.
 import { expect, test, type Page } from '@playwright/test'
+import type { ChannelRecord } from '../../src/lib/types/ChannelRecord.ts'
+import type { MessageRecord } from '../../src/lib/types/MessageRecord.ts'
 import type { PersonRecord } from '../../src/lib/types/PersonRecord.ts'
 import type { ProjectRecord } from '../../src/lib/types/ProjectRecord.ts'
+import type { Snapshot } from '../../src/lib/types/Snapshot.ts'
+import { isolated } from '../../src/lib/state/text.ts'
 import type { TaskRecord } from '../../src/lib/types/TaskRecord.ts'
 import { call, owner } from './owner.ts'
 import { OWNER, PASSWORD, WORKSPACE } from './people.ts'
 import { lanes, project, task } from './projects.ts'
-import { connection, greeting, signedIn, signIn } from './team.ts'
+import { connection, greeting, join, signedIn, signIn } from './team.ts'
 import { watch } from './watch.ts'
 
 const SIGNED_OUT =
@@ -174,4 +182,165 @@ test('a guest invited to one project works in it, is added elsewhere and removed
   await expect(shown(gus)).toHaveText(['Guest garden'])
   expect(problems).toEqual([])
   expect(theirs).toEqual([])
+})
+
+/** What the server answers this browser's own sign-in (its cookie): the status, and the data. */
+async function asked<T = unknown>(page: Page, method: string, path: string, data?: object) {
+  const r = await page.request.fetch(`/api/v1${path}`, { method, data })
+  return { status: r.status(), data: (r.ok() && r.status() !== 204 ? await r.json() : null) as T | null }
+}
+
+test('a guest sees and finds only their project’s channel and their own conversations, in the page and from the server', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  const maya = (await call<{ user: PersonRecord }>(o, 'GET', '/me')).user
+  // Private, so the guest sees only the owner, admins and the people on it.
+  const home = await project(o, 'Guest chat home', 'GCHM', 'private')
+  const away = await project(o, 'Guest chat away', 'GCAW', 'private')
+  const item = await task(o, home, { title: 'Trim the hedge' })
+  const moe = await join(o, playwright, baseURL!, { name: 'Moe Lobbyist', email: 'moe.lobbyist@example.com' })
+  const ines = await join(o, playwright, baseURL!, {
+    name: 'Ines Insider',
+    email: 'ines.insider@example.com',
+    role: 'guest',
+    projects: [{ project_id: home.id, role: 'editor' }],
+  })
+  const lobby = await call<ChannelRecord>(moe, 'POST', `/workspaces/${o.ws}/channels`, {
+    kind: 'public',
+    name: 'guest-lobby',
+  })
+  const leads = await call<ChannelRecord>(moe, 'POST', `/workspaces/${o.ws}/channels`, {
+    kind: 'private',
+    name: 'guest-leads',
+    members: [maya.id],
+  })
+  const theirs = await call<ChannelRecord>(moe, 'POST', `/workspaces/${o.ws}/dms`, { user_id: maya.id })
+  const snap = await call<Snapshot>(o, 'GET', `/workspaces/${o.ws}/snapshot`)
+  const channelOf = (p: { id: string }) => Object.values(snap.channels).find((c) => c.project_id === p.id)!
+  const [own, other] = [channelOf(home), channelOf(away)]
+  const unseen = [lobby, leads, theirs, other]
+  const post = (c: { id: string }, body: string) =>
+    call<MessageRecord>(o, 'POST', `/channels/${c.id}/messages`, { body })
+  for (const c of unseen) await post(c, 'The zebrafinch budget, for @GCHM-1')
+  await post(own, 'The zebrafinch on Monday, for @GCHM-1')
+
+  const page = await (await browser.newContext()).newPage()
+  const problems = await watch(page)
+  const frames: string[] = []
+  page.on('websocket', (ws) => ws.on('framereceived', (f) => frames.push(String(f.payload))))
+  const requests: string[] = []
+  page.on('request', (r) => {
+    const { pathname } = new URL(r.url())
+    if (pathname.startsWith('/api/')) requests.push(`${r.method()} ${pathname}`)
+  })
+  await page.goto('/')
+  await signIn(page, ines.email)
+  await expect(connection(page)).toContainText('Connected · guest')
+
+  // Their project's channel, and nothing else; they can message someone, but make no channel.
+  const channels = side(page).getByRole('list', { name: 'Channels' }).getByRole('link')
+  await expect(channels).toHaveCount(1)
+  await expect(channels).toHaveAccessibleName(/^gchm\b/)
+  await expect(side(page).getByText('None yet.')).toBeVisible()
+  await expect(side(page).getByRole('button', { name: 'New channel' })).toHaveCount(0)
+  await expect(side(page).getByRole('button', { name: 'New message' })).toBeVisible()
+  await page.keyboard.press('n')
+  await page.keyboard.press('c')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  // Cmd-K finds no other channel, no one they can't see, and only the message they can.
+  const k = page.getByRole('dialog', { name: 'Search' })
+  const group = (name: string) =>
+    k.getByRole('listbox', { name: 'Results' }).getByRole('group', { name, exact: true }).getByRole('option')
+  const field = k.getByRole('combobox', { name: 'Search' })
+  await page.keyboard.press('ControlOrMeta+k')
+  for (const q of ['guest-', 'lobby', 'leads', 'gcaw']) {
+    await field.fill(q)
+    await expect(group('Channels')).toHaveCount(0)
+  }
+  await field.fill('gchm')
+  await expect(group('Channels')).toHaveAccessibleName('#gchm')
+  await field.fill('Moe')
+  await expect(group('People')).toHaveCount(0)
+  await field.fill('New Channel')
+  await expect(k.getByText('Nothing you can see matches.')).toBeVisible()
+  await field.fill('zebrafinch')
+  await expect(group('Messages')).toHaveAccessibleName(
+    '#gchm · Maya Chen: The zebrafinch on Monday, for \u2068@GCHM-1\u2069',
+  )
+  await page.keyboard.press('Escape')
+  // Nor anyone to message they can't see.
+  await side(page).getByRole('button', { name: 'New message' }).click()
+  const whom = page.getByRole('dialog', { name: 'New message' }).getByRole('list', { name: 'People' })
+  await expect(whom.getByRole('button', { name: /Maya Chen/ })).toBeVisible()
+  await expect(whom.getByRole('button', { name: /Moe Lobbyist/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  // A link to another channel is Not found, as one that doesn't exist, and nothing is asked for it.
+  for (const c of unseen) {
+    await page.goto(`/w/acme/c/${c.id}`)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Not found')
+    await expect(connection(page)).toContainText('Connected')
+  }
+  expect(requests.filter((r) => unseen.some((c) => r.includes(c.id)))).toEqual([])
+
+  // Live: someone they can't see comes online and types elsewhere, and things are said everywhere;
+  // what reaches them is what is said and typed in their channel.
+  const said = (text: string) => page.locator('.msg').filter({ hasText: text })
+  await page.goto(`/w/acme/c/${own.id}`)
+  await expect(said('The zebrafinch on Monday, for')).toBeVisible()
+  // (What it asks for its own channel is seen here: so the check above would have seen the others.)
+  expect(requests).toContain(`GET /api/v1/channels/${own.id}/messages`)
+  const moes = await signedIn(browser, moe.email)
+  await moes.goto(`/w/acme/c/${lobby.id}`)
+  await moes.getByRole('textbox', { name: 'Message #guest-lobby' }).pressSequentially('zebrafinch typing')
+  const mayas = await signedIn(browser, OWNER.email)
+  await mayas.goto(`/w/acme/c/${own.id}`)
+  await mayas.getByRole('textbox', { name: 'Message #gchm' }).pressSequentially('hello')
+  await expect(page.locator('.typing')).toHaveText(`${isolated('Maya Chen')} is typing…`)
+  await call(moe, 'POST', `/channels/${lobby.id}/messages`, { body: 'zebrafinch live' })
+  for (const c of [leads, theirs, other]) await post(c, 'zebrafinch live too')
+  await post(own, 'The zebrafinch is here')
+  await expect(said('The zebrafinch is here')).toBeVisible()
+  const leaked = frames.filter(
+    (f) => [...unseen, moe].some((x) => f.includes(x.id)) || (f.includes('zebrafinch') && !f.includes(own.id)),
+  )
+  expect(leaked).toEqual([])
+  expect(frames.filter((f) => f.includes('The zebrafinch is here'))).toHaveLength(1)
+
+  // The server: the snapshot has their channel alone; the others can't be opened, read, posted in
+  // or joined; search finds only what they can see; no direct message with someone they can't see.
+  const theirSnap = await asked<Snapshot>(page, 'GET', `/workspaces/${o.ws}/snapshot`)
+  expect(Object.keys(theirSnap.data!.channels)).toEqual([own.id])
+  expect(Object.keys(theirSnap.data!.people)).not.toContain(moe.id)
+  const listed = await asked<ChannelRecord[]>(page, 'GET', `/workspaces/${o.ws}/channels`)
+  expect(listed.data!.map((c) => c.id)).toEqual([own.id])
+  for (const c of unseen) {
+    for (const path of [`/channels/${c.id}`, `/channels/${c.id}/messages`, `/channels/${c.id}/members`]) {
+      expect((await asked(page, 'GET', path)).status, path).toBe(404)
+    }
+    expect((await asked(page, 'POST', `/channels/${c.id}/messages`, { body: 'hi' })).status).toBe(404)
+    expect((await asked(page, 'PUT', `/channels/${c.id}/members/${ines.id}`, {})).status).toBe(404)
+  }
+  const found = await asked<{ messages: MessageRecord[] }>(page, 'GET', `/workspaces/${o.ws}/search?q=zebrafinch`)
+  expect(found.data!.messages.map((m) => m.body)).toEqual([
+    'The zebrafinch is here',
+    'The zebrafinch on Monday, for @GCHM-1',
+  ])
+  expect((await asked(page, 'POST', `/workspaces/${o.ws}/dms`, { user_id: moe.id })).status).toBe(404)
+  const mentions = await asked<MessageRecord[]>(page, 'GET', `/tasks/${item.id}/mentions`)
+  expect(mentions.data!.map((m) => m.channel_id)).toEqual([own.id])
+
+  // And a work item they can see lists the mention in their channel alone.
+  await page.goto('/w/acme/p/GCHM?item=GCHM-1')
+  const sheet = page.getByRole('dialog', { name: 'GCHM-1 Trim the hedge' })
+  await expect(sheet.getByRole('heading', { name: 'Mentioned in 1' })).toBeVisible()
+  await expect(sheet.getByRole('list', { name: /^Mentioned in/ }).getByRole('link')).toHaveAccessibleName(
+    /^#gchm Maya Chen · /,
+  )
+  await expect(sheet.getByText('Only places you can see are listed.')).toBeVisible()
+  expect(problems).toEqual([])
 })

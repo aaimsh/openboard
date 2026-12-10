@@ -5,6 +5,7 @@
 // typed line up on the side they start from. The browser shapes the letters and places the
 // harakat itself, in the app's own font.
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import type { ChannelRecord } from '../../src/lib/types/ChannelRecord.ts'
 import type { PersonRecord } from '../../src/lib/types/PersonRecord.ts'
 import { call, owner } from './owner.ts'
 import { OWNER, PASSWORD, WORKSPACE } from './people.ts'
@@ -24,6 +25,8 @@ const GARDEN = 'حديقة المجتمع'
 const SALMA = 'سلمى الحربي'
 const LAYLA = 'ليلى القحطاني'
 const HIND = 'هند العلي'
+const REEM = 'ريم الشمري'
+const KHALID = 'خالد الزهراني'
 /** Around a name in a sentence (FSI, PDI), so the words after it keep their place. */
 const FSI = '\u2068'
 const PDI = '\u2069'
@@ -523,6 +526,162 @@ test('Members, Invites, the invite and reset dialogs, Members & access, the audi
   const field = page.getByLabel('Name', { exact: true })
   await expect(field).toHaveValue(SALMA)
   expect(await typedDirection(field)).toBe('rtl start')
+  expect(problems).toEqual([])
+})
+
+test('chat with Arabic names, channels and messages: the sidebar, a channel, who is typing, @, the dialogs, Cmd-K and Mentioned in', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  test.slow()
+  const o = await owner(playwright, baseURL!)
+  const reem = await join(o, playwright, baseURL!, { name: REEM, email: 'reem.chat@example.com' })
+  const khalid = await join(o, playwright, baseURL!, { name: KHALID, email: 'khalid.chat@example.com' })
+  const tom = await join(o, playwright, baseURL!, { name: 'Tom Plainword', email: 'tom.chat@example.com' })
+  const p = await project(o, 'مشروع الحوار', 'RTLC')
+  await task(o, p, { title: 'مراجعة الألوان' })
+  const channel = (who: typeof o, body: object) =>
+    call<ChannelRecord>(who, 'POST', `/workspaces/${o.ws}/channels`, body)
+  const team = await channel(khalid, { kind: 'public', name: 'فريق التصميم', topic: 'نقاش التصميم والألوان' })
+  const english = await channel(tom, { kind: 'public', name: 'rtl-chat-english' })
+  await channel(reem, { kind: 'private', name: 'خاص', members: [khalid.id, tom.id] })
+  for (const who of [khalid, tom]) await call(who, 'POST', `/workspaces/${o.ws}/dms`, { user_id: reem.id })
+  const post = (who: typeof o, c: ChannelRecord, body: string) =>
+    call(who, 'POST', `/channels/${c.id}/messages`, { body })
+  await post(khalid, team, 'أهلاً بالجميع، هذا نقاش التصميم')
+  await post(tom, team, ENGLISH)
+  await post(khalid, team, 'راجع @RTLC-1 اليوم')
+  await post(tom, team, `Thanks @[${REEM}](user:${reem.id}) for the review`)
+  await post(tom, english, 'See @RTLC-1 too')
+  const page = await signedIn(browser, 'reem.chat@example.com')
+  const problems = await watch(page)
+
+  // The sidebar: Arabic channels and people start where English ones do.
+  const channels = sidebar(page).getByRole('list', { name: 'Channels' })
+  const channelRow = (name: string) => channels.getByRole('link', { name: new RegExp(`^(Private )?${name}( |$)`) })
+  const arabicChannel = await linesUp(channelRow('فريق-التصميم').locator('.t'))
+  oneColumn(arabicChannel.text.left, (await fromTheLeft(channelRow('rtl-chat-english').locator('.t'))).text.left)
+  oneColumn((await linesUp(channelRow('خاص').locator('.t'))).text.left, arabicChannel.text.left)
+  const dms = sidebar(page).getByRole('list', { name: 'Direct messages' })
+  const dmName = (name: string) => dms.getByRole('link', { name: new RegExp(name) }).locator('.t')
+  oneColumn((await linesUp(dmName(KHALID))).text.left, (await fromTheLeft(dmName('Tom Plainword'))).text.left)
+
+  // A channel: its name and topic read right to left; Arabic messages from the right, English ones
+  // from the left; a work item or a person mentioned keeps its place in the sentence; the authors
+  // start in one column.
+  await channelRow('فريق-التصميم').click()
+  const head = page.getByRole('main').locator('.head')
+  await linesUp(head.getByRole('heading', { level: 1 }))
+  await linesUp(head.locator('.muted'))
+  const said = (text: string) => page.locator('.msg').filter({ hasText: text })
+  await fromTheRight(said('أهلاً بالجميع').locator('.md p'))
+  await fromTheLeft(said(ENGLISH).locator('.md p'))
+  await fromTheRight(said('اليوم').locator('.md p'))
+  await leftToRight(said('اليوم').locator('.md p'), ['اليوم', 'الألوان', 'مراجعة', 'RTLC', 'راجع'])
+  await fromTheLeft(said('Thanks').locator('.md p'))
+  await leftToRight(said('Thanks').locator('.md p'), ['Thanks', 'الشمري', 'ريم', 'for'])
+  oneColumn(
+    (await linesUp(said('أهلاً بالجميع').locator('.who'))).text.left,
+    (await fromTheLeft(said(ENGLISH).locator('.who'))).text.left,
+  )
+
+  // Who is typing: the name in its own direction, the words after it after it.
+  const khalids = await signedIn(browser, 'khalid.chat@example.com')
+  await khalids.goto(`/w/acme/c/${team.id}`)
+  await khalids.getByRole('textbox', { name: 'Message #فريق-التصميم' }).pressSequentially('سأكتب')
+  await expect(page.locator('.typing')).toContainText('is typing…')
+  await leftToRight(page.locator('.typing'), ['الزهراني', 'خالد', 'is', 'typing'])
+
+  // The composer writes right to left once Arabic is typed; @ suggests Arabic and English names
+  // from one column.
+  const composer = page.getByRole('textbox', { name: 'Message #فريق-التصميم' })
+  await composer.pressSequentially('نص عربي')
+  expect(await typedDirection(composer)).toBe('rtl start')
+  await composer.fill('')
+  await composer.pressSequentially('@خال')
+  const mentions = page.getByRole('listbox', { name: 'Mentions' })
+  const suggested = await linesUp(mentions.getByRole('option', { name: KHALID }).locator('.t'))
+  await composer.fill('')
+  await composer.pressSequentially('@Tom')
+  const tomSuggested = await fromTheLeft(mentions.getByRole('option', { name: 'Tom Plainword' }).locator('.t'))
+  oneColumn(suggested.text.left, tomSuggested.text.left)
+  await composer.fill('')
+
+  // The dialogs: people from one column; names and topics typed right to left.
+  await sidebar(page).getByRole('button', { name: 'New message' }).click()
+  const whom = page.getByRole('dialog', { name: 'New message' }).getByRole('list', { name: 'People' })
+  const person = (list: Locator, name: string) => list.getByRole('button', { name: new RegExp(name) }).locator('.t')
+  const arabicName = await linesUp(person(whom, KHALID))
+  oneColumn(arabicName.text.left, (await fromTheLeft(person(whom, 'Tom Plainword'))).text.left)
+  await page.keyboard.press('Escape')
+  await sidebar(page).getByRole('button', { name: 'New channel' }).click()
+  const made = page.getByRole('dialog', { name: 'New channel' })
+  await made.getByLabel('Name', { exact: true }).pressSequentially('قناة جديدة')
+  expect(await typedDirection(made.getByLabel('Name', { exact: true }))).toBe('rtl start')
+  await made.getByLabel('Topic', { exact: true }).pressSequentially('عن الألوان')
+  expect(await typedDirection(made.getByLabel('Topic', { exact: true }))).toBe('rtl start')
+  await made.getByText('Private: only people you add').click()
+  const chosen = made.getByRole('list', { name: 'Members (private only)' })
+  const box = (name: string) => chosen.getByRole('listitem').filter({ hasText: name }).locator('.t')
+  oneColumn((await linesUp(box(KHALID))).text.left, (await fromTheLeft(box('Tom Plainword'))).text.left)
+  await page.keyboard.press('Escape')
+  await channelRow('خاص').click()
+  await page.getByRole('button', { name: '3 members' }).click()
+  const inside = page.getByRole('dialog', { name: /Members/ }).getByRole('list', { name: 'Members' })
+  const member = (name: string) => inside.getByRole('listitem').filter({ hasText: name }).locator('.t')
+  oneColumn((await linesUp(member(KHALID))).text.left, (await fromTheLeft(member('Tom Plainword'))).text.left)
+  await page.keyboard.press('Escape')
+  await page.getByRole('main').locator('.head').getByRole('button', { name: 'Edit' }).click()
+  const edit = page.getByRole('dialog', { name: /Edit/ })
+  await expect(edit.getByLabel('Name', { exact: true })).toHaveValue('خاص')
+  expect(await typedDirection(edit.getByLabel('Name', { exact: true }))).toBe('rtl start')
+  await page.keyboard.press('Escape')
+
+  // Cmd-K: an Arabic channel and people as in the sidebar (the channel's # before its name, so on
+  // its right); a message found keeps its parts in order, each in its own direction.
+  await page.keyboard.press('ControlOrMeta+k')
+  const k = page.getByRole('dialog', { name: 'Search' })
+  const field = k.getByRole('combobox', { name: 'Search' })
+  const found = (group: string) =>
+    k.getByRole('listbox', { name: 'Results' }).getByRole('group', { name: group, exact: true }).getByRole('option')
+  await field.fill('فريق')
+  await expect(found('Channels').first()).toHaveAccessibleName('#فريق-التصميم')
+  await linesUp(found('Channels').first().locator('.t'))
+  await leftToRight(found('Channels').first().locator('.t'), ['التصميم', 'فريق', '#'])
+  await field.fill('الزهراني')
+  const kPerson = await linesUp(found('People').first().locator('.t'))
+  await field.fill('Plainword')
+  oneColumn(kPerson.text.left, (await fromTheLeft(found('People').first().locator('.t'))).text.left)
+  await field.fill('اليوم')
+  await expect(found('Messages')).toHaveCount(1)
+  await leftToRight(found('Messages').locator('.t'), [
+    'التصميم',
+    'فريق',
+    '·',
+    'الزهراني',
+    'خالد',
+    ':',
+    'اليوم',
+    '@',
+    'RTLC',
+    'راجع',
+  ])
+  await page.keyboard.press('Escape')
+
+  // A work item's Mentioned in: where it was said, from one column whatever the language; who said
+  // it before when.
+  await page.goto('/w/acme/p/RTLC?item=RTLC-1')
+  const sheet = page.getByRole('dialog', { name: 'RTLC-1 مراجعة الألوان' })
+  const mentioned = sheet.getByRole('list', { name: /^Mentioned in/ }).getByRole('listitem')
+  await expect(mentioned).toHaveCount(2)
+  const place = (name: string) => mentioned.filter({ hasText: name }).locator('.t')
+  const arabicPlace = await linesUp(place('فريق-التصميم'))
+  // The English one reads left to right from the column's start, where its # is.
+  const englishPlace = await drawn(place('rtl-chat-english'))
+  expect(englishPlace.direction).toBe('ltr')
+  oneColumn(arabicPlace.text.left, englishPlace.box.left)
+  await leftToRight(mentioned.filter({ hasText: 'فريق-التصميم' }).locator('.cnt'), ['الزهراني', 'خالد', '·'])
   expect(problems).toEqual([])
 })
 

@@ -408,7 +408,7 @@
             <li>
               <a class="li" href={channelHref(channel.id)}>
                 <Icon name="msg" />
-                <span class="t" dir="auto">{channelPlace(snap, channel)}</span>
+                <span class="t line" dir="auto">{channelPlace(snap, channel)}</span>
                 <span class="cnt"
                   ><bdi>{author?.name ?? 'Someone'}</bdi> ·
                   <time datetime={m.created_at} title={fullTime(m.created_at)}>{ago(m.created_at, now)}</time></span
@@ -421,7 +421,7 @@
             <li>
               <a class="li" href={itemHref(other)}>
                 <Icon name="task" />
-                <span class="t" dir="auto">{other} {t.title}</span>
+                <span class="t line" dir="auto">{other} {t.title}</span>
               </a>
             </li>
           {/each}
