@@ -46,15 +46,19 @@ ul.plain{list-style:none;margin:0;padding:0}
 .it{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;text-align:start;padding:4px 8px;border-radius:6px;min-height:28px}
 .it:hover{background:var(--hover)}.it.on{background:var(--sel);color:var(--acc-ink);font-weight:500}
 .it .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.it.gone{opacity:.6}.it .lock{display:flex}.nav>.note{padding:0 8px}
+.it.gone{opacity:.6}.it .lock,.it .mark{display:flex}.nav>.note{padding:0 8px}
+.it.unread .t{font-weight:700}
+.badge{background:var(--acc);color:#fff;font-size:11px;font-weight:600;border-radius:9px;padding:0 6px;line-height:17px}
+.badge.m{background:var(--red)}
 .cnt{font-size:11px;color:var(--faint)}.cnt.late{color:var(--red)}
 .dot{width:8px;height:8px;border-radius:50%;flex:none}
 .pres{width:8px;height:8px;border-radius:50%;border:1.5px solid var(--faint);flex:none}.pres.on{background:var(--ok);border-color:var(--ok)}
-.me{border-top:1px solid var(--line);padding:8px 10px;display:flex;align-items:center;gap:8px}
-.me .t{flex:1;line-height:1.2}.me small{color:var(--mute);display:block;font-size:11px}
-.me small .pres{display:inline-block;width:7px;height:7px}
+/* Not the prototype's: .side>.me, so a mention of the reader (.mention.me) doesn't take the footer's look. */
+.side>.me{border-top:1px solid var(--line);padding:8px 10px;display:flex;align-items:center;gap:8px}
+.side>.me .t{flex:1;line-height:1.2}.side>.me small{color:var(--mute);display:block;font-size:11px}
+.side>.me small .pres{display:inline-block;width:7px;height:7px}
 /* Not the prototype's: Account, open, shows as the sidebar's rows do. */
-.me a.x[aria-current=page]{background:var(--sel);color:var(--acc-ink)}
+.side>.me a.x[aria-current=page]{background:var(--sel);color:var(--acc-ink)}
 .av{width:22px;height:22px;border-radius:50%;display:inline-grid;place-items:center;color:#fff;font-size:10px;font-weight:700;flex:none}
 .av.l{width:30px;height:30px;font-size:12px}.av.off{filter:grayscale(1);opacity:.5}
 .glyph{border-radius:5px;flex:none;display:inline-grid;place-items:center;font-weight:700;color:#fff}
@@ -226,6 +230,13 @@ textarea.in{resize:vertical;min-height:80px;line-height:1.6;unicode-bidi:plainte
 .md th,.md td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:start}
 .md th{font-size:12px;color:var(--mute);font-weight:600}
 .md hr{border:0;border-top:1px solid var(--line)}
+/* Mentions, in notes and messages: people, and chips of work items and pages. */
+.mention{background:var(--sel);color:var(--acc-ink);border-radius:4px;padding:0 3px;font-weight:600}
+.mention.me{background:#ffe8cc;color:#a33f00}
+.mention.obj{display:inline-flex;align-items:center;gap:4px;text-decoration:none;font-weight:500;padding:0 5px;vertical-align:baseline;max-width:100%}
+.mention.obj .kind{width:14px;height:14px}.mention.obj svg.i{width:13px;height:13px}
+.mention.obj .mono{font-size:11px}
+.mention.hid{background:var(--side);color:var(--mute);font-weight:500}
 
 /* Toasts */
 #toasts{position:fixed;bottom:16px;inset-inline-end:16px;display:flex;flex-direction:column;gap:8px;z-index:50;max-width:min(420px,90vw)}

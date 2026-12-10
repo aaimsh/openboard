@@ -2,6 +2,7 @@
 import { createContext } from 'svelte'
 import type { Overlay } from './overlay'
 import type { Call } from './state/calls'
+import type { ShownMessage, Thread } from './state/chat'
 import type { Op } from './state/ops'
 
 export interface ShellContext {
@@ -14,6 +15,23 @@ export interface ShellContext {
    * the changes made before it. Fails with the server's reason (an `ApiError`); once the page signs
    * out or leaves the workspace, it never answers. */
   call<T>(call: Call): Promise<T>
+  /** Chat beside the snapshot. What its readers return follows the live session: a screen that
+   * reads them shows their changes. */
+  chat: ChatContext
+}
+
+export interface ChatContext {
+  /** Keeps a channel's messages coming while it is open: its newest page is asked for now, and
+   * again after the workspace is loaded again. Returns what stops it. */
+  follow(channel: string): () => void
+  /** Asks for the page before the first message here. */
+  loadOlder(channel: string): void
+  /** A channel's messages as shown, with this person's on their way; null until the first page. */
+  messages(channel: string): readonly ShownMessage[] | null
+  /** How a channel's pages are coming, if any was asked for. */
+  thread(channel: string): Readonly<Thread> | undefined
+  /** Whether someone is online now (not known while offline). */
+  online(user: string): boolean
 }
 
 export const [shellContext, setShellContext] = createContext<ShellContext>()

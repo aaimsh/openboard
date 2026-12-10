@@ -4,6 +4,7 @@
   import { api, ApiError } from '../lib/api'
   import { filters } from '../lib/filters.svelte'
   import { IS_MAC, matches, parseShortcut, Shortcuts, writing } from '../lib/keys'
+  import { Lazy } from '../lib/lazy.svelte'
   import type { Me, WorkspaceRef } from '../lib/me'
   import type { NotesConflict as Conflict, Overlay } from '../lib/overlay'
   import { isStaff } from '../lib/people'
@@ -11,8 +12,9 @@
   import { closeItem, go } from '../lib/router.svelte'
   import { Session } from '../lib/session'
   import type { PaletteItem } from '../lib/palette'
-  import { setShellContext } from '../lib/shell-context'
+  import { setShellContext, type ChatContext } from '../lib/shell-context'
   import type { Call } from '../lib/state/calls'
+  import { channelById, channelTitle } from '../lib/state/chat'
   import type { Op } from '../lib/state/ops'
   import { taskRef } from '../lib/state/query'
   import { REFUSALS, Store, type Conn } from '../lib/state/store'
@@ -56,6 +58,8 @@
   const store = new Store()
   // The store is plain TypeScript, and what it shows is a new snapshot after each change.
   let snap = $state.raw<Snapshot | null>(null)
+  // What else it keeps (chat's messages, who is online) is read through `chat`, which follows this.
+  let revision = $state(0)
   let conn = $state<Conn>('connecting')
   let retryAt = $state<number | null>(null)
   let session: Session | null = null
@@ -67,6 +71,7 @@
 
   const view = $derived(viewOf(path))
   const project = $derived(snap !== null && view.kind === 'project' ? findProject(snap, view.key) : undefined)
+  const channel = $derived(snap !== null && view.kind === 'channel' ? channelById(snap, view.id) : undefined)
   const today = $derived(localDate(now))
   const slug = $derived(workspace.slug)
   const live = $derived(conn === 'live')
@@ -152,7 +157,30 @@
     if (snap !== null && t !== undefined) go(itemHref(taskRef(snap, t)))
   }
 
-  setShellContext({ change, open, call })
+  // Chat beside the snapshot, read from the store. Reading `revision` makes what reads these follow
+  // the store's changes.
+  const chat: ChatContext = {
+    follow: (channel) => session?.follow(channel) ?? (() => {}),
+    loadOlder: (channel) => session?.loadOlder(channel),
+    messages: (channel) => {
+      void revision
+      return store.messages(channel)
+    },
+    thread: (channel) => {
+      void revision
+      return store.thread(channel)
+    },
+    online: (user) => {
+      void revision
+      return store.isOnline(user)
+    },
+  }
+
+  setShellContext({ change, open, call, chat })
+
+  // A channel's page is its own chunk, with the Markdown renderer and the list that draws only the
+  // messages in sight: most visits never open one.
+  const channelScreen = new Lazy(() => import('./shell/Channel.svelte').then((m) => m.default))
 
   // The table of actions (lib/actions.ts) gives the menus, the shortcuts and Cmd-K; this runs them.
   const host: ActionHost = {
@@ -265,6 +293,7 @@
     return untrack(() => {
       const stopListening = store.listen(() => {
         snap = store.shown
+        revision = store.revision
         conn = store.conn
         retryAt = store.retryAt
         for (const notice of store.takeNotices()) {
@@ -319,6 +348,18 @@
       'not-found': 'Not found',
     }
     const tabs = { board: '', archive: 'Archive · ', labels: 'Labels and modules · ', access: 'Members & access · ' }
+    const place = (): string => {
+      if (snap === null) return ''
+      switch (view.kind) {
+        case 'project':
+          return project === undefined ? titles['not-found'] : `${tabs[view.tab]}${project.name}`
+        case 'channel':
+          if (channel === undefined) return titles['not-found']
+          return channel.kind === 'dm' ? channelTitle(snap, channel) : `#${channel.name}`
+        default:
+          return titles[view.kind]
+      }
+    }
     const here =
       snap === null
         ? null
@@ -326,11 +367,7 @@
           ? `${taskRef(snap, task)} ${task.title}`
           : lost || hidden
             ? titles['not-found']
-            : view.kind !== 'project'
-              ? titles[view.kind]
-              : project === undefined
-                ? titles['not-found']
-                : `${tabs[view.tab]}${project.name}`
+            : place()
     document.title = here === null ? name : `${here} · ${name}`
     return () => {
       document.title = 'OpenBoard Online'
@@ -364,6 +401,8 @@
   {conn}
   {view}
   project={project?.id ?? null}
+  channel={channel?.id ?? null}
+  online={chat.online}
   {now}
   inert={covered}
   {context}
@@ -393,6 +432,15 @@
     <Account {snap} {live} {now} />
   {:else if view.kind === 'project' && project !== undefined}
     <Project {snap} {project} tab={view.tab} {slug} {today} {live} {reveal} />
+  {:else if view.kind === 'channel' && channel !== undefined}
+    {@const Channel = channelScreen.get()}
+    {#if Channel === null}
+      <div class="body"><div class="pad"><p class="note">Loading…</p></div></div>
+    {:else}
+      {#key channel.id}
+        <Channel {snap} {channel} {live} {covered} {now} />
+      {/key}
+    {/if}
   {:else}
     <NotFound {slug} />
   {/if}

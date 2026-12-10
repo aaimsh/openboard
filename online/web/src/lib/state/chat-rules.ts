@@ -147,7 +147,7 @@ export function storable(text: string, named: readonly Named[]): string {
   for (const [start, piece] of outsideCode(text)) {
     let i = 0
     while (i < piece.length) {
-      if (piece[i] !== '@' || !boundaryBefore(piece, i)) {
+      if (piece[i] !== '@' || !startsWord(piece, i)) {
         i++
         continue
       }
@@ -173,7 +173,7 @@ export function mentionQuery(text: string, caret: number): [number, string] | nu
   if (at < 0) return null
   const query = before.slice(at + 1)
   for (const c of query) if (isSpace(c) || c === '@') return null
-  return boundaryBefore(before, at) ? [at, query] : null
+  return startsWord(before, at) ? [at, query] : null
 }
 
 /** The text after picking: the `@query` before the caret replaced by `insert` and a space, and
@@ -220,8 +220,9 @@ function charBefore(text: string, i: number): string | undefined {
   return text[i - 1]
 }
 
-/** An `@` that starts a mention: not inside a word (an email address). */
-function boundaryBefore(text: string, i: number): boolean {
+/** Whether position `i` of `text` starts a word: an `@` there starts a mention, an id there is an
+ * id (not inside a word, as in an email address). */
+export function startsWord(text: string, i: number): boolean {
   return !wordChar(charBefore(text, i))
 }
 
@@ -261,7 +262,7 @@ function outsideCode(text: string): [number, string][] {
 function scanPlain(piece: string, base: number, out: Found[]): void {
   let i = 0
   while (i < piece.length) {
-    if (piece[i] !== '@' || !boundaryBefore(piece, i)) {
+    if (piece[i] !== '@' || !startsWord(piece, i)) {
       i++
       continue
     }

@@ -11,11 +11,12 @@
 //   /p/WEB/archive     its archive
 //   /p/WEB/labels      its labels and modules
 //   /p/WEB/access      its members and access
+//   /c/<id>            a channel or direct message, by its id
 //
-// Anything else is Not found, and so is a project the person can't see, as the server answers:
-// an address can't tell whether a hidden project exists. The owner's and admins' screens are Not
-// found for everyone else. A project's key can change, so an old
-// link to it finds nothing, like an old `WEB-12` mention.
+// Anything else is Not found, and so is a project or channel the person can't see, as the server
+// answers: an address can't tell whether a hidden one exists. The owner's and admins' screens are
+// Not found for everyone else. A project's key can change, so an old link to it finds nothing,
+// like an old `WEB-12` mention.
 //
 // A work item opens over whichever screen is open: `?item=WEB-12` after any of them. An item that
 // isn't there, or that the person can't see, is Not found in the same way.
@@ -23,6 +24,7 @@ import type { ProjectRecord } from './types/ProjectRecord'
 import type { Snapshot } from './types/Snapshot'
 import type { TaskRecord } from './types/TaskRecord'
 import { Level } from './state/access'
+import { parseUuid } from './state/chat-rules'
 import { level } from './state/query'
 import { parseRef } from './state/rules'
 import { trim } from './state/text'
@@ -38,6 +40,7 @@ export type View =
   | { kind: 'audit' }
   | { kind: 'account' }
   | { kind: 'project'; key: string; tab: Tab }
+  | { kind: 'channel'; id: string }
   | { kind: 'not-found' }
 
 /** A screen that has an address. */
@@ -56,6 +59,9 @@ export function viewOf(path: readonly string[]): View {
     if (tab === undefined) return { kind: 'project', key, tab: 'board' }
     if (Object.hasOwn(TABS, tab)) return { kind: 'project', key, tab: TABS[tab]! }
   }
+  // A channel's id, written as the server writes ids.
+  const id = first === 'c' && key !== undefined && path.length === 2 ? parseUuid(key) : null
+  if (id !== null) return { kind: 'channel', id }
   return { kind: 'not-found' }
 }
 
@@ -73,6 +79,8 @@ export function pathOf(view: Place): string[] {
       return [view.kind]
     case 'project':
       return view.tab === 'board' ? ['p', view.key] : ['p', view.key, view.tab]
+    case 'channel':
+      return ['c', view.id]
   }
 }
 

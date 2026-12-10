@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { MEMBER, OWNER, SECRET, uid, VIEWER, WEB, world } from './state/fixtures'
 import { findProject, findTask, itemHref, itemOf, pathOf, staffOnly, viewOf, type Place } from './view'
 
+const CHANNEL = uid(300)
+
 describe('a workspace’s addresses', () => {
   it('name its screens', () => {
     expect(viewOf([])).toEqual({ kind: 'home' })
@@ -15,6 +17,11 @@ describe('a workspace’s addresses', () => {
     expect(viewOf(['p', 'WEB', 'archive'])).toEqual({ kind: 'project', key: 'WEB', tab: 'archive' })
     expect(viewOf(['p', 'WEB', 'labels'])).toEqual({ kind: 'project', key: 'WEB', tab: 'labels' })
     expect(viewOf(['p', 'WEB', 'access'])).toEqual({ kind: 'project', key: 'WEB', tab: 'access' })
+    expect(viewOf(['c', CHANNEL])).toEqual({ kind: 'channel', id: CHANNEL })
+    expect(viewOf(['c', `{${CHANNEL.toUpperCase()}}`]), 'an id as the server reads one').toEqual({
+      kind: 'channel',
+      id: CHANNEL,
+    })
   })
 
   it('name nothing else', () => {
@@ -28,6 +35,10 @@ describe('a workspace’s addresses', () => {
       ['p'],
       ['p', 'WEB', 'board'],
       ['p', 'WEB', 'archive', 'x'],
+      ['c'],
+      ['c', 'general'],
+      ['c', `${CHANNEL}x`],
+      ['c', CHANNEL, 'x'],
     ]
     for (const path of paths) {
       expect(viewOf(path), path.join('/')).toEqual({ kind: 'not-found' })
@@ -47,9 +58,11 @@ describe('a workspace’s addresses', () => {
       { kind: 'project', key: 'WEB', tab: 'archive' },
       { kind: 'project', key: 'WEB', tab: 'labels' },
       { kind: 'project', key: 'WEB', tab: 'access' },
+      { kind: 'channel', id: CHANNEL },
     ]
     for (const view of views) expect(viewOf(pathOf(view))).toEqual(view)
     expect(pathOf({ kind: 'project', key: 'WEB', tab: 'access' })).toEqual(['p', 'WEB', 'access'])
+    expect(pathOf({ kind: 'channel', id: CHANNEL })).toEqual(['c', CHANNEL])
   })
 
   it('keep the owner’s and admins’ screens apart', () => {
@@ -58,6 +71,7 @@ describe('a workspace’s addresses', () => {
     const others = (['home', 'assigned', 'pinned', 'account', 'not-found'] as const).map((kind) => staffOnly({ kind }))
     expect(others).toEqual([false, false, false, false, false])
     expect(staffOnly({ kind: 'project', key: 'WEB', tab: 'board' })).toBe(false)
+    expect(staffOnly({ kind: 'channel', id: CHANNEL })).toBe(false)
   })
 
   it('find a project by its key, in any case, only when the person can see it', () => {

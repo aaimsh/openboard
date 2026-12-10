@@ -1,5 +1,6 @@
 <script lang="ts">
   import { named } from '../../lib/colors'
+  import type { IconName } from '../../lib/icons'
   import { workspacePath } from '../../lib/route'
   import { firstName, greeting, longDate } from '../../lib/shell'
   import { levelName } from '../../lib/state/access'
@@ -7,7 +8,7 @@
   import type { Snapshot } from '../../lib/types/Snapshot'
   import type { TaskRecord } from '../../lib/types/TaskRecord'
   import { pathOf } from '../../lib/view'
-  import Icon, { type IconName } from '../../parts/Icon.svelte'
+  import Icon from '../../parts/Icon.svelte'
   import ProjectGlyph from '../../parts/ProjectGlyph.svelte'
   import TaskRow from '../../parts/TaskRow.svelte'
 

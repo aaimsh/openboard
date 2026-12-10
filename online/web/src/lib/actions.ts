@@ -93,8 +93,8 @@ function address(c: ActionContext, place: Place): string {
   return workspacePath(c.slug, ...pathOf(place))
 }
 
-/** The workspace's screens, which aren't a project's. */
-type Screen = Exclude<Place['kind'], 'project'>
+/** The workspace's screens, which aren't a project's or a channel. */
+type Screen = Exclude<Place['kind'], 'project' | 'channel'>
 
 /** A screen of the workspace. The owner's and admins' are theirs only, as the screens are. */
 function goTo(id: ActionId, name: string, keys: string, kind: Screen, menu: MenuName = 'Go'): Action {

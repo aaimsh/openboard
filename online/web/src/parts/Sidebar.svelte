@@ -4,9 +4,11 @@
   import { workspacePath } from '../lib/route'
   import { isStaff } from '../lib/people'
   import { connection } from '../lib/shell'
+  import { channelTitle, dmOther, sidebar, unread } from '../lib/state/chat'
   import { activeCount, assignedToMe, me as meIn, openInvites, pinned, projects } from '../lib/state/query'
   import { REFUSALS, type Conn } from '../lib/state/store'
   import { timeAt } from '../lib/state/time'
+  import type { ChannelRecord } from '../lib/types/ChannelRecord'
   import type { Snapshot } from '../lib/types/Snapshot'
   import type { User } from '../lib/types/User'
   import type { WorkspaceRef } from '../lib/types/WorkspaceRef'
@@ -26,6 +28,10 @@
     view: View
     /** The project on screen. */
     project: string | null
+    /** The channel on screen. */
+    channel: string | null
+    /** Whether someone is online now. */
+    online: (user: string) => boolean
     /** The clock, which closes invites as they expire. */
     now: Date
     /** Something is open over the page: the sidebar can't be used meanwhile. */
@@ -44,6 +50,8 @@
     conn,
     view,
     project,
+    channel,
+    online,
     now,
     inert = false,
     context,
@@ -56,6 +64,7 @@
   const person = $derived((snap && meIn(snap)) ?? { ...user, role: workspace.role })
   const name = $derived(snap?.workspace.name ?? workspace.name)
   const [active, archived] = $derived(snap === null ? [[], []] : projects(snap))
+  const [channels, dms] = $derived(snap === null ? [[], []] : sidebar(snap))
   const href = (to: Place) => workspacePath(workspace.slug, ...pathOf(to))
   const board = (key: string) => href({ kind: 'project', key, tab: 'board' })
   const current = (on: boolean) => (on ? 'page' : undefined)
@@ -131,6 +140,24 @@
           {/each}
         </ul>
       {/if}
+      <div class="sec"><span id="channels-title">Channels</span></div>
+      {#if channels.length > 0}
+        <ul class="plain" aria-labelledby="channels-title">
+          {#each channels as c (c.id)}
+            <li>{@render channelItem(snap, c)}</li>
+          {/each}
+        </ul>
+      {/if}
+      <div class="sec"><span id="dms-title">Direct messages</span></div>
+      {#if dms.length === 0}
+        <div class="note">None yet.</div>
+      {:else}
+        <ul class="plain" aria-labelledby="dms-title">
+          {#each dms as c (c.id)}
+            <li>{@render channelItem(snap, c)}</li>
+          {/each}
+        </ul>
+      {/if}
       {#if isStaff(snap)}
         <div class="sec">Workspace</div>
         {@render item('members', 'Members', activeCount(snap))}
@@ -155,6 +182,36 @@
     <button type="button" class="x" title="Sign out" aria-label="Sign out" onclick={onSignOut}><Icon name="out" /></button>
   </div>
 </nav>
+
+<!-- A channel or direct message: bold while it has unread messages, with their count, or the count
+     of those that mention the person (red, with @). A direct message shows whether the other person
+     is online. -->
+{#snippet channelItem(snap: Snapshot, c: ChannelRecord)}
+  {@const [unreadCount, mentionCount] = unread(snap, c.id)}
+  {@const on = c.id === channel}
+  <a
+    class={['it', on && 'on', unreadCount > 0 && 'unread']}
+    href={href({ kind: 'channel', id: c.id })}
+    aria-current={current(on)}
+  >
+    {#if c.kind === 'dm'}
+      {@const other = dmOther(snap, c.id)}
+      {@const presence = other !== undefined && !other.deactivated && online(other.id) ? 'Online' : 'Offline'}
+      <span class={['pres', presence === 'Online' && 'on']} role="img" title={presence} aria-label={presence}></span>
+    {:else if c.kind === 'private'}
+      <span class="mark" role="img" title="Private" aria-label="Private"><Icon name="lock" /></span>
+    {:else}
+      <span class="mark"><Icon name="hash" /></span>
+    {/if}
+    <span class="t line" dir="auto">{channelTitle(snap, c)}</span>
+    {#if mentionCount > 0}
+      {@const label = `${mentionCount} unread mentioning you`}
+      <span class="badge m" role="img" title={label} aria-label={label}>@{mentionCount}</span>
+    {:else if unreadCount > 0}
+      <span class="badge" role="img" title="{unreadCount} unread" aria-label="{unreadCount} unread">{unreadCount}</span>
+    {/if}
+  </a>
+{/snippet}
 
 {#snippet item(kind: keyof typeof ICONS, title: string, count: number | null)}
   <a class={['it', view.kind === kind && 'on']} href={href({ kind })} aria-current={current(view.kind === kind)}>

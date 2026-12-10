@@ -140,22 +140,32 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   `audit.ts` the audit log read a page at a time, and who each row names; `account.ts` Account's
   rules (the name Save sends, when a password can be sent, a session's last use);
   `clipboard.ts` copying a link, the older way where the page can't use the Clipboard API (a
-  plain-http server); `markdown.ts` notes as HTML
+  plain-http server); `markdown.ts` notes and messages as HTML
   (markdown-it with HTML off: each block's direction from its first letter, checklists, links that
-  open outside, work item ids that open their sheet), loaded the first time notes show, by
-  `notes.svelte.ts`; `actions.ts` the table of actions: each one's name, menu, shortcuts and place
+  open outside, work item ids that open their sheet, mentions as chips: people by their names now,
+  work items and pages the reader can see, "Hidden work item" or "Hidden page" for the others),
+  loaded the first time notes or a channel show, by `notes.svelte.ts` and the channel page;
+  `reader.ts` what the person can see, for Markdown; `icons.ts` the icons, for `parts/Icon.svelte`
+  and HTML made in code; `lazy.svelte.ts` a screen's code loaded when first opened, tried again
+  after a failed load; `channel.ts` the channel page's rules (the composer's words, which key
+  sends, when what is shown counts as read, where the New line goes, how the list follows what
+  changes in it); `actions.ts` the table of actions: each one's name, menu, shortcuts and place
   in Cmd-K, where it makes sense and what it does, so the menus, the shortcuts and Cmd-K are made
   from one list; `keys.ts` the shortcuts: the table's notation, how they read on a Mac and
   elsewhere, and which presses make them on any keyboard layout; `palette.ts` what Cmd-K lists),
   `src/lib/state/` the client's state, ported from `ob-client` and `ob-shared` with their tests (the
   replica, changes shown at once, queries, the access rule, Arabic folding, positions; `chat.ts`
-  channels, a channel's messages a page at a time, who is online and typing, what @ offers, and
-  `chat-rules.ts` channel names, message text and the mentions in it),
+  channels, a channel's messages a page at a time, who is online and typing, what @ offers,
+  `chat-rules.ts` channel names, message text and the mentions in it, and `docs.ts` what the person
+  may do with a page),
   `src/lib/types/` generated from the Rust types (never edit: `scripts/web-types.sh`),
   `src/screens/` the screens (`Shell.svelte` the signed-in page: the session, the shortcuts, the
   sidebar, the screens in `screens/shell/` (`Members.svelte` the owner's and admins' list of people,
   `Invites.svelte` the links that still work, `Audit.svelte` the audit log, `Account.svelte` the
-  person's name, password and sessions) with a project's tabs in `screens/shell/project/` (the
+  person's name, password and sessions, `Channel.svelte` a channel or direct message: its header,
+  its messages drawn a screen at a time (virtua) with older pages coming in as it is scrolled up,
+  the New line, the composer, read marks; loaded the first time a channel opens) with a project's
+  tabs in `screens/shell/project/` (the
   board, the archive, labels and modules, `Access.svelte` who can do what in it and why),
   and the one thing open over the page, from `screens/overlays/` in `parts/Overlay.svelte`:
   `TaskSheet.svelte` the work item, which saves its fields when they are left and when it closes,
@@ -171,8 +181,9 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   (`tests/e2e/server.mjs`); `speed.spec.ts` measures the plan's speed targets on the demo's
   projects and a board of 1,000 work items, `arabic.spec.ts` every screen in Arabic,
   `guest.spec.ts` M3's exit check: a guest's whole path, from invite to reset link, in two browsers,
-  and `chat-session.spec.ts` people's chat sessions (`session.ts` and the store) run under Node
-  against the server, without a page.
+  `chat-session.spec.ts` people's chat sessions (`session.ts` and the store) run under Node against
+  the server, without a page, and `chat.spec.ts` the sidebar's channels and a channel's page,
+  including one of 230 messages scrolled both ways.
 
 ## Build and check
 
@@ -220,8 +231,8 @@ and leaves it behind; `scripts/pg-dev.sh clean` drops them.
   chat loads when first used. A change from someone else shows within 50 ms of reaching the page,
   a board of 1,000 work items draws within 150 ms, and dragging on it misses no frame
   (`web/tests/e2e/speed.spec.ts`). On long lists, work only on what is in sight: the browser skips
-  cards out of sight (`content-visibility`), a long lane draws in batches, and a change touches
-  only the cards it changes.
+  cards out of sight (`content-visibility`), a long lane draws in batches, a channel draws only the
+  messages in sight (virtua), and a change touches only the cards it changes.
 - No inline scripts and nothing from other sites: the Content-Security-Policy allows only the
   server's own files. Browsers sign in with an HttpOnly cookie, so the page never holds a token.
 - Pages and API answers come from the same address; the server refuses changes and live

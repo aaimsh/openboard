@@ -1,10 +1,26 @@
 import { describe, expect, it } from 'vitest'
+import { KIND_COLORS } from './colors'
+import { iconHtml } from './icons'
 import { renderMarkdown, type Reader } from './markdown'
 
-/** A reader on https://board.test who can see WEB-3 and nothing else. */
+const ME = '3f2a0000-0000-4000-8000-00000000000a'
+const OMAR = '3f2a0000-0000-4000-8000-00000000000b'
+const GONE = '3f2a0000-0000-4000-8000-00000000000c'
+const PLAN = '3f2a0000-0000-4000-8000-00000000000d'
+const SPEC = '3f2a0000-0000-4000-8000-00000000000e'
+
+/** A reader on https://board.test, Maya Chen, who can see Omar, WEB-3 and the launch plan, and
+ * nothing else. */
 const reader: Reader = {
   origin: 'https://board.test',
   taskLink: (ref) => (ref === 'WEB-3' ? '?item=WEB-3' : null),
+  person: (id) =>
+    id === ME ? { name: 'Maya Chen', me: true } : id === OMAR ? { name: 'Omar <Old>', me: false } : null,
+  task: (key, number) =>
+    key === 'WEB' && number === 3
+      ? { ref: 'WEB-3', title: 'Login & sign up', kind: 'bug', done: true, href: '?item=WEB-3' }
+      : null,
+  page: (id) => (id === PLAN ? { title: 'Launch plan', href: null } : null),
 }
 
 const html = (text: string) => renderMarkdown(text, reader)
@@ -78,13 +94,76 @@ describe('notes in Markdown', () => {
   })
 
   it('make work item ids links when the reader can see the item', () => {
-    expect(html('See WEB-3, OPS-9 and `WEB-3`; @WEB-3, aWEB-3, WEB-3x, WEB-31 and [WEB-3](https://x.test).')).toBe(
+    expect(html('See WEB-3, OPS-9 and `WEB-3`; a@WEB-3, aWEB-3, WEB-3x, WEB-31 and [WEB-3](https://x.test).')).toBe(
       '<p dir="ltr">See <a href="?item=WEB-3" dir="ltr">WEB-3</a>, <bdi>OPS-9</bdi> and <code>WEB-3</code>; ' +
-        '@WEB-3, aWEB-3, WEB-3x, <bdi>WEB-31</bdi> and ' +
+        'a@WEB-3, aWEB-3, WEB-3x, <bdi>WEB-31</bdi> and ' +
         '<a href="https://x.test" target="_blank" rel="noopener noreferrer">WEB-3</a>.</p>\n',
+    )
+    expect(html('[@](https://x.test)WEB-3 and 𝐀WEB-3 and ٣WEB-3'), 'not after an @ or a letter, in any script').toBe(
+      '<p dir="ltr"><a href="https://x.test" target="_blank" rel="noopener noreferrer">@</a>WEB-3 and 𝐀WEB-3 ' +
+        'and ٣WEB-3</p>\n',
     )
     expect(html('راجع WEB-3 الآن')).toBe('<p dir="rtl">راجع <a href="?item=WEB-3" dir="ltr">WEB-3</a> الآن</p>\n')
     expect(html('ABCDEF-1 WEB-1234567890 web-3'), 'not ids').not.toMatch(/<a|<bdi/)
+  })
+
+  it('show mentions as chips of what the reader can see now, and hide the rest', () => {
+    const bug = KIND_COLORS.bug
+    const task =
+      '<a class="mention obj" href="?item=WEB-3"><span class="kind" role="img" title="Bug" aria-label="Bug" ' +
+      `style="background:${bug}22;color:${bug}">${iconHtml('bug')}</span>` +
+      '<bdi class="mono">WEB-3</bdi> <bdi>Login &amp; sign up</bdi> <span class="faint">done</span></a>'
+    const hidden = (what: string) => `<span class="mention hid" title="You don't have access">@Hidden ${what}</span>`
+    expect(
+      html(
+        `Hi @[Maya](user:${ME}), @[Omar](user:${OMAR}) and @[Gus <G>](user:${GONE}); ` +
+          `see @WEB-3, @OPS-9, @WEB-0, @[Plan](doc:${PLAN}) and @[Spec](doc:${SPEC}).`,
+      ),
+    ).toBe(
+      '<p dir="ltr">Hi <span class="mention me" dir="auto">@Maya Chen</span>, ' +
+        '<span class="mention" dir="auto">@Omar &lt;Old&gt;</span> and ' +
+        '<span class="mention" dir="auto">@Gus &lt;G&gt;</span>; ' +
+        `see ${task}, ${hidden('work item')}, ${hidden('work item')}, ` +
+        `<span class="mention obj">${iconHtml('doc')}<bdi>Launch plan</bdi></span> and ${hidden('page')}.</p>\n`,
+    )
+    expect(html(`- @[Maya](user:${ME})\n\n| @WEB-3 |\n|---|\n| x |`), 'in lists and tables too').toBe(
+      `<ul>\n<li><span class="mention me" dir="auto">@Maya Chen</span></li>\n</ul>\n` +
+        `<table dir="ltr">\n<thead>\n<tr>\n<th>${task}</th>\n</tr>\n</thead>\n` +
+        '<tbody>\n<tr>\n<td dir="ltr">x</td>\n</tr>\n</tbody>\n</table>\n',
+    )
+  })
+
+  it('read the ids of mentions as the server does', () => {
+    const upper = ME.toUpperCase()
+    const maya = '<span class="mention me" dir="auto">@Maya Chen</span>'
+    for (const id of [upper, `{${ME}}`, `urn:uuid:${ME}`, ME.replaceAll('-', '')]) {
+      expect(html(`@[M](user:${id})`), id).toBe(`<p>${maya}</p>\n`)
+    }
+    expect(html(`@[M](user:${ME}x) @[M](user:) @[M](doc:nope)`)).toBe('<p dir="ltr">@M @M @M</p>\n')
+  })
+
+  it('leave as text what is not a mention: in code or a link, inside a word, without @', () => {
+    expect(html(`\`@[Maya](user:${ME})\` and \`@WEB-3\``)).toBe(
+      `<p dir="ltr"><code>@[Maya](user:${ME})</code> and <code>@WEB-3</code></p>\n`,
+    )
+    expect(html('[see @WEB-3](https://x.test)')).toBe(
+      '<p dir="ltr"><a href="https://x.test" target="_blank" rel="noopener noreferrer">see @WEB-3</a></p>\n',
+    )
+    expect(html(`a@[Maya](user:${ME}), [Maya](user:${ME}), **@**[Omar](user:${OMAR})`)).toBe(
+      '<p dir="ltr">a@Maya, Maya, <strong>@</strong>Omar</p>\n',
+    )
+    expect(html(`@[Maya](user:${ME})@[Omar](user:${OMAR})`), 'an @ right after a mention is inside a word').toBe(
+      '<p dir="ltr"><span class="mention me" dir="auto">@Maya Chen</span>@Omar</p>\n',
+    )
+    expect(html(`@[Maya](User:${ME})`), 'other links show as written').toBe(`<p dir="ltr">@[Maya](User:${ME})</p>\n`)
+  })
+
+  it('leave a block’s direction to its words, not its chips', () => {
+    expect(html(`@[Maya](user:${ME}) مرحبا`)).toMatch(/^<p dir="rtl">/)
+    expect(html(`@[مايا](user:${GONE}) hello`)).toBe(
+      '<p dir="ltr"><span class="mention" dir="auto">@مايا</span> hello</p>\n',
+    )
+    expect(html('@WEB-3 تم')).toMatch(/^<p dir="rtl">/)
   })
 
   it('show HTML and images as text', () => {
