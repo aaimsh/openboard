@@ -1,7 +1,10 @@
 <script lang="ts">
-  import { pageRows } from '../../../lib/page'
+  import { action } from '../../../lib/actions'
+  import { ariaShortcuts, IS_MAC, shortcutText } from '../../../lib/keys'
+  import { cannotCreate, pageRows } from '../../../lib/page'
   import { workspacePath } from '../../../lib/route'
   import { shellContext } from '../../../lib/shell-context'
+  import { REFUSALS } from '../../../lib/state/store'
   import type { ProjectRecord } from '../../../lib/types/ProjectRecord'
   import type { Snapshot } from '../../../lib/types/Snapshot'
   import { pathOf } from '../../../lib/view'
@@ -11,12 +14,17 @@
     snap: Snapshot
     project: ProjectRecord
     slug: string
+    /** Whether the connection is live: pages are made only then. */
+    live: boolean
   }
 
-  let { snap, project, slug }: Props = $props()
+  let { snap, project, slug, live }: Props = $props()
   const { pages } = shellContext()
   const rows = $derived(pageRows(snap, project.id))
   const id = $props.id()
+  // New page makes one here: New Page's keys do the same on this tab.
+  const why = $derived(cannotCreate(snap, project.id))
+  const newKeys = action('new-page').keys
 
   /** Who is editing a page now, by name. */
   function editing(doc: string): string | null {
@@ -30,7 +38,17 @@
      version; archived ones after them, dimmed (as the Mac app's). -->
 <div class="body">
   <div class="pad">
-    <p class="note" id="{id}-about">Project pages follow the project's access: viewers read, editors edit.</p>
+    <div class="row top">
+      <p class="note" id="{id}-about">Project pages follow the project's access: viewers read, editors edit.</p>
+      <button
+        type="button"
+        class="btn"
+        disabled={why !== null || !live}
+        title={why ?? (live ? `New page (${shortcutText(newKeys[0]!, IS_MAC).join(' ')})` : REFUSALS.offline)}
+        aria-keyshortcuts={why === null ? ariaShortcuts(newKeys, IS_MAC) : undefined}
+        onclick={() => pages.newPage(project.id)}><Icon name="plus" /> New page</button
+      >
+    </div>
     {#if rows.length === 0}
       <p class="empty">No pages yet.</p>
     {:else}
@@ -57,6 +75,13 @@
 </div>
 
 <style>
+  .top {
+    margin-bottom: 10px;
+  }
+  .top .note {
+    flex: 1;
+    margin: 0;
+  }
   .gone {
     opacity: 0.6;
   }

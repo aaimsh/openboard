@@ -350,7 +350,7 @@ export function searchIsEmpty(r: SearchResults): boolean {
 }
 
 /** Folded text kept per record, as search reads it: a record that changes is a new object. */
-function foldedText<T extends object>(texts: (record: T) => string[]): (record: T) => string[] {
+export function foldedText<T extends object>(texts: (record: T) => string[]): (record: T) => string[] {
   const folded = new WeakMap<T, string[]>()
   return (record) => {
     let f = folded.get(record)

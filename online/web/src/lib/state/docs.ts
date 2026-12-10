@@ -86,8 +86,9 @@ export function canCreate(snap: Snapshot, project: string | null, parent: string
   const place =
     project === null
       ? person !== undefined && !person.deactivated && canCreateWorkspaceDoc(person.role)
-      : // An archived project's level is View.
-        projectLevel(snap, project) >= Level.Edit
+      : // An archived project's managers keep its Manage level (to unarchive it); its pages are
+        // read-only all the same, and none is made in it.
+        projectLevel(snap, project) >= Level.Edit && find(snap.projects, project)?.archived_at === null
   if (!place) return false
   if (parent === null) return true
   const d = find(snap.docs, parent)

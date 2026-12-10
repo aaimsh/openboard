@@ -63,8 +63,11 @@ pub fn can_edit(snap: &Snapshot, doc: Uuid) -> bool {
 pub fn can_create(snap: &Snapshot, project: Option<Uuid>, parent: Option<Uuid>) -> bool {
     let place = match project {
         None => query::me(snap).is_some_and(|p| !p.deactivated && can_create_workspace_doc(p.role)),
-        // An archived project's level is View.
-        Some(p) => query::level(snap, p) >= Level::Edit,
+        // An archived project's managers keep its Manage level (to unarchive it); its pages are
+        // read-only all the same, and none is made in it.
+        Some(p) => {
+            query::level(snap, p) >= Level::Edit && snap.projects.get(&p).is_some_and(|p| p.archived_at.is_none())
+        }
     };
     place
         && parent.is_none_or(|parent| {

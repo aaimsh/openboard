@@ -52,3 +52,6 @@ export type Overlay =
   | { kind: 'new-dm' }
   | { kind: 'channel-members'; channel: string }
   | { kind: 'edit-channel'; channel: string }
+  /** A page's versions, newest first, to restore one; where a page goes. */
+  | { kind: 'page-history'; doc: string }
+  | { kind: 'move-page'; doc: string }

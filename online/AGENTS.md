@@ -167,13 +167,15 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   each one's name, menu, shortcuts and place in Cmd-K, where it makes sense and what it does, so
   the menus, the shortcuts and Cmd-K are made from one list; `keys.ts` the shortcuts: the table's
   notation, how they read on a Mac and elsewhere, and which presses make them on any keyboard
-  layout; `palette.ts` what Cmd-K lists: commands, and the projects, work items, modules, channels
-  and people found here, then the messages the server finds, each on one line; `page.ts` a page's
+  layout; `palette.ts` what Cmd-K lists: commands, and the projects, work items, modules, channels,
+  people and pages found here (a page by its title or its text as it reads), then the messages the
+  server finds, each on one line; `page.ts` a page's
   screen's rules: the lists of pages (the sidebar's, a project's Docs tab), what shows under a
   page's header (who is editing it and for how long, or why it can only be read), the text it
   shows, and where it is mentioned; and editing it: when the editor shows, whom `@` offers, how the
   text stands, saving the title, what the person is told when a lease ends or a save crosses
-  someone else's),
+  someone else's; and keeping pages in order: History's rows and who may restore a version, where
+  Move can put a page, why a page can't be made somewhere, when a page's dialog closes),
   `src/lib/state/` the client's state, ported from `ob-client` and `ob-shared` with their tests (the
   replica, changes shown at once, queries, the access rule, Arabic folding, positions; `chat.ts`
   channels, a channel's messages a page at a time, who is online and typing, what @ offers (people,
@@ -186,7 +188,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   writes them),
   `src/lib/types/` generated from the Rust types (never edit: `scripts/web-types.sh`),
   `src/screens/` the screens (`Shell.svelte` the signed-in page: the session, the shortcuts, the
-  sidebar, closing the tab and signing out, which ask or wait while changes are on their way, the
+  sidebar, new pages (which open with their title chosen to type over), closing the tab and
+  signing out, which ask or wait while changes are on their way, the
   screens in `screens/shell/` (`Members.svelte` the owner's and admins' list of people,
   `Invites.svelte` the links that still work, `Audit.svelte` the audit log, `Account.svelte` the
   person's name, password and sessions, `Channel.svelte` a channel or direct message: its header
@@ -194,11 +197,13 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   its messages drawn a screen at a time (virtua) with older pages coming in as it is scrolled up,
   the New line, the composer with what `@` suggests, editing and deleting one's own messages, who
   is typing, read marks; loaded the first time a channel opens, `Page.svelte` a page: where it is,
-  its title (a field while editing) and how its text stands, Edit and View, who is editing it
+  its title (a field while editing) and how its text stands, Edit and View, History, Move and
+  Archive or Restore (the Page menu's, with their keys), who is editing it
   (their text shows as they type it) or why it can only be read, the editor beside the text
   formatted, with what `@` offers by the caret, and where it is mentioned; a page opens to edit for
   people who can edit it; loaded the first time a page opens) with
-  a project's tabs in `screens/shell/project/` (the board, `Docs.svelte` its pages, the archive,
+  a project's tabs in `screens/shell/project/` (the board, `Docs.svelte` its pages and New page,
+  the archive,
   labels and modules, `Access.svelte` who can do what in it and why),
   and the one thing open over the page, from `screens/overlays/` in `parts/Overlay.svelte`:
   `TaskSheet.svelte` the work item, which saves its fields when they are left and when it closes,
@@ -211,7 +216,9 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   link, shown once, with Copy; chat's dialogs, a chunk of their own (`chat-dialogs.ts`) loaded the
   first time one opens: `NewChannel.svelte`, `NewDm.svelte` whom to message,
   `ChannelMembers.svelte` a private channel's members, `EditChannel.svelte` a channel's name and
-  topic), `src/parts/` pieces they share (`Menu.svelte` a menu of the table's
+  topic; a page's dialogs, also a chunk of their own (`page-dialogs.ts`): `PageHistory.svelte` its
+  versions, newest first, with Restore, `MovePage.svelte` where it goes), `src/parts/` pieces they
+  share (`Menu.svelte` a menu of the table's
   actions, as the workspace's name and the work item's ⋯ show them, `Suggestions.svelte` the list
   `@` offers above the text it writes into, under a work item's notes, or by the caret in a page's
   editor), `src/fonts/` IBM Plex
@@ -238,7 +245,9 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   for how long, where a page is mentioned, and who can see which page; `docs-edit.spec.ts` editing
   a page: typing seen by others and saved after a pause, one editor at a time, View and Edit, the
   title, `@` by the caret, Arabic lines, Undo, a lease running out, crossed saves, text that can't
-  be saved, offline, and signing out or closing the tab right after typing.
+  be saved, offline, and signing out or closing the tab right after typing; `docs-manage.spec.ts`
+  keeping pages in order: New page, History and Restore, Move, Archive and Restore, the Page menu's
+  keys, and pages in Cmd-K and after `@` in the composer and notes.
 
 ## Build and check
 

@@ -5,6 +5,7 @@ import {
   chatWorld,
   DM_OWNER_MEMBER,
   doc,
+  docsWorld,
   GENERAL,
   GUEST,
   LEADS,
@@ -24,7 +25,16 @@ import type { View } from './view'
 const BOARD: View = { kind: 'project', key: 'WEB', tab: 'board' }
 
 function at(me: number, more: Partial<ActionContext> = {}): ActionContext {
-  return { snap: world(me), slug: 'acme', view: BOARD, task: undefined, live: true, ...more }
+  return {
+    snap: world(me),
+    slug: 'acme',
+    view: BOARD,
+    task: undefined,
+    live: true,
+    pageHolder: null,
+    reading: false,
+    ...more,
+  }
 }
 
 /** What each row shows: a command's words, a project's name, a work item's id and title, a
@@ -44,6 +54,8 @@ function shown(items: PaletteItem[]): string[] {
         return `${GROUPS[i.kind]}: ${i.title}`
       case 'person':
         return `${GROUPS[i.kind]}: ${i.person.name}${i.offline ? ' (offline)' : ''}`
+      case 'page':
+        return `${GROUPS[i.kind]}: ${i.page.title}${i.page.archived_at === null ? '' : ' (archived)'}`
       case 'message':
         return `${GROUPS[i.kind]}: ${i.place} · ${i.who}: ${i.text}`
     }
@@ -55,6 +67,7 @@ describe('Cmd-K', () => {
     expect(shown(paletteItems(at(OWNER), ''))).toEqual([
       'Commands: New Work Item in Website…',
       'Commands: New Project…',
+      'Commands: New Page in Website',
       'Commands: New Channel…',
       'Commands: New Direct Message…',
       'Commands: Invite People…',
@@ -76,6 +89,7 @@ describe('Cmd-K', () => {
     expect(shown(paletteItems({ ...c, task: c.snap.tasks[uid(11)] }, '  ')), 'over a work item').toEqual([
       'Commands: New Work Item in Website…',
       'Commands: New Project…',
+      'Commands: New Page in Website',
       'Commands: New Channel…',
       'Commands: New Direct Message…',
       'Commands: Invite People…',
@@ -110,6 +124,7 @@ describe('Cmd-K', () => {
     expect(shown(paletteItems(at(OWNER, { live: false }), 'new'))).toEqual([
       'Commands: New Work Item in Website… (offline)',
       'Commands: New Project… (offline)',
+      'Commands: New Page in Website (offline)',
       'Commands: New Channel… (offline)',
       'Commands: New Direct Message…',
     ])
@@ -122,6 +137,7 @@ describe('Cmd-K', () => {
     ])
     expect(shown(paletteItems(at(OWNER), ' web '))).toEqual([
       'Commands: New Work Item in Website…',
+      'Commands: New Page in Website',
       'Projects: Website',
     ])
     expect(shown(paletteItems(at(OWNER), 'header'))).toEqual(['Work items: WEB-1 Header'])
@@ -165,6 +181,7 @@ describe('Cmd-K', () => {
       'Modules',
       'Channels',
       'People',
+      'Pages',
       'Messages',
     ])
   })
@@ -197,6 +214,7 @@ describe('Cmd-K', () => {
     expect(shown(paletteItems(chat(GUEST), 'lead'))).toEqual([])
     expect(shown(paletteItems(chat(GUEST), 'web'))).toEqual([
       'Commands: New Work Item in Website…',
+      'Commands: New Page in Website',
       'Projects: Website',
       'Channels: #web',
     ])
@@ -210,6 +228,54 @@ describe('Cmd-K', () => {
     expect(shown(paletteItems(at(OWNER, { snap: left }), 'omar')), 'no one deactivated to message').toEqual([
       'Channels: Omar Member',
     ])
+  })
+
+  it('finds pages by their title or their text as it reads, after people, five at most', () => {
+    const c = at(OWNER, { snap: docsWorld(OWNER) })
+    expect(shown(paletteItems(c, 'handbook'))).toEqual(['Pages: Handbook'])
+    expect(shown(paletteItems(c, 'HOW WE')), 'in its text').toEqual(['Pages: Handbook'])
+    expect(shown(paletteItems(c, 'الاطلاق')), 'Arabic without its alef forms').toEqual(['Pages: Launch plan'])
+    expect(shown(paletteItems(c, 'secret'))).toEqual([
+      'Projects: Secret',
+      'Work items: SEC-1 Secret plan',
+      'Pages: Spec',
+    ])
+    expect(shown(paletteItems(c, '')), 'only commands while nothing is typed').not.toContain('Pages: Handbook')
+    expect(shown(paletteItems(at(GUEST, { snap: docsWorld(GUEST) }), 'spec')), "none the person can't see").toEqual([])
+    const left = docsWorld(OWNER)
+    left.people[uid(OWNER)] = { ...left.people[uid(OWNER)]!, deactivated: true }
+    expect(shown(paletteItems(at(OWNER, { snap: left }), 'handbook')), 'nor any once deactivated').toEqual([])
+
+    // Mentions read by their names: the markup around them isn't something anyone typed.
+    const named = docsWorld(OWNER)
+    named.docs[uid(410)] = doc(410, null, null, 'Rota', `Ask @[Omar Member](user:${uid(MEMBER)}) first`, 'z')
+    expect(shown(paletteItems(at(OWNER, { snap: named }), 'ask @omar'))).toEqual(['Pages: Rota'])
+    expect(shown(paletteItems(at(OWNER, { snap: named }), '](user:'))).toEqual([])
+  })
+
+  it('lists live pages before archived ones, those it names first, then the newest saved', () => {
+    const snap = docsWorld(OWNER)
+    const at_ = (n: number, title: string, content: string, updated: string, archived = false) => {
+      snap.docs[uid(n)] = {
+        ...doc(n, null, null, title, content, `p${n}`),
+        updated_at: updated,
+        archived_at: archived ? '2026-12-07T10:00:00Z' : null,
+      }
+    }
+    at_(501, 'Seeds', 'Garden seeds', '2026-12-08T10:00:00Z')
+    at_(502, 'Old garden', '', '2026-12-01T10:00:00Z')
+    at_(503, 'Garden plan', '', '2026-12-05T10:00:00Z')
+    at_(504, 'Garden shed', '', '2026-12-09T10:00:00Z', true)
+    at_(505, 'Tools', 'for the garden', '2026-12-09T10:00:00Z', true)
+    at_(506, 'Garden gate', '', '2026-12-05T10:00:00Z')
+    expect(shown(paletteItems(at(OWNER, { snap }), 'garden'))).toEqual([
+      'Pages: Garden plan',
+      'Pages: Garden gate',
+      'Pages: Old garden',
+      'Pages: Seeds',
+      'Pages: Garden shed (archived)',
+    ])
+    expect(paletteItems(at(OWNER, { snap }), 'garden')[0]).toMatchObject({ kind: 'page', page: snap.docs[uid(503)] })
   })
 
   it('asks the server for messages once two characters are typed', () => {

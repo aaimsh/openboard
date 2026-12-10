@@ -101,7 +101,7 @@ test('Cmd-K finds channels, people and messages the person can see, and opens th
   await expect(k.field).toBeFocused()
   await expect(k.field).toHaveAttribute(
     'placeholder',
-    'Search work items, projects, channels, people, messages… or type a command',
+    'Search work items, projects, channels, people, pages, messages… or type a command',
   )
   await page.keyboard.type('#find')
   await named(k.group('Channels'), ['#find-news'])

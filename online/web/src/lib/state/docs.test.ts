@@ -142,6 +142,10 @@ describe('who may do what with a page', () => {
     expect(typeof s.begin({ type: 'ArchiveProject', id: uid(WEB) }, T0)).toBe('object')
     expect(levelIn(shown(s), PLAN)).toBe(Level.View)
     expect(s.begin({ type: 'RestoreDoc', id: uid(PLAN) }, T0)).toBe('not-allowed')
+    // Its managers keep managing it (to unarchive it), but no page is made in it.
+    expect(canCreate(shown(s), uid(WEB), null), 'no page made in it, by its managers neither').toBe(false)
+    const made = { id: uid(9), project_id: uid(WEB), parent_id: null, title: 'X', content: '' }
+    expect(s.begin({ type: 'CreateDoc', doc: made }, T0)).toBe('not-allowed')
     expect(levelIn(shown(s), SPEC), 'another project’s page').toBe(Level.Edit)
   })
 
@@ -789,6 +793,25 @@ describe('pages, closely', () => {
       2,
       uid(OWNER),
       timeAt(ms(2)),
+    ])
+  })
+
+  it('says a version was restored once the server took it, and why not when it didn’t', () => {
+    const s = live(OWNER)
+    const restore: Op = { type: 'RestoreRevision', id: uid(PLAN), revision: uid(7), base_version: 1, content: 'Old' }
+    const first = s.begin(restore, ms(1)) as PerformCmd
+    expect(s.takeNotices(), 'not before the answer').toEqual([])
+    s.receive(done(first.op, 9), ms(2))
+    expect(s.takeNotices()).toEqual([{ type: 'restored', doc: uid(PLAN) }])
+    // Other changes to the page say nothing when taken.
+    const rename = s.begin({ type: 'RenameDoc', id: uid(PLAN), title: 'Plan B' }, ms(3)) as PerformCmd
+    s.receive(done(rename.op, 10), ms(4))
+    expect(s.takeNotices()).toEqual([])
+    const again = s.begin({ ...restore, base_version: 2 }, ms(5)) as PerformCmd
+    const editing = apiError(409, 'editing', 'Omar Member is editing this page.', { user_id: uid(MEMBER) })
+    s.receive(failed(again.op, editing), ms(6))
+    expect(s.takeNotices()).toEqual([
+      { type: 'refused', message: 'Omar Member is editing this page.', op: { ...restore, base_version: 2 } },
     ])
   })
 

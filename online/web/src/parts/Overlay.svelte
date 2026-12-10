@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte'
+  import { untrack, type Snippet } from 'svelte'
   import Icon from './Icon.svelte'
 
   interface Props {
@@ -16,13 +16,26 @@
     /** Shows only if it is still open after a moment: it stands in for a dialog whose code is
      * still loading, which mostly comes sooner. */
     late?: boolean
+    /** What in its body takes the keyboard as it opens, in place of its first field or button. */
+    first?: string
     onclose: () => void
     children: Snippet
     /** The buttons along the bottom. */
     footer?: Snippet
   }
 
-  let { heading, bar, name, wide = false, tall = false, late = false, onclose, children, footer }: Props = $props()
+  let {
+    heading,
+    bar,
+    name,
+    wide = false,
+    tall = false,
+    late = false,
+    first = ':is(input, textarea, select, button)',
+    onclose,
+    children,
+    footer,
+  }: Props = $props()
   const id = $props.id()
   let sheet: HTMLElement
   let pressedOutside = false
@@ -31,7 +44,7 @@
   // it back to whatever had it: the shell knows that, from before the page under the sheet went
   // inert.)
   $effect(() => {
-    ;(sheet.querySelector<HTMLElement>('.sb :is(input, textarea, select, button)') ?? sheet).focus()
+    ;(sheet.querySelector<HTMLElement>(`.sb ${untrack(() => first)}`) ?? sheet).focus()
   })
 
   function keydown(e: KeyboardEvent) {

@@ -1,16 +1,21 @@
 // Cmd-K: the commands that make sense where the page is, then (once something is typed) the
 // projects, work items and modules the person can see, with the Mac app's search scoring and Arabic
 // folding, the channels and the people they can see (choosing someone opens a direct message with
-// them), and the messages the server finds (M4's `palette.rs`, the prototype's palette).
+// them), the pages whose title or text has the words, and the messages the server finds (M5's
+// `palette.rs`, the prototype's palette).
 import { ACTIONS, readiness, type Action, type ActionContext } from './actions'
 import type { Reader } from './markdown'
 import { readerOf } from './reader'
+import { Level } from './state/access'
 import { channelPlace, dmCandidates, dmWith, sidebar } from './state/chat'
-import { scan, type Mention } from './state/chat-rules'
+import { plainText, scan, type Mention } from './state/chat-rules'
+import { level } from './state/docs'
 import { fold } from './state/fold'
-import { search, taskRef } from './state/query'
-import { isolated, trim, words } from './state/text'
+import { foldedText, search, taskRef } from './state/query'
+import { compareAscii, isolated, trim, words } from './state/text'
+import { compareTimes } from './state/time'
 import type { ChannelRecord } from './types/ChannelRecord'
+import type { DocRecord } from './types/DocRecord'
 import type { MessageRecord } from './types/MessageRecord'
 import type { ModuleRecord } from './types/ModuleRecord'
 import type { PersonRecord } from './types/PersonRecord'
@@ -29,6 +34,8 @@ export type PaletteItem =
   /** Someone to message. `offline`: there is no direct message with them yet, and one can't be
    * started until the connection is back; choosing them says so. */
   | { kind: 'person'; person: PersonRecord; offline: boolean }
+  /** A page whose title or text has what was typed. */
+  | { kind: 'page'; page: DocRecord }
   /** A message the server found: where it is, who wrote it, and the start of its text. */
   | { kind: 'message'; message: MessageRecord; place: string; who: string; text: string }
 
@@ -40,11 +47,15 @@ export const GROUPS = {
   module: 'Modules',
   channel: 'Channels',
   person: 'People',
+  page: 'Pages',
   message: 'Messages',
 } as const satisfies Record<PaletteItem['kind'], string>
 
 /** Work items listed at most, as the Mac app did. */
 const TASKS = 7
+
+/** Pages listed at most, as the prototype's. */
+const PAGES = 5
 
 /** How much of a found message's text its row shows, in characters (the Mac app's). */
 const MESSAGE_CHARS = 120
@@ -93,7 +104,26 @@ export function paletteItems(c: ActionContext, query: string): PaletteItem[] {
     ...dmCandidates(snap)
       .filter((person) => fold(`${person.name} ${person.email}`).includes(q))
       .map((person): PaletteItem => ({ kind: 'person', person, offline: !c.live && !dmWith(snap, person.id) })),
+    ...pages(snap, q).map((page): PaletteItem => ({ kind: 'page', page })),
   ]
+}
+
+/** A page's title and text, folded, as search reads them: the text as it reads, its mentions by
+ * their names. */
+const pageText = foldedText((d: DocRecord) => [d.title, plainText(d.content)])
+
+/** The pages this person can see whose title or text has `q` (folded): live ones before archived
+ * ones, those whose title has it first, then the newest saved (the Mac app's), five at most. */
+function pages(snap: Snapshot, q: string): DocRecord[] {
+  const found: [number, DocRecord][] = []
+  for (const d of Object.values(snap.docs)) {
+    if (level(snap, d) === Level.None) continue
+    const [title, text] = pageText(d) as [string, string]
+    const named = title.includes(q)
+    if (named || text.includes(q)) found.push([(d.archived_at === null ? 0 : 2) + (named ? 0 : 1), d])
+  }
+  found.sort(([x, a], [y, b]) => x - y || compareTimes(b.updated_at, a.updated_at) || compareAscii(a.id, b.id))
+  return found.slice(0, PAGES).map(([, d]) => d)
 }
 
 /** The rows of the messages the server found: those still there, in channels this person still

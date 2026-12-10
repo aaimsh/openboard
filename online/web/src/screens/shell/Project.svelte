@@ -79,7 +79,7 @@
 {#if tab === 'board'}
   <Board {snap} {project} {today} {canEdit} {editable} {reveal} />
 {:else if tab === 'docs'}
-  <Docs {snap} {project} {slug} />
+  <Docs {snap} {project} {slug} {live} />
 {:else if tab === 'archive'}
   <Archive {snap} {project} {today} {canEdit} {live} />
 {:else if tab === 'labels'}

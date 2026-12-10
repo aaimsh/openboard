@@ -6,6 +6,7 @@
   import { pageRows } from '../lib/page'
   import { connection } from '../lib/shell'
   import { canMakeChannels, channelTitle, dmOther, sidebar, unread } from '../lib/state/chat'
+  import { canCreate } from '../lib/state/docs'
   import { activeCount, assignedToMe, me as meIn, openInvites, pinned, projects } from '../lib/state/query'
   import { REFUSALS, type Conn } from '../lib/state/store'
   import { timeAt } from '../lib/state/time'
@@ -43,6 +44,8 @@
     context: ActionContext | null
     onaction: (id: ActionId) => void
     onNewProject: () => void
+    /** Makes a workspace page. */
+    onNewPage: () => void
     onSignOut: () => void
   }
 
@@ -61,6 +64,7 @@
     context,
     onaction,
     onNewProject,
+    onNewPage,
     onSignOut,
   }: Props = $props()
   const search = action('search')
@@ -182,7 +186,18 @@
         </ul>
       {/if}
       <!-- The workspace's pages as a tree, archived ones after them, dimmed (as the Mac app's). -->
-      <div class="sec"><span id="docs-title">Docs</span></div>
+      <div class="sec">
+        <span id="docs-title">Docs</span>
+        {#if canCreate(snap, null, null)}
+          <button
+            type="button"
+            title={conn === 'live' ? 'New page' : REFUSALS.offline}
+            aria-label="New page"
+            disabled={conn !== 'live'}
+            onclick={onNewPage}><Icon name="plus" /></button
+          >
+        {/if}
+      </div>
       {#if pages.length === 0}
         <div class="note">
           {person.role === 'guest'

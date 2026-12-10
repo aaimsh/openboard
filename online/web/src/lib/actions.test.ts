@@ -15,12 +15,15 @@ import type { Overlay } from './overlay'
 import {
   chatWorld,
   DM_OWNER_MEMBER,
+  docsWorld,
   GENERAL,
   GUEST,
+  HANDBOOK,
   LEADS,
   MEMBER,
   OWNER,
   pin,
+  PLAN,
   uid,
   VIEWER,
   WEB,
@@ -33,12 +36,26 @@ import type { View } from './view'
 const BOARD: View = { kind: 'project', key: 'WEB', tab: 'board' }
 
 function at(me: number, more: Partial<ActionContext> = {}): ActionContext {
-  return { snap: world(me), slug: 'acme', view: BOARD, task: undefined, live: true, ...more }
+  return {
+    snap: world(me),
+    slug: 'acme',
+    view: BOARD,
+    task: undefined,
+    live: true,
+    pageHolder: null,
+    reading: false,
+    ...more,
+  }
 }
 
 /** In a channel, with the chat fixtures. */
 function inChannel(me: number, channel: number, more: Partial<ActionContext> = {}): ActionContext {
   return at(me, { snap: chatWorld(me), view: { kind: 'channel', id: uid(channel) }, ...more })
+}
+
+/** On a page, with the pages' fixtures. */
+function onPage(me: number, doc: number, more: Partial<ActionContext> = {}): ActionContext {
+  return at(me, { snap: docsWorld(me), view: { kind: 'doc', id: uid(doc) }, ...more })
 }
 
 /** With WEB-1 (Header) open over the board. */
@@ -69,6 +86,15 @@ class Host implements ActionHost {
   signOut() {
     this.calls.push('sign out')
   }
+  newPage(project: string | null) {
+    this.calls.push(`new page in ${project ?? 'the workspace'}`)
+  }
+  readPage(reading: boolean) {
+    this.calls.push(reading ? 'read' : 'edit')
+  }
+  stopEditing(doc: string) {
+    this.calls.push(`stop editing ${doc}`)
+  }
 }
 
 function run(id: ActionId, c: ActionContext): (string | Overlay | Op)[] {
@@ -96,6 +122,7 @@ describe('the table of actions', () => {
     expect(Object.fromEntries(ACTIONS.map((a) => [a.id, a.keys]))).toEqual({
       'new-task': ['c'],
       'new-project': ['shift+c'],
+      'new-page': ['n p'],
       'new-channel': ['n c'],
       'new-dm': ['n m'],
       invite: ['shift+i'],
@@ -115,6 +142,10 @@ describe('the table of actions', () => {
       'archive-task': ['e'],
       'channel-members': ['shift+u'],
       'edit-channel': ['shift+r'],
+      'edit-page': ['shift+e'],
+      'page-history': ['shift+h'],
+      'move-page': ['shift+m'],
+      'archive-page': ['shift+a'],
       account: ['g u'],
       'sign-out': ['alt+shift+q'],
     })
@@ -135,13 +166,14 @@ describe('the table of actions', () => {
 
   it("lists the page's actions in the workspace menu, in the Mac app's menus, and the work item's in its sheet", () => {
     const page = menu(at(OWNER), PAGE_MENUS)
-    expect(page.map((g) => g.menu)).toEqual(['File', 'Go', 'View', 'Channel', 'Account'])
+    expect(page.map((g) => g.menu)).toEqual(['File', 'Go', 'View', 'Channel', 'Page', 'Account'])
     expect(page.flatMap((g) => g.items.map((i) => i.action.id))).toEqual(
       ACTIONS.filter((a) => a.menu !== 'Work Item').map((a) => a.id),
     )
     expect(page.flatMap((g) => g.items.map((i) => i.text))).toEqual([
       'New Work Item…',
       'New Project…',
+      'New Page',
       'New Channel…',
       'New Direct Message…',
       'Invite People…',
@@ -159,6 +191,10 @@ describe('the table of actions', () => {
       'Members & Access',
       'Channel Members…',
       'Edit Channel…',
+      'Edit or View Page',
+      'Page History…',
+      'Move Page…',
+      'Archive or Restore Page',
       'Account…',
       'Sign Out',
     ])
@@ -171,7 +207,7 @@ describe('the table of actions', () => {
   })
 
   it("keeps the table in its menus' order, so Cmd-K lists commands that way, Sign Out last", () => {
-    const order = ['File', 'Go', 'View', 'Work Item', 'Channel', 'Account']
+    const order = ['File', 'Go', 'View', 'Work Item', 'Channel', 'Page', 'Account']
     const places = ACTIONS.map((a) => order.indexOf(a.menu))
     expect(places).toEqual([...places].sort((a, b) => a - b))
     expect(ACTIONS.at(-1)!.id).toBe('sign-out')
@@ -181,6 +217,7 @@ describe('the table of actions', () => {
     expect(ready(at(OWNER))).toEqual([
       'new-task',
       'new-project',
+      'new-page',
       'new-channel',
       'new-dm',
       'invite',
@@ -201,6 +238,7 @@ describe('the table of actions', () => {
     ])
     expect(ready(at(OWNER, { view: { kind: 'home' } })), 'no project on screen').toEqual([
       'new-project',
+      'new-page',
       'new-channel',
       'new-dm',
       'invite',
@@ -218,11 +256,15 @@ describe('the table of actions', () => {
       ready(at(OWNER, { view: { kind: 'home' } })),
     )
     expect(ready(at(VIEWER)), 'a viewer adds nothing').not.toContain('new-task')
+    expect(ready(at(VIEWER)), 'a viewer adds no page').not.toContain('new-page')
     expect(ready(at(GUEST)), 'guests make no projects').not.toContain('new-project')
     expect(ready(at(GUEST)), 'a guest who edits WEB').toContain('new-task')
+    expect(ready(at(GUEST)), 'and adds its pages').toContain('new-page')
+    expect(ready(at(GUEST, { view: { kind: 'home' } })), 'guests make no workspace pages').not.toContain('new-page')
     const archived = at(MEMBER)
     archived.snap.projects[uid(WEB)] = { ...archived.snap.projects[uid(WEB)]!, archived_at: '2026-12-06T10:00:00Z' }
     expect(ready(archived), "an archived project can't be added to").not.toContain('new-task')
+    expect(ready(archived)).not.toContain('new-page')
 
     expect(ready(sheet(MEMBER))).toEqual([
       ...ready(at(MEMBER)).slice(0, -2),
@@ -266,6 +308,7 @@ describe('the table of actions', () => {
     expect(ACTIONS.filter((a) => readiness(a, offline) === 'offline').map((a) => a.id)).toEqual([
       'new-task',
       'new-project',
+      'new-page',
       'new-channel',
       'pin',
       'archive-task',
@@ -275,6 +318,7 @@ describe('the table of actions', () => {
     const page = menu(offline, PAGE_MENUS)
     // New Direct Message and Invite People open; what their dialogs change waits.
     expect(page[0]!.items.map((i) => i.state)).toEqual([
+      'offline',
       'offline',
       'offline',
       'offline',
@@ -291,6 +335,7 @@ describe('the table of actions', () => {
     const c = sheet(OWNER)
     expect(run('new-task', c)).toEqual([{ kind: 'new-task', project: uid(WEB), lane: null }])
     expect(run('new-project', c)).toEqual([{ kind: 'new-project' }])
+    expect(run('new-page', c)).toEqual([`new page in ${uid(WEB)}`])
     expect(run('search', c)).toEqual(['search'])
     expect(run('home', c)).toEqual(['/w/acme'])
     expect(run('assigned', c)).toEqual(['/w/acme/assigned'])
@@ -372,5 +417,109 @@ describe('the table of actions', () => {
       ['Pin or Unpin Work Item', 'unavailable'],
       ['Archive or Restore Work Item', 'unavailable'],
     ])
+  })
+
+  it("offers a page's actions on its screen, to whom they make sense", () => {
+    const pages: ActionId[] = ['new-page', 'edit-page', 'page-history', 'move-page', 'archive-page']
+    const offered = (c: ActionContext) => ready(c).filter((id) => pages.includes(id))
+    expect(offered(onPage(OWNER, PLAN))).toEqual(pages)
+    expect(offered(onPage(OWNER, HANDBOOK)), 'a workspace page').toEqual(pages)
+    expect(offered(onPage(VIEWER, PLAN)), 'a viewer of its project reads it, and its history').toEqual(['page-history'])
+    expect(offered(onPage(VIEWER, HANDBOOK)), 'members edit the workspace’s pages').toEqual(pages)
+    expect(offered(onPage(GUEST, PLAN)), 'a guest who edits its project').toEqual(pages)
+    expect(offered(onPage(GUEST, HANDBOOK)), "a page they can't see is no page, and no place for one").toEqual([])
+    expect(offered(onPage(OWNER, 999)), 'nor is one not there: a new page goes in the workspace').toEqual(['new-page'])
+    // Nor is one the replica still holds that the person can't see now: a member just made a guest.
+    const demoted = onPage(VIEWER, HANDBOOK)
+    demoted.snap.people[uid(VIEWER)] = { ...demoted.snap.people[uid(VIEWER)]!, role: 'guest' }
+    expect(offered(demoted)).toEqual([])
+
+    // While someone else edits it, it isn't edited or archived here (it would turn read-only under
+    // their typing); it is while this person does.
+    const held = onPage(OWNER, PLAN, { pageHolder: uid(MEMBER) })
+    expect(offered(held)).toEqual(['new-page', 'page-history', 'move-page'])
+    expect(offered(onPage(OWNER, PLAN, { pageHolder: uid(OWNER) }))).toEqual(pages)
+
+    const archived = onPage(MEMBER, PLAN)
+    archived.snap.docs[uid(PLAN)] = { ...archived.snap.docs[uid(PLAN)]!, archived_at: '2026-12-06T10:00:00Z' }
+    expect(offered(archived), 'an archived page is read, and restored').toEqual([
+      'new-page',
+      'page-history',
+      'archive-page',
+    ])
+    expect(offered({ ...archived, pageHolder: uid(OWNER) }), 'whoever held it').toContain('archive-page')
+    const viewed = onPage(VIEWER, PLAN)
+    viewed.snap.docs[uid(PLAN)] = { ...viewed.snap.docs[uid(PLAN)]!, archived_at: '2026-12-06T10:00:00Z' }
+    expect(offered(viewed), 'by those who can edit it').toEqual(['page-history'])
+    const shut = onPage(MEMBER, PLAN)
+    shut.snap.docs[uid(PLAN)] = { ...shut.snap.docs[uid(PLAN)]!, archived_at: '2026-12-06T10:00:00Z' }
+    shut.snap.projects[uid(WEB)] = { ...shut.snap.projects[uid(WEB)]!, archived_at: '2026-12-06T10:00:00Z' }
+    expect(offered(shut), 'not while its project is archived, nor are pages made there').toEqual(['page-history'])
+
+    // On a project's page, the project's actions act on its project, as on its tabs.
+    expect(ready(onPage(OWNER, PLAN))).toEqual(expect.arrayContaining(['new-task', 'board', 'docs', 'access']))
+    expect(ready(onPage(OWNER, HANDBOOK))).not.toContain('new-task')
+    expect(ready(onPage(OWNER, HANDBOOK))).not.toContain('board')
+
+    const offline = onPage(OWNER, PLAN, { live: false })
+    expect(
+      pages.map((id) => readiness(action(id), offline)),
+      'Edit and View and History work offline, as on the page',
+    ).toEqual(['offline', 'ready', 'ready', 'offline', 'offline'])
+  })
+
+  it("says what a page's actions do, and does it", () => {
+    const words = (c: ActionContext) => menu(c, ['Page'])[0]!.items.map((i) => [i.text, i.state])
+    const c = onPage(OWNER, PLAN)
+    expect(words(c)).toEqual([
+      ['View Page', 'ready'],
+      ['Page History…', 'ready'],
+      ['Move Page…', 'ready'],
+      ['Archive Page', 'ready'],
+    ])
+    expect(words({ ...c, reading: true })[0]).toEqual(['Edit Page', 'ready'])
+    expect(words({ ...c, pageHolder: uid(MEMBER) })).toEqual([
+      ['Edit or View Page', 'unavailable'],
+      ['Page History…', 'ready'],
+      ['Move Page…', 'ready'],
+      ['Archive Page', 'unavailable'],
+    ])
+    const archived = onPage(OWNER, PLAN)
+    archived.snap.docs[uid(PLAN)] = { ...archived.snap.docs[uid(PLAN)]!, archived_at: '2026-12-06T10:00:00Z' }
+    expect(words(archived)).toEqual([
+      ['Edit or View Page', 'unavailable'],
+      ['Page History…', 'ready'],
+      ['Move Page…', 'unavailable'],
+      ['Restore Page', 'ready'],
+    ])
+    expect(words(at(OWNER)), 'no page on screen').toEqual([
+      ['Edit or View Page', 'unavailable'],
+      ['Page History…', 'unavailable'],
+      ['Move Page…', 'unavailable'],
+      ['Archive or Restore Page', 'unavailable'],
+    ])
+    for (const id of ['edit-page', 'archive-page'] as const) {
+      expect(action(id).paletteLabel?.(c), id).toBe(action(id).menuLabel?.(c))
+      expect(action(id).paletteLabel?.(archived), id).toBe(action(id).menuLabel?.(archived))
+    }
+    expect(action('new-page').paletteLabel?.(c), 'where it goes').toBe('New Page in Website')
+    expect(action('new-page').paletteLabel?.(at(OWNER))).toBe('New Page in Website')
+    expect(action('new-page').paletteLabel?.(onPage(OWNER, HANDBOOK))).toBe('New Workspace Page')
+    expect(action('new-page').paletteLabel?.(at(OWNER, { view: { kind: 'home' } }))).toBe('New Workspace Page')
+
+    expect(run('new-page', c)).toEqual([`new page in ${uid(WEB)}`])
+    expect(run('new-page', onPage(OWNER, HANDBOOK))).toEqual(['new page in the workspace'])
+    expect(run('new-page', at(OWNER, { view: { kind: 'pinned' } }))).toEqual(['new page in the workspace'])
+    expect(run('edit-page', c)).toEqual(['read'])
+    expect(run('edit-page', { ...c, reading: true })).toEqual(['edit'])
+    expect(run('page-history', c)).toEqual([{ kind: 'page-history', doc: uid(PLAN) }])
+    expect(run('move-page', c)).toEqual([{ kind: 'move-page', doc: uid(PLAN) }])
+    expect(run('archive-page', c), 'what was typed in it is saved first').toEqual([
+      `stop editing ${uid(PLAN)}`,
+      { type: 'ArchiveDoc', id: uid(PLAN) },
+    ])
+    expect(run('archive-page', archived)).toEqual([{ type: 'RestoreDoc', id: uid(PLAN) }])
+    expect(run('docs', c), "a project's page: its project's tabs").toEqual(['/w/acme/p/WEB/docs'])
+    expect(run('new-task', c)).toEqual([{ kind: 'new-task', project: uid(WEB), lane: null }])
   })
 })

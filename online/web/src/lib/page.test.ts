@@ -1,12 +1,18 @@
 // A page's screen: M5's page in the desktop app (views/docs.rs) with the prototype's words.
 import { describe, expect, it } from 'vitest'
 import {
+  canRestore,
+  cannotCreate,
   conflictBy,
   leaseEndedText,
   mentionsOf,
+  moveOp,
+  moveRows,
+  pageDialogStays,
   pageNote,
   pagePeople,
   pageRows,
+  revisionLine,
   saveText,
   secondsLeft,
   showsEditor,
@@ -27,6 +33,7 @@ import {
   ONBOARDING,
   OWNER,
   PLAN,
+  SECRET,
   T0,
   task,
   TODO,
@@ -35,6 +42,7 @@ import {
   WEB,
 } from './state/fixtures'
 import { timeAt } from './state/time'
+import type { RevisionRecord } from './types/RevisionRecord'
 import type { Snapshot } from './types/Snapshot'
 
 const lease = (page: number, user: number, ms: number) => ({
@@ -217,5 +225,109 @@ describe('editing a page', () => {
     expect(conflictBy(snap, uid(MEMBER))).toBe('Omar Member')
     expect(conflictBy(snap, null)).toBe('someone')
     expect(conflictBy(snap, uid(999))).toBe('someone')
+  })
+})
+
+describe("a page's history, its place, and new pages", () => {
+  const revision = (note: RevisionRecord['note'], actor: number | null): RevisionRecord => ({
+    id: uid(800),
+    doc_id: uid(PLAN),
+    version: 3,
+    content: 'Old',
+    actor_id: actor === null ? null : uid(actor),
+    note,
+    at: '2026-12-05T09:00:00Z',
+  })
+
+  it('says what each version was and who made it', () => {
+    const snap = docsWorld(OWNER)
+    expect(revisionLine(snap, revision('created', OWNER))).toEqual({
+      did: 'Created',
+      name: 'Maya Owner',
+      person: snap.people[uid(OWNER)],
+    })
+    expect(revisionLine(snap, revision('edited', MEMBER))).toMatchObject({ did: 'Edited', name: 'Omar Member' })
+    expect(revisionLine(snap, revision('restored', MEMBER))).toMatchObject({ did: 'Restored', name: 'Omar Member' })
+    expect(revisionLine(snap, revision('edited', null))).toEqual({ did: 'Edited', name: 'Someone', person: undefined })
+    expect(revisionLine(snap, revision('edited', 999)), "someone this person can't see").toEqual({
+      did: 'Edited',
+      name: 'Someone',
+      person: undefined,
+    })
+  })
+
+  it('restores a version for those who edit the page, while nobody else is', () => {
+    const snap = docsWorld(OWNER)
+    const plan = snap.docs[uid(PLAN)]!
+    expect(canRestore(snap, plan, null)).toBe(true)
+    expect(canRestore(snap, plan, uid(OWNER)), 'this person editing it').toBe(true)
+    expect(canRestore(snap, plan, uid(MEMBER)), 'someone else editing it').toBe(false)
+    const viewer = docsWorld(VIEWER)
+    expect(canRestore(viewer, viewer.docs[uid(PLAN)]!, null), 'a viewer of its project').toBe(false)
+    const archived = { ...plan, archived_at: '2026-12-06T10:00:00Z' }
+    expect(canRestore(snap, archived, null), 'not while it is archived').toBe(false)
+  })
+
+  it('offers the top of its place (by its name) and the pages it can go under, marking where it is', () => {
+    const snap = docsWorld(OWNER)
+    snap.docs[uid(420)] = doc(420, null, ONBOARDING, 'First week', '', 'a')
+    snap.docs[uid(421)] = doc(421, null, null, 'Policies', '', 'b')
+    snap.docs[uid(422)] = { ...doc(422, null, null, 'Old policies', '', 'c'), archived_at: '2026-12-06T10:00:00Z' }
+    const rows = (n: number) => moveRows(snap, snap.docs[uid(n)]!).map((r) => [r.parent, r.depth, r.title, r.here])
+    expect(rows(ONBOARDING), 'not under itself or a page below it, nor an archived page').toEqual([
+      [null, 0, 'Workspace', false],
+      [uid(HANDBOOK), 1, 'Handbook', true],
+      [uid(421), 1, 'Policies', false],
+    ])
+    expect(rows(421)).toEqual([
+      [null, 0, 'Workspace', true],
+      [uid(HANDBOOK), 1, 'Handbook', false],
+      [uid(ONBOARDING), 2, 'Onboarding', false],
+      [uid(420), 3, 'First week', false],
+    ])
+    expect(rows(PLAN), "a project's pages stay in it").toEqual([[null, 0, 'Website', true]])
+    const guest = docsWorld(GUEST)
+    guest.docs[uid(430)] = doc(430, WEB, null, 'Notes', '', 'b')
+    expect(moveRows(guest, guest.docs[uid(PLAN)]!).map((r) => r.title)).toEqual(['Website', 'Notes'])
+  })
+
+  it('moves a page last under the place picked, and not at all where it is', () => {
+    const snap = docsWorld(OWNER)
+    const onboarding = snap.docs[uid(ONBOARDING)]!
+    expect(moveOp(onboarding, null)).toEqual({
+      type: 'MoveDoc',
+      id: uid(ONBOARDING),
+      parent_id: null,
+      after: null,
+      before: null,
+    })
+    expect(moveOp(onboarding, uid(HANDBOOK)), 'where it is').toBeNull()
+    expect(moveOp(snap.docs[uid(HANDBOOK)]!, null)).toBeNull()
+  })
+
+  it("says why a page can't be made in a place", () => {
+    expect(cannotCreate(docsWorld(OWNER), uid(WEB))).toBeNull()
+    expect(cannotCreate(docsWorld(OWNER), null)).toBeNull()
+    expect(cannotCreate(docsWorld(GUEST), uid(WEB)), 'a guest who edits the project').toBeNull()
+    expect(cannotCreate(docsWorld(GUEST), null)).toBe(
+      "Guests can't make workspace pages. Your project pages are in each project.",
+    )
+    expect(cannotCreate(docsWorld(VIEWER), uid(WEB))).toBe('You can view this project, not edit it.')
+    const shut = docsWorld(OWNER)
+    shut.projects[uid(SECRET)] = { ...shut.projects[uid(SECRET)]!, archived_at: '2026-12-06T10:00:00Z' }
+    expect(cannotCreate(shut, uid(SECRET))).toBe('This project is archived, so its pages are read-only.')
+  })
+
+  it('keeps History open while the page can be seen, and Move while it can be moved', () => {
+    const snap = docsWorld(MEMBER)
+    expect(pageDialogStays(snap, { kind: 'page-history', doc: uid(PLAN) })).toBe(true)
+    expect(pageDialogStays(snap, { kind: 'move-page', doc: uid(PLAN) })).toBe(true)
+    expect(pageDialogStays(snap, { kind: 'page-history', doc: uid(999) }), 'a page gone').toBe(false)
+    expect(pageDialogStays(snap, { kind: 'move-page', doc: uid(999) })).toBe(false)
+    const archived = docsWorld(MEMBER)
+    archived.docs[uid(PLAN)] = { ...archived.docs[uid(PLAN)]!, archived_at: '2026-12-06T10:00:00Z' }
+    expect(pageDialogStays(archived, { kind: 'page-history', doc: uid(PLAN) }), 'archived, it is read').toBe(true)
+    expect(pageDialogStays(archived, { kind: 'move-page', doc: uid(PLAN) }), 'and not moved').toBe(false)
+    expect(pageDialogStays(snap, { kind: 'palette' }), 'not a page’s dialog').toBe(true)
   })
 })

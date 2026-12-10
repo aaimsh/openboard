@@ -95,6 +95,10 @@ fn archived_pages_and_the_pages_of_archived_projects_are_read_only() {
     s.begin(Op::ArchiveProject { id: uid(WEB) }, t0()).unwrap();
     assert_eq!(level(&s, PLAN), Level::View);
     assert!(s.begin(Op::RestoreDoc { id: uid(PLAN) }, t0()).is_err());
+    // Its managers keep managing it (to unarchive it), but no page is made in it.
+    assert!(!docs::can_create(shown(&s), Some(uid(WEB)), None), "no page made in it, by its managers neither");
+    let new = NewDoc { id: uid(9), project_id: Some(uid(WEB)), parent_id: None, title: "X".into(), content: "".into() };
+    assert!(s.begin(Op::CreateDoc(new), t0()).is_err());
 }
 
 #[test]

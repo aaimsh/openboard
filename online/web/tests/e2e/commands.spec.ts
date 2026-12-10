@@ -6,6 +6,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { ACTIONS, type ActionId } from '../../src/lib/actions.ts'
 import { parseShortcut, shortcutText } from '../../src/lib/keys.ts'
 import type { ChannelRecord } from '../../src/lib/types/ChannelRecord.ts'
+import type { DocRecord } from '../../src/lib/types/DocRecord.ts'
 import { call, owner } from './owner.ts'
 import { OWNER, WORKSPACE } from './people.ts'
 import { lanes, project, task } from './projects.ts'
@@ -73,17 +74,26 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
     kind: 'private',
     name: 'cmds-room',
   })
+  const notes = await call<DocRecord>(o, 'POST', `/workspaces/${o.ws}/docs`, {
+    project_id: p.id,
+    title: 'Command notes',
+    content: 'What each command does.',
+  })
   const page = await signedIn(browser, OWNER.email)
   const problems = await watch(page)
 
   const board = '/w/acme/p/CMDS'
   const item = `${board}?item=CMDS-1`
   const channel = `/w/acme/c/${room.id}`
+  const doc = `/w/acme/d/${notes.id}`
   const url = (path: string) => new RegExp(`${path}$`)
+  const main = (page: Page) => page.getByRole('main')
 
   // Where each action is tried, and what shows that it ran (and puts the page back as it was).
   let pinned = false
   let archived = false
+  let viewing = false
+  let shelved = false
   const CHECKS: Record<ActionId, { from: string; ran: (page: Page) => Promise<void> }> = {
     'new-task': {
       from: board,
@@ -97,6 +107,18 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
       ran: async (page) => {
         await expect(page.getByRole('dialog', { name: 'New project' })).toBeVisible()
         await page.keyboard.press('Escape')
+      },
+    },
+    // A new page in the project, open with its title chosen to type over.
+    'new-page': {
+      from: board,
+      ran: async (page) => {
+        await expect(page).toHaveURL(/\/w\/acme\/d\/[0-9a-f-]{36}$/)
+        const title = main(page).getByRole('textbox', { name: 'Page title' })
+        await expect(title).toBeFocused()
+        await expect(title).toHaveValue('Untitled')
+        expect(await title.evaluate((t: HTMLInputElement) => [t.selectionStart, t.selectionEnd])).toEqual([0, 8])
+        await expect(main(page).locator('.place')).toHaveText('Commands ›')
       },
     },
     'new-channel': {
@@ -173,6 +195,38 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
         await page.keyboard.press('Escape')
       },
     },
+    'edit-page': {
+      from: doc,
+      ran: async (page) => {
+        viewing = !viewing
+        const view = main(page).getByRole('button', { name: 'View', exact: true })
+        await expect(view).toHaveAttribute('aria-pressed', String(viewing))
+        await expect(main(page).getByRole('textbox', { name: 'Page title' })).toHaveCount(viewing ? 0 : 1)
+      },
+    },
+    'page-history': {
+      from: doc,
+      ran: async (page) => {
+        await expect(page.getByRole('dialog', { name: 'History of Command notes' })).toBeVisible()
+        await page.keyboard.press('Escape')
+      },
+    },
+    'move-page': {
+      from: doc,
+      ran: async (page) => {
+        await expect(page.getByRole('dialog', { name: 'Move Command notes' })).toBeVisible()
+        await page.keyboard.press('Escape')
+      },
+    },
+    'archive-page': {
+      from: doc,
+      ran: async (page) => {
+        shelved = !shelved
+        await expect(main(page).getByText('Archived: read-only', { exact: true })).toHaveCount(shelved ? 1 : 0)
+        const button = shelved ? 'Restore' : 'Archive'
+        await expect(main(page).getByRole('button', { name: button, exact: true })).toBeEnabled()
+      },
+    },
     account: { from: board, ran: (page) => expect(page).toHaveURL(url('/w/acme/account')) },
     'sign-out': {
       from: '/w/acme',
@@ -195,7 +249,11 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
         entry = page.getByRole('menuitem').filter({ hasText: a.id === 'pin' ? /^(Pin|Unpin)/ : /^(Archive|Restore)/ })
       } else {
         await workspaceMenu(page).click()
-        entry = named(page.getByRole('menuitem'), a.name)
+        // The Page menu's says what it does now.
+        const now =
+          a.id === 'edit-page' ? /^(Edit|View) Page/ : a.id === 'archive-page' ? /^(Archive|Restore) Page/ : null
+        entry =
+          now === null ? named(page.getByRole('menuitem'), a.name) : page.getByRole('menuitem').filter({ hasText: now })
       }
       for (const cap of shortcutText(a.keys[0]!, MAC)) {
         await expect(entry.locator('kbd', { hasText: cap })).toHaveCount(1)
@@ -224,6 +282,9 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
       // What Cmd-K says where the page behind it can't be seen.
       const said: Partial<Record<ActionId, string>> = {
         'new-task': 'New Work Item in Commands',
+        'new-page': 'New Page in Commands',
+        'edit-page': `${viewing ? 'Edit' : 'View'} Page`,
+        'archive-page': `${shelved ? 'Restore' : 'Archive'} Page`,
         pin: `${pinned ? 'Unpin' : 'Pin'} CMDS-1`,
         'archive-task': `${archived ? 'Restore' : 'Archive'} CMDS-1`,
         'channel-members': 'Members of #cmds-room',
@@ -269,6 +330,7 @@ test('Cmd-K finds the work items, projects and modules the person can see, in an
   await expect(palette(page)).toBeFocused()
   await expect(options(page)).toHaveText([
     /^\s*New Work Item in Palette Place…/,
+    /^\s*New Page in Palette Place/,
     /^\s*New Direct Message…/,
     /^\s*Go to Home/,
     /^\s*Show Work Assigned to Me/,
@@ -556,7 +618,14 @@ test('the menus work by keyboard, keep keys to themselves, and the work item men
   await expect(items.nth(1)).toHaveText(/^New Project…/)
   await expect(items.nth(1)).toBeFocused()
   // Its groups are the Mac app's menus.
-  await expect(page.getByRole('menu').getByRole('group')).toHaveText([/^File/, /^Go/, /^View/, /^Channel/, /^Account/])
+  await expect(page.getByRole('menu').getByRole('group')).toHaveText([
+    /^File/,
+    /^Go/,
+    /^View/,
+    /^Channel/,
+    /^Page/,
+    /^Account/,
+  ])
   // Keys in a menu are the menu's: G then H goes nowhere.
   await page.keyboard.press('g')
   await page.keyboard.press('h')

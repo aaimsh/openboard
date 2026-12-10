@@ -1,26 +1,28 @@
 // Every action of the signed-in page, once: its name, its menu, its shortcuts, whether Cmd-K offers
 // it, where it makes sense, and what it does. The workspace menu, the work item's menu, the
 // shortcuts and Cmd-K are all made from this table, so an action can't have one without the
-// others (the Mac app's `actions.rs`, with M2's to M4's actions). Closing isn't an action here:
+// others (the Mac app's `actions.rs`, with M2's to M5's actions). Closing isn't an action here:
 // whatever is open over the page closes with Esc and its × button.
 import type { Overlay } from './overlay'
 import { isStaff } from './people'
 import { workspacePath } from './route'
 import { Level } from './state/access'
 import { canEditChannel, canMakeChannels, channelById } from './state/chat'
+import { canCreate, level as pageLevel, levelUnarchived, visibleDoc } from './state/docs'
 import { standInPinId, type Op } from './state/ops'
 import { level, myRole, pinOf, taskRef } from './state/query'
 import type { ChannelRecord } from './types/ChannelRecord'
+import type { DocRecord } from './types/DocRecord'
 import type { ProjectRecord } from './types/ProjectRecord'
 import type { Snapshot } from './types/Snapshot'
 import type { TaskRecord } from './types/TaskRecord'
 import { findProject, pathOf, staffOnly, type Place, type Tab, type View } from './view'
 
 /** The Mac app's menus. */
-export type MenuName = 'File' | 'Go' | 'View' | 'Work Item' | 'Channel' | 'Account'
+export type MenuName = 'File' | 'Go' | 'View' | 'Work Item' | 'Channel' | 'Page' | 'Account'
 
 /** The workspace menu, on the workspace's name in the sidebar, has these. */
-export const PAGE_MENUS: readonly MenuName[] = ['File', 'Go', 'View', 'Channel', 'Account']
+export const PAGE_MENUS: readonly MenuName[] = ['File', 'Go', 'View', 'Channel', 'Page', 'Account']
 /** The open work item's menu, in its sheet, has these: the page under the sheet can't be used
  * while it is open, the workspace menu with it. */
 export const ITEM_MENUS: readonly MenuName[] = ['Work Item']
@@ -28,6 +30,7 @@ export const ITEM_MENUS: readonly MenuName[] = ['Work Item']
 export type ActionId =
   | 'new-task'
   | 'new-project'
+  | 'new-page'
   | 'new-channel'
   | 'new-dm'
   | 'invite'
@@ -47,6 +50,10 @@ export type ActionId =
   | 'archive-task'
   | 'channel-members'
   | 'edit-channel'
+  | 'edit-page'
+  | 'page-history'
+  | 'move-page'
+  | 'archive-page'
   | 'account'
   | 'sign-out'
 
@@ -59,6 +66,10 @@ export interface ActionContext {
   task: TaskRecord | undefined
   /** Changes can be made: the page is live. */
   live: boolean
+  /** Who is editing the page on screen now (its lease, from the live session), if anyone. */
+  pageHolder: string | null
+  /** This person picked View on the page on screen: they read it rather than edit it. */
+  reading: boolean
 }
 
 /** What actions act through: the signed-in page. */
@@ -69,6 +80,14 @@ export interface ActionHost {
   /** Opens Cmd-K. */
   search(): void
   signOut(): void
+  /** Makes an "Untitled" page last in a project's pages (`project`) or the workspace's (null), and
+   * opens it to edit, its title chosen to type over. */
+  newPage(project: string | null): void
+  /** Shows the page on screen to read (true: what was typed in it is saved, and it is let go for
+   * others) or to edit. */
+  readPage(reading: boolean): void
+  /** What was typed in a page is saved, then the page is let go. */
+  stopEditing(doc: string): void
 }
 
 export interface Action {
@@ -91,9 +110,24 @@ export interface Action {
   run(c: ActionContext, host: ActionHost): void
 }
 
-/** The project on screen. */
+/** The page on screen, if this person can see it. */
+function onPage(c: ActionContext): DocRecord | undefined {
+  return c.view.kind === 'doc' ? visibleDoc(c.snap, c.view.id) : undefined
+}
+
+/** The project on screen: one of its tabs, or one of its pages (the Mac app's). */
 function shown(c: ActionContext): ProjectRecord | undefined {
-  return c.view.kind === 'project' ? findProject(c.snap, c.view.key) : undefined
+  if (c.view.kind === 'project') return findProject(c.snap, c.view.key)
+  const project = onPage(c)?.project_id ?? null
+  return project !== null && Object.hasOwn(c.snap.projects, project) ? c.snap.projects[project] : undefined
+}
+
+/** Whether the page on screen can be edited here now: this person edits it, and nobody else holds
+ * it. */
+function pageEditable(c: ActionContext): DocRecord | undefined {
+  const page = onPage(c)
+  if (page === undefined || pageLevel(c.snap, page) < Level.Edit) return undefined
+  return c.pageHolder === null || c.pageHolder === c.snap.me ? page : undefined
 }
 
 /** The channel on screen. */
@@ -140,6 +174,19 @@ function pinned(c: ActionContext) {
   return c.task === undefined ? undefined : pinOf(c.snap, c.task.id)
 }
 
+/** Edit or View, as it would act: View while the person edits the page, Edit while they read it. */
+function editOrView(c: ActionContext): string {
+  if (pageEditable(c) === undefined) return 'Edit or View Page'
+  return c.reading ? 'Edit Page' : 'View Page'
+}
+
+/** Archive or Restore, as it would act on the page on screen. */
+function archiveOrRestore(c: ActionContext): string {
+  const page = onPage(c)
+  if (page === undefined) return 'Archive or Restore Page'
+  return page.archived_at === null ? 'Archive Page' : 'Restore Page'
+}
+
 export const ACTIONS: readonly Action[] = [
   {
     id: 'new-task',
@@ -167,6 +214,21 @@ export const ACTIONS: readonly Action[] = [
       return role !== undefined && role !== 'guest'
     },
     run: (_, host) => host.open({ kind: 'new-project' }),
+  },
+  {
+    id: 'new-page',
+    name: 'New Page',
+    menu: 'File',
+    keys: ['n p'],
+    palette: true,
+    changes: true,
+    // In the project on screen, else in the workspace.
+    available: (c) => canCreate(c.snap, shown(c)?.id ?? null, null),
+    paletteLabel: (c) => {
+      const project = shown(c)
+      return project === undefined ? 'New Workspace Page' : `New Page in ${project.name}`
+    },
+    run: (c, host) => host.newPage(shown(c)?.id ?? null),
   },
   {
     id: 'new-channel',
@@ -292,6 +354,72 @@ export const ACTIONS: readonly Action[] = [
     },
     paletteLabel: (c) => `Edit #${inChannel(c)?.name ?? ''}…`,
     run: (c, host) => host.open({ kind: 'edit-channel', channel: inChannel(c)!.id }),
+  },
+  {
+    id: 'edit-page',
+    name: 'Edit or View Page',
+    menu: 'Page',
+    keys: ['shift+e'],
+    palette: true,
+    // As the page's Edit and View: offline, its editor stays, and what was typed waits there.
+    changes: false,
+    // Not while someone else edits the page: the person can edit it when they stop.
+    available: (c) => pageEditable(c) !== undefined,
+    menuLabel: editOrView,
+    paletteLabel: editOrView,
+    run: (c, host) => host.readPage(!c.reading),
+  },
+  {
+    id: 'page-history',
+    name: 'Page History…',
+    menu: 'Page',
+    keys: ['shift+h'],
+    palette: true,
+    changes: false,
+    available: (c) => onPage(c) !== undefined,
+    run: (c, host) => host.open({ kind: 'page-history', doc: onPage(c)!.id }),
+  },
+  {
+    id: 'move-page',
+    name: 'Move Page…',
+    menu: 'Page',
+    keys: ['shift+m'],
+    palette: true,
+    changes: true,
+    available: (c) => {
+      const page = onPage(c)
+      return page !== undefined && pageLevel(c.snap, page) >= Level.Edit
+    },
+    run: (c, host) => host.open({ kind: 'move-page', doc: onPage(c)!.id }),
+  },
+  {
+    id: 'archive-page',
+    name: 'Archive or Restore Page',
+    menu: 'Page',
+    keys: ['shift+a'],
+    palette: true,
+    changes: true,
+    // An archived page is restored by those who could edit it if it weren't (not while its project
+    // is archived). A page isn't archived while someone else edits it: it would turn read-only
+    // under their typing.
+    available: (c) => {
+      const page = onPage(c)
+      if (page === undefined) return false
+      return page.archived_at === null ? pageEditable(c) !== undefined : levelUnarchived(c.snap, page) >= Level.Edit
+    },
+    menuLabel: archiveOrRestore,
+    paletteLabel: archiveOrRestore,
+    run: (c, host) => {
+      const page = onPage(c)!
+      if (page.archived_at !== null) {
+        host.change({ type: 'RestoreDoc', id: page.id })
+        return
+      }
+      // What was typed in it is saved first: changes go out in order, so the save lands before the
+      // page turns read-only.
+      host.stopEditing(page.id)
+      host.change({ type: 'ArchiveDoc', id: page.id })
+    },
   },
   goTo('account', 'Account…', 'g u', 'account', 'Account'),
   {

@@ -87,6 +87,8 @@
         return `channel ${item.channel.id}`
       case 'person':
         return `person ${item.person.id}`
+      case 'page':
+        return `page ${item.page.id}`
       case 'message':
         return `message ${item.message.id}`
     }
@@ -143,7 +145,7 @@
     <input
       bind:this={input}
       bind:value={query}
-      placeholder="Search work items, projects, channels, people, messages… or type a command"
+      placeholder="Search work items, projects, channels, people, pages, messages… or type a command"
       aria-label="Search"
       dir="auto"
       autocomplete="off"
@@ -223,6 +225,10 @@
     <Avatar name={item.person.name} color={item.person.color} beside />
     <span class="t line" dir="auto">{item.person.name}</span>
     {#if item.offline}<span class="faint">Offline</span>{/if}
+  {:else if item.kind === 'page'}
+    <Icon name="doc" />
+    <span class="t line" dir="auto">{item.page.title}</span>
+    {#if item.page.archived_at !== null}<span class="faint">archived</span>{/if}
   {:else}
     <!-- Each part in its own direction, so an Arabic name doesn't turn the line around. -->
     <Icon name="msg" />

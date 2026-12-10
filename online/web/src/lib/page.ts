@@ -2,12 +2,26 @@
 // (the sidebar's, a project's Docs tab), what shows under a page's header (who is editing it, or
 // why it can only be read), the text it shows, and where it is mentioned; and editing it: when the
 // editor shows, whom `@` offers, how the text stands, saving the title, and what the person is told
-// when a lease ends or a save crosses someone else's.
+// when a lease ends or a save crosses someone else's; its History and where Move puts it, and why
+// a page can't be made somewhere.
+import type { Overlay } from './overlay'
 import { Level } from './state/access'
 import { notePeople } from './state/chat'
-import { archived, level, mentioningDoc, tree, type LiveText, type SaveState } from './state/docs'
+import {
+  archived,
+  canCreate,
+  crumbs,
+  level,
+  mentioningDoc,
+  parentsFor,
+  tree,
+  visibleDoc,
+  type LiveText,
+  type SaveState,
+} from './state/docs'
 import { docTitle } from './state/docs-rules'
 import { Invalid } from './state/invalid'
+import type { Op } from './state/ops'
 import { members } from './state/query'
 import { trim } from './state/text'
 import { timeKey } from './state/time'
@@ -16,6 +30,7 @@ import type { DocLease } from './types/DocLease'
 import type { DocRecord } from './types/DocRecord'
 import type { MessageRecord } from './types/MessageRecord'
 import type { PersonRecord } from './types/PersonRecord'
+import type { RevisionRecord } from './types/RevisionRecord'
 import type { Snapshot } from './types/Snapshot'
 import type { TaskRecord } from './types/TaskRecord'
 
@@ -162,4 +177,71 @@ export function leaseEndedText(mine: boolean, canEdit: boolean): string | null {
 /** Who saved the text this person's save crossed, by name, or "someone". */
 export function conflictBy(snap: Snapshot, by: string | null): string {
   return (by !== null && Object.hasOwn(snap.people, by) ? snap.people[by]?.name : undefined) ?? 'someone'
+}
+
+// --- History, Move, New page ---
+
+/** What a version of a page was, and who made it: someone this person can't see is "Someone". */
+export function revisionLine(
+  snap: Snapshot,
+  r: RevisionRecord,
+): { did: string; name: string; person: PersonRecord | undefined } {
+  const did = r.note === 'created' ? 'Created' : r.note === 'edited' ? 'Edited' : 'Restored'
+  const person = r.actor_id !== null && Object.hasOwn(snap.people, r.actor_id) ? snap.people[r.actor_id] : undefined
+  return { did, name: person?.name ?? 'Someone', person }
+}
+
+/** Whether this person can restore an earlier version of a page: they edit it, and nobody else is
+ * editing it now (`holder`). */
+export function canRestore(snap: Snapshot, doc: DocRecord, holder: string | null): boolean {
+  return level(snap, doc) >= Level.Edit && (holder === null || holder === snap.me)
+}
+
+/** A place Move can put a page: under `parent`, or at the top of its place (`parent` null, `title`
+ * the place's name), with its depth in the list, and whether the page is there now. */
+export interface MoveRow {
+  parent: string | null
+  depth: number
+  title: string
+  here: boolean
+}
+
+/** Where a page can go: the top of its place, or under one of its place's live pages this person
+ * can edit (not the page itself or one below it), in tree order. */
+export function moveRows(snap: Snapshot, doc: DocRecord): MoveRow[] {
+  return [
+    { parent: null, depth: 0, title: crumbs(snap, doc)[0]!, here: doc.parent_id === null },
+    ...parentsFor(snap, doc).map(([depth, d]) => ({
+      parent: d.id,
+      depth: depth + 1,
+      title: d.title,
+      here: doc.parent_id === d.id,
+    })),
+  ]
+}
+
+/** Moving a page under `parent`, last there with the pages under it; nothing where it is now. */
+export function moveOp(doc: DocRecord, parent: string | null): Op | null {
+  if (doc.parent_id === parent) return null
+  return { type: 'MoveDoc', id: doc.id, parent_id: parent, after: null, before: null }
+}
+
+/** Why this person can't make a page in the workspace (`project` null) or a project; null when they
+ * can. */
+export function cannotCreate(snap: Snapshot, project: string | null): string | null {
+  if (canCreate(snap, project, null)) return null
+  if (project === null) return "Guests can't make workspace pages. Your project pages are in each project."
+  const p = Object.hasOwn(snap.projects, project) ? snap.projects[project] : undefined
+  return p !== undefined && p.archived_at !== null
+    ? 'This project is archived, so its pages are read-only.'
+    : 'You can view this project, not edit it.'
+}
+
+/** Whether a page's dialog stays open: History while the page can be seen, Move while it can be
+ * moved. Other dialogs aren't a page's. */
+export function pageDialogStays(snap: Snapshot, overlay: Overlay): boolean {
+  if (overlay.kind !== 'page-history' && overlay.kind !== 'move-page') return true
+  const doc = visibleDoc(snap, overlay.doc)
+  if (doc === undefined) return false
+  return overlay.kind === 'page-history' || level(snap, doc) >= Level.Edit
 }

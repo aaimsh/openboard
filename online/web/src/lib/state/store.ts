@@ -123,6 +123,8 @@ export type Notice =
   /** A page's lease ran out: this person's (`mine`: they stopped typing for 30 s), or someone
    * else's. */
   | { type: 'lease-ended'; doc: string; mine: boolean }
+  /** The server took an earlier version of a page as its new one (History's Restore). */
+  | { type: 'restored'; doc: string }
 
 /** Why a change was not even sent. */
 export type Refusal = 'not-loaded' | 'offline' | 'not-allowed'
@@ -308,6 +310,7 @@ export class Store {
         if (p === undefined) break
         p.ackedAt = now
         p.seq = update.seq
+        if (p.op.type === 'RestoreRevision') this.#notices.push({ type: 'restored', doc: p.op.id })
         this.#settle()
         this.#recompute()
         // A page's save answers to the page's editing.

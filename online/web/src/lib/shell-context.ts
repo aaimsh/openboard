@@ -61,6 +61,11 @@ export interface PagesContext {
   type(doc: string, text: string): void
   /** This person leaves a page, or views it: what they typed is saved, then the page let go. */
   stop(doc: string): void
+  /** Whether this page was just made here, once: it opens with its title chosen, to type over. */
+  made(doc: string): boolean
+  /** Makes an "Untitled" page last in a project's pages (`project`) or the workspace's (null), and
+   * opens it to edit. */
+  newPage(project: string | null): void
 }
 
 export const [shellContext, setShellContext] = createContext<ShellContext>()

@@ -9,7 +9,7 @@
   import { Lazy } from '../lib/lazy.svelte'
   import type { Me, WorkspaceRef } from '../lib/me'
   import type { Overlay, PageConflict as Crossed } from '../lib/overlay'
-  import { leaseEndedText } from '../lib/page'
+  import { leaseEndedText, pageDialogStays } from '../lib/page'
   import { isStaff } from '../lib/people'
   import { workspacePath } from '../lib/route'
   import { closeItem, go } from '../lib/router.svelte'
@@ -93,8 +93,15 @@
   /** The owner's and admins' screens are Not found for everyone else (and stop showing for someone
    * who stops being one). */
   const hidden = $derived(snap !== null && staffOnly(view) && !isStaff(snap))
-  /** What the menus, the shortcuts and Cmd-K act on. */
-  const context = $derived<ActionContext | null>(snap === null ? null : { snap, slug, view, task, live })
+  const pageId = $derived(page?.id ?? null)
+  /** The page on screen that the person picked View on: they read it until they pick Edit, or it
+   * goes from the screen. */
+  let readingPage = $state<string | null>(null)
+  const reading = $derived(pageId !== null && readingPage === pageId)
+  $effect(() => {
+    void pageId
+    untrack(() => (readingPage = null))
+  })
 
   // One thing open over the page at a time. The keyboard goes back to where it was when it closes.
   // A work item's sheet shows when nothing else is open.
@@ -259,6 +266,40 @@
     },
   }
 
+  /** A page made here, which opens with its title chosen to type over. */
+  let madePage: string | null = null
+
+  function pageAddress(id: string): string {
+    return workspacePath(slug, ...pathOf({ kind: 'doc', id }))
+  }
+
+  /** Makes an "Untitled" page last in a project's pages or the workspace's, and opens it to edit.
+   * Cmd-K closes without giving the keyboard back: the page's title takes it. */
+  function newPage(project: string | null) {
+    const id = newId()
+    const doc = { id, project_id: project, parent_id: null, title: 'Untitled', content: '' }
+    if (!change({ type: 'CreateDoc', doc })) return
+    madePage = id
+    close(false)
+    go(pageAddress(id))
+  }
+
+  /** The server didn't make a page: from its screen, which shows nothing now, the person goes back
+   * to where they made it, or Home. The toast says why. */
+  function unmadePage(id: string) {
+    if (location.pathname !== pageAddress(id)) return
+    if ((history.state as { from?: string } | null)?.from !== undefined) history.back()
+    else go(workspacePath(slug), { replace: true })
+  }
+
+  /** The page on screen is read (what was typed in it is saved, and it is let go for others) or
+   * edited. */
+  function readPage(on: boolean) {
+    if (page === undefined) return
+    readingPage = on ? page.id : null
+    if (on) pages.stop(page.id)
+  }
+
   // Pages beside the snapshot, read from the store as chat is, at the time they are read.
   const pages: PagesContext = {
     lease: (doc) => {
@@ -280,7 +321,20 @@
     stop: (doc) => {
       if (!ending) session?.stopEditing(doc)
     },
+    made: (doc) => {
+      if (madePage !== doc) return false
+      madePage = null
+      return true
+    },
+    newPage,
   }
+
+  /** Who is editing the page on screen now, for the page's actions. */
+  const pageHolder = $derived(pageId === null ? null : (pages.lease(pageId)?.user_id ?? null))
+  /** What the menus, the shortcuts and Cmd-K act on. */
+  const context = $derived<ActionContext | null>(
+    snap === null ? null : { snap, slug, view, task, live, pageHolder, reading },
+  )
 
   /** The person chose what to keep of a page's save that crossed someone else's: their text, or both
    * (closing the dialog keeps both). */
@@ -304,8 +358,9 @@
   const channelScreen = new Lazy(() => import('./shell/Channel.svelte').then((m) => m.default))
   // So is a page's screen, with the renderer too.
   const pageScreen = new Lazy(() => import('./shell/Page.svelte').then((m) => m.default))
-  // So are chat's dialogs.
+  // So are chat's dialogs, and a page's.
   const chatDialogs = new Lazy(() => import('./overlays/chat-dialogs'))
+  const pageDialogs = new Lazy(() => import('./overlays/page-dialogs'))
 
   // The table of actions (lib/actions.ts) gives the menus, the shortcuts and Cmd-K; this runs them.
   const host: ActionHost = {
@@ -314,6 +369,9 @@
     change,
     search: () => open({ kind: 'palette' }),
     signOut: () => void signOut(),
+    newPage,
+    readPage,
+    stopEditing: (doc) => pages.stop(doc),
   }
 
   /** Runs an action from a menu, a shortcut or Cmd-K, if it makes sense where the page is. One that
@@ -339,6 +397,7 @@
     if (chosen.kind === 'person') return openDm(chosen.person.id)
     if (chosen.kind === 'message') return openChannel(chosen.message.channel_id)
     if (chosen.kind === 'command') act(chosen.action.id)
+    else if (chosen.kind === 'page') go(pageAddress(chosen.page.id))
     else if (chosen.kind === 'project') go(place(chosen.project.key, 'board'))
     else if (chosen.kind === 'task') go(itemHref(chosen.ref))
     else go(place(chosen.project.key, 'labels'))
@@ -381,9 +440,11 @@
   $effect(() => {
     if (overlay?.kind === 'new-task' && snap !== null && !(overlay.project in snap.projects)) untrack(close)
   })
-  // A chat dialog goes with what it is about: the channel, or the right to make or edit one.
+  // A chat dialog goes with what it is about: the channel, or the right to make or edit one. A
+  // page's goes with the page, or the right to move it.
   $effect(() => {
-    if (overlay !== null && snap !== null && !chatDialogStays(snap, overlay)) untrack(close)
+    if (overlay === null || snap === null) return
+    if (!chatDialogStays(snap, overlay) || !pageDialogStays(snap, overlay)) untrack(close)
   })
   // Nothing to delete any more: someone else did.
   $effect(() => {
@@ -440,6 +501,7 @@
             toasts.show(notice.message)
             if (notice.op.type === 'CreateProject') unmade(notice.op.project.key)
             else if (notice.op.type === 'CreateChannel') unmadeChannel(notice.op.channel.id)
+            else if (notice.op.type === 'CreateDoc') unmadePage(notice.op.doc.id)
           } else if (notice.type === 'notes-conflict') {
             const { task, mine, theirs, theirsVersion } = notice
             waiting = [...waiting, { kind: 'notes-conflict', task, mine, theirs, theirsVersion }]
@@ -451,6 +513,8 @@
             waiting = [...waiting, { kind: 'page-unsaved', doc, mine, why }]
           } else if (notice.type === 'lease-ended') {
             leaseEnded(notice.doc, notice.mine)
+          } else if (notice.type === 'restored') {
+            toasts.show('Restored as a new version. Nothing is lost: the current text stays in history.')
           }
         }
         if (store.shown !== null) followOpeningDm(store.shown)
@@ -599,6 +663,7 @@
   {context}
   onaction={act}
   onNewProject={() => open({ kind: 'new-project' })}
+  onNewPage={() => newPage(null)}
   onSignOut={signOut}
 />
 <main class="main" inert={covered}>
@@ -638,7 +703,7 @@
       <div class="body"><div class="pad"><p class="note">Loading…</p></div></div>
     {:else}
       {#key page.id}
-        <Page {snap} doc={page} {now} {live} />
+        <Page {snap} doc={page} {now} {live} {reading} onread={readPage} onaction={act} />
       {/key}
     {/if}
   {:else}
@@ -691,6 +756,16 @@
     <dialogs.ChannelMembers {snap} channel={about} {live} {change} onclose={close} onleft={leftChannel} />
   {:else if about !== undefined}
     <dialogs.EditChannel channel={about} {change} onclose={close} />
+  {/if}
+{:else if overlay?.kind === 'page-history' || overlay?.kind === 'move-page'}
+  {@const dialogs = pageDialogs.get()}
+  {@const about = visibleDoc(snap, overlay.doc)}
+  {#if dialogs === null}
+    <OverlayFrame name="Loading" late onclose={close}><p class="note">Loading…</p></OverlayFrame>
+  {:else if about !== undefined && overlay.kind === 'page-history'}
+    <dialogs.PageHistory {snap} doc={about} {live} {now} onclose={close} />
+  {:else if about !== undefined}
+    <dialogs.MovePage {snap} doc={about} {change} onclose={close} />
   {/if}
 {:else if task !== undefined && context !== null}
   {#key task.id}

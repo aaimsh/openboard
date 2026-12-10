@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte'
+  import { action, type ActionId } from '../../lib/actions'
+  import { ariaShortcuts, IS_MAC, shortcutText } from '../../lib/keys'
   import { Lazy } from '../../lib/lazy.svelte'
   import { renderMarkdown } from '../../lib/markdown'
   import { MentionedIn } from '../../lib/mentioned-in'
@@ -13,8 +15,9 @@
   import { Level } from '../../lib/state/access'
   import { channelPlace } from '../../lib/state/chat'
   import { readable, storable, type Named } from '../../lib/state/chat-rules'
-  import { crumbs, level } from '../../lib/state/docs'
+  import { crumbs, level, levelUnarchived } from '../../lib/state/docs'
   import { taskRef } from '../../lib/state/query'
+  import { REFUSALS } from '../../lib/state/store'
   import { toasts } from '../../lib/toasts'
   import type { DocRecord } from '../../lib/types/DocRecord'
   import type { MessageRecord } from '../../lib/types/MessageRecord'
@@ -32,9 +35,15 @@
     now: Date
     /** Whether the connection is live: the page can be changed only then. */
     live: boolean
+    /** The person picked View: they read the page until they pick Edit, or open it again. */
+    reading: boolean
+    /** View (true) or Edit picked. */
+    onread: (reading: boolean) => void
+    /** Runs one of the Page menu's actions, as its keys do. */
+    onaction: (id: ActionId) => void
   }
 
-  let { snap, doc, now, live }: Props = $props()
+  let { snap, doc, now, live, reading, onread, onaction }: Props = $props()
   const { call, change, chat, pages } = shellContext()
   const id = $props.id()
   const slug = $derived(snap.workspace.slug)
@@ -72,8 +81,6 @@
     const e = pages.editing(doc.id)
     return saveText(e === undefined ? null : e.state(live), doc.version)
   })
-  /** The person picked View: they read the page until they pick Edit, or open it again. */
-  let reading = $state(false)
   const inEditor = $derived(showsEditor(canWrite, editKey !== null, lease?.user_id ?? null, snap.me, reading))
 
   // Editing starts when the page opens, and again once someone else stops editing it or the
@@ -82,15 +89,14 @@
     if (!reading && editKey === null && canWrite && !theirs && live) untrack(() => pages.start(doc.id))
   })
 
-  function edit() {
-    reading = false
-  }
-
-  /** View: what was typed is saved, and the page let go for others. */
-  function view() {
-    reading = true
-    pages.stop(doc.id)
-  }
+  // History, Move, Archive and Restore are the Page menu's actions: their buttons run them, and say
+  // their keys. Move, Archive and Restore wait for the connection.
+  const offline = $derived(live ? undefined : REFUSALS.offline)
+  const keys = (id: ActionId) => action(id).keys
+  const said = (id: ActionId) => shortcutText(keys(id)[0]!, IS_MAC).join(' ')
+  const archived = $derived(doc.archived_at !== null)
+  /** Archived, it is restored by those who could edit it if it weren't (its project live). */
+  const restorable = $derived(archived && levelUnarchived(snap, doc) >= Level.Edit)
 
   // The editor (CodeMirror) comes in a chunk of its own the first time a page is edited.
   const editorCode = new Lazy(() => import('../../lib/page-editor'))
@@ -128,6 +134,12 @@
         onblur: () => (picker = null),
       })
       textBox = made
+      // Return in the title before the editor was here: the keyboard goes on to the text now, unless
+      // the person went elsewhere meanwhile.
+      if (textNext) {
+        textNext = false
+        if (document.activeElement === titleField) made.focus()
+      }
       return () => {
         made.destroy()
         textBox = null
@@ -222,11 +234,22 @@
   })
 
   // --- The title: a field while editing. Return or leaving it saves it; an empty one goes back. ---
+  // A page just made here opens with its title chosen, to type over.
 
   let title = $state(untrack(() => doc.title))
   /** What the field last showed, or saved: a field that differs holds a rename not saved yet. */
   let titleShown = untrack(() => doc.title)
   let titleField = $state<HTMLInputElement | null>(null)
+  /** Return was pressed in the title before the editor came (its chunk loads the first time). */
+  let textNext = false
+  let fresh = untrack(() => pages.made(doc.id))
+  $effect(() => {
+    const field = titleField
+    if (!fresh || field === null) return
+    fresh = false
+    field.focus()
+    field.select()
+  })
 
   // The field follows renames from elsewhere, unless the person is typing one.
   $effect(() => {
@@ -257,9 +280,11 @@
   function titleKey(e: KeyboardEvent) {
     if (e.key !== 'Enter' || e.isComposing) return
     e.preventDefault()
-    // On to the text, so a new page can be written straight away; a title that can't be saved
-    // keeps the keyboard, to be put right.
-    if (saveTitle()) textBox?.focus()
+    // On to the text, so a new page can be written straight away, as soon as the editor is here; a
+    // title that can't be saved keeps the keyboard, to be put right.
+    if (!saveTitle()) return
+    if (textBox === null) textNext = true
+    else textBox.focus()
   }
 
   // Closing the tab with a title typed and not saved: it is saved now, and the browser asks first.
@@ -330,11 +355,54 @@
   {#if doc.archived_at !== null}<span class="chip">Archived: read-only</span>{/if}
   <span class="sp"></span>
   <span class="muted save">{saveState}</span>
+  <button
+    type="button"
+    class="btn s"
+    title="History ({said('page-history')})"
+    aria-keyshortcuts={ariaShortcuts(keys('page-history'), IS_MAC)}
+    onclick={() => onaction('page-history')}>History</button
+  >
   {#if canWrite && !theirs}
     <div class="tabs" role="group" aria-label="Edit or view">
-      <button type="button" class={[!reading && 'on']} aria-pressed={!reading} onclick={edit}>Edit</button>
-      <button type="button" class={[reading && 'on']} aria-pressed={reading} onclick={view}>View</button>
+      <button
+        type="button"
+        class={[!reading && 'on']}
+        aria-pressed={!reading}
+        title="Edit ({said('edit-page')})"
+        aria-keyshortcuts={ariaShortcuts(keys('edit-page'), IS_MAC)}
+        onclick={() => onread(false)}>Edit</button
+      >
+      <button
+        type="button"
+        class={[reading && 'on']}
+        aria-pressed={reading}
+        title="View ({said('edit-page')})"
+        aria-keyshortcuts={ariaShortcuts(keys('edit-page'), IS_MAC)}
+        onclick={() => onread(true)}>View</button
+      >
     </div>
+  {/if}
+  {#if canWrite}
+    <button
+      type="button"
+      class="btn s"
+      disabled={!live}
+      title={offline ?? `Move… (${said('move-page')})`}
+      aria-keyshortcuts={ariaShortcuts(keys('move-page'), IS_MAC)}
+      onclick={() => onaction('move-page')}>Move…</button
+    >
+  {/if}
+  <!-- One button, Archive then Restore, so the keyboard stays on it. Not while someone else edits
+       the page: it would turn read-only under their typing. -->
+  {#if (canWrite && !theirs) || restorable}
+    <button
+      type="button"
+      class={['btn s', archived && 'p']}
+      disabled={!live}
+      title={offline ?? `${archived ? 'Restore' : 'Archive'} (${said('archive-page')})`}
+      aria-keyshortcuts={ariaShortcuts(keys('archive-page'), IS_MAC)}
+      onclick={() => onaction('archive-page')}>{archived ? 'Restore' : 'Archive'}</button
+    >
   {/if}
 </div>
 {#if note?.kind === 'editing'}
