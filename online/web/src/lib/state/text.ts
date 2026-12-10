@@ -5,11 +5,29 @@
 
 const SPACE = String.raw`[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]`
 const EDGES = new RegExp(`^${SPACE}+|${SPACE}+$`, 'g')
+const START = new RegExp(`^${SPACE}+`)
+const END = new RegExp(`${SPACE}+$`)
 const SPACES = new RegExp(`${SPACE}+`)
+const ONE_SPACE = new RegExp(`^${SPACE}$`)
 
 /** `str::trim`. */
 export function trim(text: string): string {
   return text.replace(EDGES, '')
+}
+
+/** `str::trim_start`. */
+export function trimStart(text: string): string {
+  return text.replace(START, '')
+}
+
+/** `str::trim_end`. */
+export function trimEnd(text: string): string {
+  return text.replace(END, '')
+}
+
+/** `char::is_whitespace`, for one character. */
+export function isSpace(char: string): boolean {
+  return ONE_SPACE.test(char)
 }
 
 /** `str::split_whitespace`. */

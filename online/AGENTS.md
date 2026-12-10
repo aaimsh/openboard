@@ -148,7 +148,9 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   from one list; `keys.ts` the shortcuts: the table's notation, how they read on a Mac and
   elsewhere, and which presses make them on any keyboard layout; `palette.ts` what Cmd-K lists),
   `src/lib/state/` the client's state, ported from `ob-client` and `ob-shared` with their tests (the
-  replica, changes shown at once, queries, the access rule, Arabic folding, positions),
+  replica, changes shown at once, queries, the access rule, Arabic folding, positions; `chat.ts`
+  channels, a channel's messages a page at a time, who is online and typing, what @ offers, and
+  `chat-rules.ts` channel names, message text and the mentions in it),
   `src/lib/types/` generated from the Rust types (never edit: `scripts/web-types.sh`),
   `src/screens/` the screens (`Shell.svelte` the signed-in page: the session, the shortcuts, the
   sidebar, the screens in `screens/shell/` (`Members.svelte` the owner's and admins' list of people,

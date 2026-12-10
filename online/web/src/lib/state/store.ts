@@ -13,17 +13,35 @@
 //
 // What is shown is a new snapshot after every change and never changes once shown; it shares
 // with the replica every table and record that is the same (see snapshot.ts).
+//
+// Chat messages are not in the replica: the store keeps the open channels' messages beside it
+// (chat.ts), with who is online and typing.
 import { ApiError } from '../api'
 import type { ChannelBundle } from '../types/ChannelBundle'
 import type { EventEnvelope } from '../types/EventEnvelope'
+import type { MessageRecord } from '../types/MessageRecord'
 import type { ProjectBundle } from '../types/ProjectBundle'
 import type { Snapshot } from '../types/Snapshot'
 import { Level } from './access'
+import {
+  Chat,
+  TYPING_EVERY,
+  Thread,
+  canAddMembers,
+  canEditChannel,
+  canMakeChannels,
+  canPostIn,
+  canRemoveMember,
+  channelMembers,
+  type Live,
+  type ShownMessage,
+} from './chat'
+import { mentionedPeople } from './chat-rules'
 import { applyOp, projectOf, type Op } from './ops'
 import { level, myRole } from './query'
 import { addBundle, addChannelBundle, applyEvent } from './replica'
 import { share } from './snapshot'
-import { trim } from './text'
+import { trim, trimEnd } from './text'
 import { timeAt } from './time'
 
 /** How long an accepted change waits for its event before it is dropped anyway (it may have been
@@ -48,8 +66,19 @@ export type Update =
   | { type: 'done'; op: number; seq: number | null }
   /** The server refused a change, or it never got there. */
   | { type: 'failed'; op: number; error: ApiError }
+  /** A page of a channel's messages, the newest (`before` null) or the ones before a seq, or why
+   * it didn't come. */
+  | { type: 'messages'; channel: string; before: number | null; result: readonly MessageRecord[] | ApiError }
+  /** Who is online, or typing. */
+  | { type: 'live'; live: Live }
 
 export type PerformCmd = { type: 'perform'; op: number; change: Op }
+
+/** A page of a channel's messages: the newest (`before` null), or the ones before a seq. */
+export type FetchMessagesCmd = { type: 'fetch-messages'; channel: string; before: number | null }
+
+/** A live frame to send: this person is typing. */
+export type LiveCmd = { type: 'live'; live: Live }
 
 /** From the store to the live session. */
 export type Cmd =
@@ -57,6 +86,8 @@ export type Cmd =
   | { type: 'fetch-bundle'; project: string }
   | { type: 'fetch-channel'; channel: string }
   | PerformCmd
+  | FetchMessagesCmd
+  | LiveCmd
 
 /** Something to tell the person. */
 export type Notice =
@@ -94,6 +125,11 @@ export class Store {
   #notices: Notice[] = []
   #nextOp = 0
   #listeners = new Set<() => void>()
+  #chat = new Chat()
+  /** Each open channel's messages as last shown, so rows that didn't change keep their identity. */
+  #shownMessages = new Map<string, { from: readonly MessageRecord[]; mine: string; list: ShownMessage[] }>()
+  /** A message from the server as shown, unchanged by this person's changes. */
+  #asIs = new WeakMap<MessageRecord, ShownMessage>()
   /** Bumped on every change to what is shown or to the connection. */
   revision = 0
 
@@ -153,7 +189,9 @@ export class Store {
     const shown = this.#shown
     if (shown === null) return 'not-loaded'
     if (this.#conn !== 'live') return 'offline'
-    if (!allowed(shown, op)) return 'not-allowed'
+    if (!allowed(shown, op) || !this.#chatAllows(shown, op)) return 'not-allowed'
+    // Their message ends what others see of this person typing; the next words show again.
+    if (op.type === 'PostMessage') this.#chat.typingSent.delete(op.channel_id)
     const id = ++this.#nextOp
     this.#pending.push({ id, op, at: now, ackedAt: null, seq: null })
     this.#recompute()
@@ -165,12 +203,14 @@ export class Store {
     const cmds: Cmd[] = []
     switch (update.type) {
       case 'status':
+        if (update.conn !== 'live') this.#chat.offline()
         this.#conn = update.conn
         this.#retryAt = update.retryAt ?? null
         this.#changed()
         break
       case 'snapshot':
         this.#replica = update.snapshot
+        this.#chat.reloaded()
         this.#settle()
         this.#recompute()
         break
@@ -190,10 +230,12 @@ export class Store {
         const replica = this.#replica
         if (replica === null) break
         let changed = false
+        let messagesChanged = false
         const ask = (cmd: Cmd) => {
           if (!cmds.some((c) => JSON.stringify(c) === JSON.stringify(cmd))) cmds.push(cmd)
         }
         for (const ev of update.events) {
+          if (this.#chat.onEvent(ev)) messagesChanged = true
           const applied = applyEvent(replica, ev)
           if (applied.type === 'ignored') continue
           changed = true
@@ -204,6 +246,8 @@ export class Store {
         if (changed) {
           this.#settle()
           this.#recompute()
+        } else if (messagesChanged) {
+          this.#changed()
         }
         break
       }
@@ -224,15 +268,176 @@ export class Store {
         this.#recompute()
         break
       }
+      case 'messages': {
+        const thread = this.#chat.threads.get(update.channel)
+        if (thread === undefined) break
+        const result = update.result
+        if (result instanceof ApiError) {
+          thread.loading = false
+          thread.loadingOlder = false
+          // A failure to reach the server drops the connection, and the page is asked for again
+          // once back; a refusal means the channel went (its event is on the way), and an answer
+          // not understood won't be understood next time.
+          thread.refused = result.status !== 0
+        } else if (update.before === null) {
+          thread.takeNewest(result)
+        } else {
+          thread.takeOlder(result)
+        }
+        this.#changed()
+        break
+      }
+      case 'live':
+        if (this.#chat.onLive(update.live, this.#replica?.me ?? '', now)) this.#changed()
+        break
     }
     return cmds
   }
 
-  /** Time passes: accepted changes whose event never came are dropped. Returns what to send. */
+  // --- Chat ---
+
+  /** A channel's messages as shown: the ones here, with this person's on their way. Null until
+   * the first page has come. A row that didn't change since the last call is the same object. */
+  messages(channel: string): readonly ShownMessage[] | null {
+    const thread = this.#chat.threads.get(channel)
+    const me = this.#replica?.me
+    if (thread === undefined || me === undefined || (!thread.loaded && thread.messages.length === 0)) return null
+    const mine = this.#pending.filter((p) => chatChannel(p.op) === channel)
+    // The changes on their way here, and whether each is still sending.
+    const key = mine.map((p) => `${p.id}${p.ackedAt === null ? '' : '+'}`).join(' ')
+    const last = this.#shownMessages.get(channel)
+    if (last !== undefined && last.from === thread.messages && last.mine === key) return last.list
+    const list = thread.messages.map((record) => {
+      let shown = this.#asIs.get(record)
+      if (shown === undefined) {
+        shown = { record, sending: false }
+        this.#asIs.set(record, shown)
+      }
+      return shown
+    })
+    for (const p of mine) {
+      const sending = p.ackedAt === null
+      const op = p.op
+      // As the server stores it: trailing space trimmed, leading space kept (ob-client trimmed
+      // both ends, so an indented code line moved when the server's copy came).
+      const body = (text: string) => trimEnd(text)
+      if (op.type === 'PostMessage') {
+        if (list.some((m) => m.record.id === op.id)) continue
+        const record: MessageRecord = {
+          id: op.id,
+          channel_id: channel,
+          seq: 0,
+          author_id: me,
+          body: body(op.body),
+          mentions: mentionedPeople(op.body),
+          created_at: timeAt(p.at),
+          edited_at: null,
+          deleted_at: null,
+        }
+        list.push({ record, sending })
+      } else if (op.type === 'EditMessage') {
+        const i = list.findIndex((m) => m.record.id === op.id && m.record.deleted_at === null)
+        const m = list[i]
+        if (m === undefined) continue
+        const record = { ...m.record, body: body(op.body), mentions: mentionedPeople(op.body), edited_at: timeAt(p.at) }
+        list[i] = { record, sending: m.sending || sending }
+      } else if (op.type === 'DeleteMessage') {
+        const i = list.findIndex((m) => m.record.id === op.id)
+        const m = list[i]
+        if (m === undefined) continue
+        const record = { ...m.record, body: '', mentions: [], deleted_at: m.record.deleted_at ?? timeAt(p.at) }
+        list[i] = { record, sending: m.sending || sending }
+      }
+    }
+    this.#shownMessages.set(channel, { from: thread.messages, mine: key, list })
+    return list
+  }
+
+  /** The thread of a channel, if any page of it was asked for. */
+  thread(channel: string): Readonly<Thread> | undefined {
+    return this.#chat.threads.get(channel)
+  }
+
+  /** Asks for a channel's newest messages, unless they are here or on their way. */
+  loadMessages(channel: string): FetchMessagesCmd | null {
+    const shown = this.#shown
+    if (shown === null || !Object.hasOwn(shown.channels, channel)) return null
+    const known = this.#replica !== null && Object.hasOwn(this.#replica.channels, channel)
+    let thread = this.#chat.threads.get(channel)
+    if (thread === undefined) {
+      thread = new Thread()
+      this.#chat.threads.set(channel, thread)
+    }
+    if (thread.loaded || thread.loading || thread.refused) return null
+    if (!known) {
+      // Being made by this person: nothing said yet, and the server doesn't have it yet.
+      thread.loaded = true
+      this.#changed()
+      return null
+    }
+    if (this.#conn !== 'live') return null
+    thread.loading = true
+    this.#changed()
+    return { type: 'fetch-messages', channel, before: null }
+  }
+
+  /** Asks for the page before the first message here. */
+  loadOlder(channel: string): FetchMessagesCmd | null {
+    if (this.#conn !== 'live') return null
+    const thread = this.#chat.threads.get(channel)
+    const first = thread?.messages[0]
+    if (thread === undefined || first === undefined || !thread.loaded || thread.loadingOlder || !thread.hasOlder()) {
+      return null
+    }
+    thread.loadingOlder = true
+    this.#changed()
+    return { type: 'fetch-messages', channel, before: first.seq }
+  }
+
+  /** Counts message events anywhere, and reloads (see `Chat.messageEvents`). */
+  get messageEvents(): number {
+    return this.#chat.messageEvents
+  }
+
+  /** Whether someone is online now, of the people this person can see (not known while offline). */
+  isOnline(user: string): boolean {
+    return this.#chat.online.has(user)
+  }
+
+  /** The people typing in a channel now, not this person. */
+  typingIn(channel: string, now: number): string[] {
+    return this.#chat.typingIn(channel, now)
+  }
+
+  /** This person is typing in a channel: the frame that says so, at most every few seconds. */
+  typing(channel: string, now: number): LiveCmd | null {
+    const shown = this.#shown
+    if (this.#conn !== 'live' || this.#replica === null || !Object.hasOwn(this.#replica.channels, channel)) return null
+    if (shown === null || !canPostIn(shown, channel)) return null
+    const sent = this.#chat.typingSent.get(channel)
+    if (sent !== undefined && now - sent < TYPING_EVERY) return null
+    this.#chat.typingSent.set(channel, now)
+    return { type: 'live', live: { kind: 'typing', channel_id: channel, user_id: shown.me } }
+  }
+
+  /** The checks for chat changes that need the messages, which the snapshot doesn't have: one's
+   * own message, sent and not deleted. */
+  #chatAllows(shown: Snapshot, op: Op): boolean {
+    if (op.type !== 'EditMessage' && op.type !== 'DeleteMessage') return true
+    if (!canPostIn(shown, op.channel_id)) return false
+    const messages = this.messages(op.channel_id) ?? []
+    return messages.some(
+      ({ record: m }) => m.id === op.id && m.author_id === shown.me && m.deleted_at === null && m.seq > 0,
+    )
+  }
+
+  /** Time passes: accepted changes whose event never came are dropped (it may have been filtered
+   * away), and typing that stopped goes. Returns what to send. */
   tick(now: number): Cmd[] {
     const before = this.#pending.length
     this.#pending = this.#pending.filter((p) => p.ackedAt === null || now - p.ackedAt < ACK_WAIT)
     if (this.#pending.length !== before) this.#recompute()
+    if (this.#chat.expire(now)) this.#changed()
     return []
   }
 
@@ -257,6 +462,10 @@ export class Store {
       // recompute), so showing it again makes the same records.
       for (const p of this.#pending) applyOp(p.op, shown, timeAt(p.at))
       this.#shown = shown
+      this.#chat.keepOnly(shown)
+      for (const channel of this.#shownMessages.keys()) {
+        if (!this.#chat.threads.has(channel)) this.#shownMessages.delete(channel)
+      }
     }
     this.#changed()
   }
@@ -314,9 +523,50 @@ function allowed(snap: Snapshot, op: Op): boolean {
       return trim(op.name) !== ''
     case 'RevokeInvite':
       return staff && snap.invites[op.id]?.revoked_at === null
+    case 'PostMessage':
+      return canPostIn(snap, op.channel_id)
+    // Checked with the messages (`Store.#chatAllows`).
+    case 'EditMessage':
+    case 'DeleteMessage':
+      return true
+    case 'MarkRead':
+      return Object.hasOwn(snap.channels, op.channel_id)
+    case 'CreateChannel': {
+      const c = op.channel
+      return (
+        canMakeChannels(snap) &&
+        (c.kind === 'public' || c.kind === 'private') &&
+        (c.kind === 'private' || c.members.length === 0) &&
+        c.members.every((u) => activePerson(snap, u))
+      )
+    }
+    case 'UpdateChannel':
+      return canEditChannel(snap, op.id)
+    case 'OpenDm':
+      return op.user !== snap.me && activePerson(snap, op.user)
+    case 'AddChannelMember':
+      return (
+        canAddMembers(snap, op.channel_id) &&
+        activePerson(snap, op.user) &&
+        !channelMembers(snap, op.channel_id).includes(op.user)
+      )
+    case 'RemoveChannelMember':
+      return (
+        canRemoveMember(snap, op.channel_id, op.user) && channelMembers(snap, op.channel_id).includes(op.user)
+      )
     default:
       return at(Level.Edit)
   }
+}
+
+/** Someone this person can see who isn't deactivated. */
+function activePerson(snap: Snapshot, user: string): boolean {
+  return Object.hasOwn(snap.people, user) && !snap.people[user]!.deactivated
+}
+
+/** The channel whose messages a change shows in. */
+function chatChannel(op: Op): string | null {
+  return op.type === 'PostMessage' || op.type === 'EditMessage' || op.type === 'DeleteMessage' ? op.channel_id : null
 }
 
 function refusalNotice(op: Op, e: ApiError): Notice {

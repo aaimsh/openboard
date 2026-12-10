@@ -3,8 +3,10 @@
 // The effect is shown only until the server's own event arrives; the request carries the id this
 // client made for a new record (so a retry can't make two) and anchors for moves.
 //
-// The changes of W1 (work items, projects, labels, modules and pins) and W2 (people, project
-// access, invites). Chat and pages come with their screens.
+// The changes of W1 (work items, projects, labels, modules and pins), W2 (people, project
+// access, invites) and W3 (chat). Pages come with their screens.
+import type { ChannelKind } from '../types/ChannelKind'
+import type { ChannelRecord } from '../types/ChannelRecord'
 import type { PinKind } from '../types/PinKind'
 import type { Priority } from '../types/Priority'
 import type { ProjectRole } from '../types/ProjectRole'
@@ -14,10 +16,13 @@ import type { Theme } from '../types/Theme'
 import type { Visibility } from '../types/Visibility'
 import type { WorkspaceRole } from '../types/WorkspaceRole'
 import { Level } from './access'
+import { dmWith } from './chat'
+import { channelName } from './chat-rules'
+import { Invalid } from './invalid'
 import { DEFAULT_PROJECT_ICON, DEFAULT_THEME_INTENSITY } from './model'
 import { keyBetween, place } from './position'
 import { lastingLevelOf } from './query'
-import { deleteLabel, deleteModule, deleteTask, removeProject, setProjectMember } from './replica'
+import { deleteLabel, deleteModule, deleteTask, newReadState, removeProject, setProjectMember } from './replica'
 import { normalizedIcon, normalizedKey, normalizedThemeColors, suggestedKey } from './rules'
 import { own } from './snapshot'
 import { compareAscii, trim } from './text'
@@ -62,6 +67,16 @@ export interface NewProject {
   key: string
   visibility: Visibility
   color: string
+}
+
+/** A new public or private channel, with the id made here. */
+export interface NewChannel {
+  id: string
+  kind: ChannelKind
+  name: string
+  topic: string
+  /** For a private channel: who else is in it. */
+  members: string[]
 }
 
 /** Fields to change on a project; a field left out stays as it is. */
@@ -116,6 +131,22 @@ export type Op =
   /** The signed-in person's own name. */
   | { type: 'Rename'; name: string }
   | { type: 'RevokeInvite'; id: string }
+  /** A message, with the id made here, so a retry posts it once. */
+  | { type: 'PostMessage'; id: string; channel_id: string; body: string }
+  /** One's own message. */
+  | { type: 'EditMessage'; id: string; channel_id: string; body: string }
+  | { type: 'DeleteMessage'; id: string; channel_id: string }
+  /** Moves this person's read mark in a channel up to `seq`. */
+  | { type: 'MarkRead'; channel_id: string; seq: number }
+  | { type: 'CreateChannel'; channel: NewChannel }
+  /** The name and topic of a public or private channel. */
+  | { type: 'UpdateChannel'; id: string; name: string; topic: string }
+  /** The direct message with `user`, made with `id` unless there is one already. */
+  | { type: 'OpenDm'; id: string; user: string }
+  /** Lets someone into a private channel. */
+  | { type: 'AddChannelMember'; channel_id: string; user: string }
+  /** Takes someone out of a private channel; oneself, to leave it. */
+  | { type: 'RemoveChannelMember'; channel_id: string; user: string }
 
 /** An HTTP request, relative to `/api/v1`. */
 export interface Request {
@@ -141,9 +172,15 @@ export function entity(op: Op): string {
     case 'Reactivate':
     case 'SetProjectMember':
     case 'RemoveProjectMember':
+    case 'AddChannelMember':
+    case 'RemoveChannelMember':
       return op.user
     case 'Rename':
       return NIL
+    case 'MarkRead':
+      return op.channel_id
+    case 'CreateChannel':
+      return op.channel.id
     default:
       return op.id
   }
@@ -193,6 +230,17 @@ export function projectOf(op: Op, snap: Snapshot): string | null {
     case 'Reactivate':
     case 'Rename':
     case 'RevokeInvite':
+      return null
+    // Chat changes are checked against the channel (see the store's `allowed`).
+    case 'PostMessage':
+    case 'EditMessage':
+    case 'DeleteMessage':
+    case 'MarkRead':
+    case 'CreateChannel':
+    case 'UpdateChannel':
+    case 'OpenDm':
+    case 'AddChannelMember':
+    case 'RemoveChannelMember':
       return null
   }
 }
@@ -297,6 +345,30 @@ export function request(op: Op, ws: string): Request {
       return { method: 'PATCH', path: '/me', body: { name: trim(op.name) } }
     case 'RevokeInvite':
       return { method: 'DELETE', path: `/workspaces/${ws}/invites/${op.id}` }
+    case 'PostMessage':
+      return { method: 'POST', path: `/channels/${op.channel_id}/messages`, body: { id: op.id, body: op.body } }
+    case 'EditMessage':
+      return { method: 'PATCH', path: `/messages/${op.id}`, body: { body: op.body } }
+    case 'DeleteMessage':
+      return { method: 'DELETE', path: `/messages/${op.id}` }
+    case 'MarkRead':
+      return { method: 'POST', path: `/channels/${op.channel_id}/read`, body: { seq: op.seq } }
+    case 'CreateChannel': {
+      const c = op.channel
+      return {
+        method: 'POST',
+        path: `/workspaces/${ws}/channels`,
+        body: { id: c.id, kind: c.kind, name: c.name, topic: c.topic, members: c.members },
+      }
+    }
+    case 'UpdateChannel':
+      return { method: 'PATCH', path: `/channels/${op.id}`, body: { name: op.name, topic: op.topic } }
+    case 'OpenDm':
+      return { method: 'POST', path: `/workspaces/${ws}/dms`, body: { user_id: op.user, id: op.id } }
+    case 'AddChannelMember':
+      return { method: 'PUT', path: `/channels/${op.channel_id}/members/${op.user}`, body: {} }
+    case 'RemoveChannelMember':
+      return { method: 'DELETE', path: `/channels/${op.channel_id}/members/${op.user}` }
   }
 }
 
@@ -554,7 +626,113 @@ export function applyOp(op: Op, snap: Snapshot, now: string): void {
       if (i !== undefined && i.revoked_at === null) own(snap, 'invites')[op.id] = { ...i, revoked_at: now }
       return
     }
+    // Posting reads the channel; the message itself shows in the channel's messages.
+    case 'PostMessage': {
+      const read = snap.reads[op.channel_id]
+      if (read !== undefined) {
+        own(snap, 'reads')[op.channel_id] = {
+          ...read,
+          last_read_seq: read.newest_seq,
+          unread: 0,
+          mentions: [],
+          deleted: [],
+        }
+      }
+      return
+    }
+    case 'EditMessage':
+    case 'DeleteMessage':
+      return
+    case 'MarkRead': {
+      const read = snap.reads[op.channel_id]
+      if (read === undefined) return
+      const mark = Math.max(read.last_read_seq, Math.min(op.seq, read.newest_seq))
+      own(snap, 'reads')[op.channel_id] = {
+        ...read,
+        last_read_seq: mark,
+        unread: mark >= read.newest_seq ? 0 : read.unread,
+        mentions: read.mentions.filter((s) => s > mark),
+        deleted: read.deleted.filter((s) => s > mark),
+      }
+      return
+    }
+    case 'CreateChannel': {
+      const c = op.channel
+      const name = channelName(c.name)
+      const channel: ChannelRecord = {
+        id: c.id,
+        kind: c.kind,
+        name: name instanceof Invalid ? trim(c.name).toLowerCase() : name,
+        topic: trim(c.topic),
+        project_id: null,
+        created_by: snap.me,
+        created_at: now,
+      }
+      const people = c.kind === 'private' ? [snap.me, ...c.members.filter((m) => m !== snap.me)] : []
+      addChannel(snap, channel, people)
+      return
+    }
+    case 'UpdateChannel': {
+      const c = snap.channels[op.id]
+      if (c === undefined) return
+      const name = channelName(op.name)
+      own(snap, 'channels')[op.id] = { ...c, name: name instanceof Invalid ? c.name : name, topic: trim(op.topic) }
+      return
+    }
+    case 'OpenDm': {
+      if (dmWith(snap, op.user) !== undefined) return
+      const channel: ChannelRecord = {
+        id: op.id,
+        kind: 'dm',
+        name: '',
+        topic: '',
+        project_id: null,
+        created_by: snap.me,
+        created_at: now,
+      }
+      addChannel(snap, channel, [snap.me, op.user])
+      return
+    }
+    case 'AddChannelMember': {
+      const there = snap.channel_members.some((m) => m.channel_id === op.channel_id && m.user_id === op.user)
+      if (op.channel_id in snap.channels && !there) {
+        snap.channel_members = snap.channel_members
+          .concat({ channel_id: op.channel_id, user_id: op.user })
+          .sort(compareChannelMembers)
+      }
+      return
+    }
+    case 'RemoveChannelMember':
+      if (op.user === snap.me) {
+        if (op.channel_id in snap.channels) delete own(snap, 'channels')[op.channel_id]
+        snap.channel_members = snap.channel_members.filter((m) => m.channel_id !== op.channel_id)
+        if (op.channel_id in snap.reads) delete own(snap, 'reads')[op.channel_id]
+      } else {
+        snap.channel_members = snap.channel_members.filter(
+          (m) => !(m.channel_id === op.channel_id && m.user_id === op.user),
+        )
+      }
+      return
   }
+}
+
+/** A channel with its people (for a private channel or a direct message), read. */
+function addChannel(snap: Snapshot, channel: ChannelRecord, people: readonly string[]): void {
+  const id = channel.id
+  snap.channel_members = snap.channel_members
+    .filter((m) => m.channel_id !== id)
+    .concat(people.map((user_id) => ({ channel_id: id, user_id })))
+    .sort(compareChannelMembers)
+  if (!(id in snap.reads)) own(snap, 'reads')[id] = newReadState(id)
+  own(snap, 'channels')[id] = channel
+}
+
+/** Rust's order of channel member rows: by channel, then person. */
+function compareChannelMembers(
+  a: { channel_id: string; user_id: string },
+  b: { channel_id: string; user_id: string },
+): number {
+  return compareAscii(a.channel_id, b.channel_id) || compareAscii(a.user_id, b.user_id)
 }
 
 /** Takes `user` off their open work items (not done, not archived), in `project` or everywhere. */

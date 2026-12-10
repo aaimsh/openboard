@@ -156,6 +156,23 @@ where the prototype draws nothing. The rules are ported from `crates/ob-client`,
 | 2.6 | M3's exit check, the guest flow, end to end in two browsers: invited to one project, joins, gets a work item, is added to a second project and removed again, is deactivated and signed out, comes back with a reset link | a browser test, and planted faults it must catch |
 | 2.7 | Cmd-K and the menus get the new screens and Invite People; Arabic on the new screens; screenshots; the W2 report | browser tests and the hand run |
 
+### W3 steps
+
+The screens of M4 on the web, with the prototype's markup, styles and wording, and M4's choices
+where the prototype draws nothing. The rules are ported from `crates/ob-client`, with its tests
+(`src/tests/chat_tests.rs`) as the spec, and from `crates/ob-shared/src/chat.rs`, with cases the
+Rust code writes (`web/tests/spec/chat.json`).
+
+| Step | What | Checked by |
+|---|---|---|
+| 3.1 | Chat in the client state: channel names, topics, message bodies and mentions, as stored and as the composer shows them; the sidebar's channels and direct messages, who is in them, who can post, rename, let people in and take them out, unread and @ counts; a channel's messages a page at a time, kept current by events (an older copy never replaces a newer one); who is online and who is typing; the changes (post, edit, delete, read, new channel, rename, direct message, add and remove people) shown at once and refused before sending where the server would refuse; what @ offers | the Rust tests and the Rust code's cases, ported to Vitest |
+| 3.2 | The live session for chat: message pages fetched between frames, so pages and events meet without gaps; who is online and who is typing, from live frames; "typing" sent at most every 3 s; after a reload or a drop, open channels ask for their newest page again | unit tests with a fake server; two browsers |
+| 3.3 | The sidebar's Channels and Direct messages, with unread and @ counts and who is online; a channel at `/w/<workspace>/c/<channel>`: its header, Markdown messages with mention chips, the New line, edited and deleted messages, older pages when scrolled up, the composer (Enter sends, Shift+Enter starts a new line), read marks; a long channel drawn a screen at a time; chat's code loads when chat is first opened | browser tests in two browsers, and planted faults they must catch |
+| 3.4 | @ in the composer (people who can read the channel, then work items), editing and deleting one's own messages, who is typing, who is online | unit tests for the picker; browser tests |
+| 3.5 | New channel, New direct message, a channel's members (add, leave, take out), Edit channel, the channel menu; guests make none | browser tests, and planted faults they must catch |
+| 3.6 | Cmd-K finds channels, people and messages (the server's search); a work item's "Mentioned in"; @ in a work item's notes | browser tests |
+| 3.7 | M4's exit check, a guest can't see or find other channels, in the browser and against the server; a channel of 10,000 messages scrolls smoothly; Arabic on the new screens; screenshots; the W3 report | browser tests and the hand run |
+
 ## Risks
 
 - The screens are rebuilt from M2 to M7. The server, the rules and their tests don't change, so

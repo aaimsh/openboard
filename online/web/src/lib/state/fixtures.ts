@@ -7,6 +7,7 @@ import type { EventEnvelope } from '../types/EventEnvelope'
 import type { JsonValue } from '../types/serde_json/JsonValue'
 import type { LabelRecord } from '../types/LabelRecord'
 import type { LaneRecord } from '../types/LaneRecord'
+import type { MessageRecord } from '../types/MessageRecord'
 import type { ModuleRecord } from '../types/ModuleRecord'
 import type { PinKind } from '../types/PinKind'
 import type { PinRecord } from '../types/PinRecord'
@@ -17,6 +18,9 @@ import type { TaskRecord } from '../types/TaskRecord'
 import type { TaskStatus } from '../types/TaskStatus'
 import type { Visibility } from '../types/Visibility'
 import type { WorkspaceRole } from '../types/WorkspaceRole'
+import { mentionedPeople } from './chat-rules'
+import { newReadState } from './replica'
+import { compareAscii } from './text'
 
 export const t0 = '2026-12-05T09:00:00Z'
 export const today = '2026-12-05'
@@ -201,6 +205,60 @@ export function channel(
     project_id: project === null ? null : uid(project),
     created_by: uid(maker),
     created_at: new Date(T0 + n * 1000).toISOString(),
+  }
+}
+
+/** `world` with the channels `me` can see, all read. */
+export function chatWorld(me: number): Snapshot {
+  const snap = world(me)
+  const role = snap.people[uid(me)]!.role
+  const all: [ChannelRecord, number[]][] = [
+    [channel(GENERAL, 'public', 'general', null, OWNER), []],
+    [channel(LEADS, 'private', 'leads', null, OWNER), [OWNER, MEMBER]],
+    [channel(WEB_CHANNEL, 'project', 'web', WEB, OWNER), []],
+    [channel(DM_OWNER_MEMBER, 'dm', '', null, OWNER), [OWNER, MEMBER]],
+  ]
+  for (const [c, members] of all) {
+    const visible =
+      c.kind === 'public'
+        ? role !== 'guest'
+        : c.kind === 'project'
+          ? c.project_id !== null && c.project_id in snap.projects
+          : members.includes(me)
+    if (!visible) continue
+    snap.channel_members.push(...members.map((m) => ({ channel_id: c.id, user_id: uid(m) })))
+    snap.reads[c.id] = newReadState(c.id)
+    snap.channels[c.id] = c
+  }
+  snap.channel_members.sort((a, b) => compareAscii(a.channel_id, b.channel_id) || compareAscii(a.user_id, b.user_id))
+  return snap
+}
+
+/** Message `seq` of `channel`, by `author`, `seq` minutes after `t0`. */
+export function message(channel: number, seq: number, author: number, body: string): MessageRecord {
+  return {
+    id: uid(channel * 1_000_000 + seq),
+    channel_id: uid(channel),
+    seq,
+    author_id: uid(author),
+    body,
+    mentions: mentionedPeople(body),
+    created_at: new Date(T0 + seq * 60_000).toISOString(),
+    edited_at: null,
+    deleted_at: null,
+  }
+}
+
+/** A chat event in `channel`. */
+export function chatEvent(seq: number, actor: number, kind: string, channel: number, data: unknown): EventEnvelope {
+  return {
+    seq,
+    at: t0,
+    actor: uid(actor),
+    scope: 'channel',
+    scope_id: uid(channel),
+    kind,
+    data: structuredClone(data) as JsonValue,
   }
 }
 

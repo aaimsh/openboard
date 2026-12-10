@@ -1,6 +1,6 @@
 //! The rules the web app ports to TypeScript, written out as cases for its tests
 //! (`web/tests/spec/`), so they check that it answers as this crate does: the access rule, search
-//! folding and scoring, order keys and project keys. `scripts/web-types.sh` runs this with
+//! folding and scoring, order keys, project keys, and chat's names, messages and mentions. `scripts/web-types.sh` runs this with
 //! `OB_SPEC_DIR` set; without it, it does nothing.
 use std::path::Path;
 
@@ -8,11 +8,16 @@ use ob_shared::access::{
     ChannelFacts, DocFacts, all_channel_combinations, all_combinations, all_doc_combinations, can_post,
     channel_visible, doc_level, project_level,
 };
+use ob_shared::chat::{
+    Mention, Named, channel_name, doc_mention, mention_query, message_body, person_mention, plain_text, readable, scan,
+    storable, topic,
+};
 use ob_shared::fold::fold;
 use ob_shared::position::{key_between, spread};
 use ob_shared::rules::keys::{normalized_key, parse_ref, suggested_key, unique_key};
 use ob_shared::search::score::{TaskText, module_matches, project_matches, query_words, score_task};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 #[test]
 fn export_spec() {
@@ -25,6 +30,7 @@ fn export_spec() {
         ("position.json", positions()),
         ("keys.json", keys()),
         ("search.json", search()),
+        ("chat.json", chat()),
     ] {
         std::fs::write(dir.join(name), one_case_a_line(&cases) + "\n").unwrap();
     }
@@ -312,4 +318,149 @@ fn search() -> Value {
         .map(|q| json!([q, module_matches(&query_words(q), "launch\nthe first release", "website", "web")]))
         .collect();
     json!({ "words": words, "scores": scores, "projects": projects, "modules": modules })
+}
+
+/// Channel names, topics and message text as stored (null where refused), and mentions in text:
+/// what each one found is (the text it covers, so offsets in bytes or UTF-16 units don't matter),
+/// the text as search reads it, as the composer shows it and stores it, and what `@` is typing.
+fn chat() -> Value {
+    let maya = Uuid::from_u128(7);
+    let page = Uuid::from_u128(9);
+    let names: Vec<Value> = [
+        "  Design Review ",
+        "#general",
+        "# general",
+        "##two",
+        "فريق   التصميم",
+        "   ",
+        "#",
+        &"a".repeat(80),
+        &"a".repeat(81),
+        &"ب".repeat(80),
+        &"ب".repeat(81),
+        "ÜNÏCODE Name",
+        "\u{a0}name\u{85}",
+        "MiXeD  Case\tTab",
+        "İstanbul",
+    ]
+    .into_iter()
+    .map(|name| json!([name, channel_name(name).ok()]))
+    .collect();
+    let topics: Vec<Value> = [" Weekly ", "", "\u{85} x \u{a0}", &"x".repeat(250), &"x".repeat(251), &"ت".repeat(251)]
+        .into_iter()
+        .map(|text| json!([text, topic(text).ok()]))
+        .collect();
+    let bodies: Vec<Value> =
+        ["  \n ", "    let x = 1;\n", "مرحبا  ", " hello all ", "\u{85}hi\u{85}", "a\u{a0}", "\n\nb\n"]
+            .into_iter()
+            .map(|text| json!([text, message_body(text).ok()]))
+            .collect();
+    let p = |name: &str| person_mention(maya, name);
+    let d = |title: &str| doc_mention(page, title);
+    let texts: Vec<String> = vec![
+        format!("{} can you look at @WEB-14 and {}?", p("Maya Chen"), d("Release [v2]")),
+        format!("شكراً يا {} وانظر @HOME-13.", p("نورة العتيبي")),
+        "write to rami@WEB-14.example".into(),
+        "@web-14".into(),
+        "@WEB-14x".into(),
+        "@WEBSITE-1".into(),
+        "@[Maya](user:not-a-uuid)".into(),
+        "@[Maya](mailto:maya@acme.test)".into(),
+        format!("[Maya](user:{maya})"),
+        "(@OB-7)".into(),
+        format!("```\n{} @WEB-1\n```\nsee `@WEB-2` and @WEB-3 {}", p("Maya"), p("Maya")),
+        "it`s @WEB-4".into(),
+        "``@WEB-5`` @WEB-6 `".into(),
+        "  ```rust\n@WEB-7\n  ```\n@WEB-8".into(),
+        "شكراً@WEB-1 ٣@WEB-2 بَ@WEB-3 🙂@WEB-4 _@WEB-5 -@WEB-6".into(),
+        "@WEB-1_ @WEB-2٣ @WEB-3ب @WEB-4. @WEB-5🙂".into(),
+        "@WEB-0123456789 @WEB-012345678 @A-1 @ABCDE-1 @ABCDEF-1 @9A-1 @AB_C-1".into(),
+        format!("@[multi\nline](user:{maya}) @[ok](user:{maya})"),
+        format!("@[a](user:{maya}) @[b](doc:{page}) @[c](task:{page}) @[](user:{maya})"),
+        format!("{}{}", p("A [team] lead"), p("Maya")),
+        "@@WEB-1 @".into(),
+        "no mentions".into(),
+        // Every way of writing an id that the server reads, and one it doesn't.
+        {
+            let id = Uuid::from_u128(0x67e5_5044_10b1_426f_9247_bb68_0e5f_e0c8);
+            let (h, upper, simple) = (id.to_string(), id.to_string().to_uppercase(), id.simple().to_string());
+            format!(
+                "@[a](user:{simple}) @[b](user:{{{h}}}) @[c](user:urn:uuid:{h}) @[d](user:URN:UUID:{upper}) \
+                 @[e](user:{upper}) @[f](user:{h}x) @[g](doc:{{{upper}}}) @[h](user: {h})"
+            )
+        },
+    ];
+    let mention = |m: &Mention| match m {
+        Mention::Person { id, name } => json!({ "person": id, "name": name }),
+        Mention::Task { key, number } => json!({ "task": key, "number": number }),
+        Mention::Doc { id, title } => json!({ "doc": id, "title": title }),
+    };
+    let scans: Vec<Value> = texts
+        .iter()
+        .map(|text| {
+            let found: Vec<Value> =
+                scan(text).iter().map(|f| json!([&text[f.range.clone()], mention(&f.mention)])).collect();
+            json!([text, found, plain_text(text)])
+        })
+        .collect();
+    let readables: Vec<Value> = texts
+        .iter()
+        .map(|text| {
+            let (shown, named) = readable(text);
+            let named: Vec<Value> = named.iter().map(|n| json!([n.shown, n.stored])).collect();
+            json!([text, shown, named])
+        })
+        .collect();
+    let sam = Uuid::from_u128(8);
+    let sam_lee = Uuid::from_u128(10);
+    let picked = vec![
+        Named::person(maya, "Maya Chen"),
+        Named::person(sam, "Sam"),
+        Named::page(page, "خطة"),
+        Named::person(sam_lee, "Sam Lee"),
+        Named::person(sam_lee, "Sam"),
+    ];
+    let storables: Vec<Value> = [
+        "@Maya Chen and @Sam, see @خطة and @WEB-2. Not @Maya Chenko, `@Sam`, or sam@Sam.",
+        "@Sam Lee @Sam @Sam_x @Samٱ @Sam. (@Sam) @Sam🙂",
+        "```\n@Sam\n```\n@Sam",
+        "شكراً @خطة، @خطةً @Maya Chen\u{a0}x",
+        "@Maya Chen",
+    ]
+    .into_iter()
+    .map(|text| json!([text, storable(text, &picked)]))
+    .collect();
+    let named: Vec<Value> = picked.iter().map(|n| json!([n.shown, n.stored])).collect();
+    let queries: Vec<Value> = [
+        "hi @ma",
+        "hi @",
+        "hi @مها",
+        "hi @ma x",
+        "mail rami@acme",
+        "@m",
+        "x",
+        "",
+        "a @b@c",
+        "(@ma",
+        "_@ma",
+        "٣@ma",
+        "🙂@ma",
+        "line\n@ma",
+        "@ma\u{a0}",
+        "@ma\u{85}",
+        "@WEB-1",
+    ]
+    .into_iter()
+    .map(|before| json!([before, mention_query(before, before.len()).map(|(at, q)| (&before[..at], q))]))
+    .collect();
+    json!({
+        "names": names,
+        "topics": topics,
+        "bodies": bodies,
+        "scans": scans,
+        "readable": readables,
+        "named": named,
+        "storable": storables,
+        "queries": queries,
+    })
 }

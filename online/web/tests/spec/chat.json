@@ -1,0 +1,119 @@
+{
+"bodies": [
+["  \n ",null],
+["    let x = 1;\n","    let x = 1;"],
+["مرحبا  ","مرحبا"],
+[" hello all "," hello all"],
+["hi","hi"],
+["a ","a"],
+["\n\nb\n","\n\nb"]
+],
+"named": [
+["@Maya Chen","@[Maya Chen](user:00000000-0000-0000-0000-000000000007)"],
+["@Sam","@[Sam](user:00000000-0000-0000-0000-000000000008)"],
+["@خطة","@[خطة](doc:00000000-0000-0000-0000-000000000009)"],
+["@Sam Lee","@[Sam Lee](user:00000000-0000-0000-0000-00000000000a)"],
+["@Sam","@[Sam](user:00000000-0000-0000-0000-00000000000a)"]
+],
+"names": [
+["  Design Review ","design-review"],
+["#general","general"],
+["# general","general"],
+["##two","two"],
+["فريق   التصميم","فريق-التصميم"],
+["   ",null],
+["#",null],
+["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",null],
+["بببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببب","بببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببب"],
+["ببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببببب",null],
+["ÜNÏCODE Name","ünïcode-name"],
+[" name","name"],
+["MiXeD  Case\tTab","mixed-case-tab"],
+["İstanbul","i̇stanbul"]
+],
+"queries": [
+["hi @ma",["hi ","ma"]],
+["hi @",["hi ",""]],
+["hi @مها",["hi ","مها"]],
+["hi @ma x",null],
+["mail rami@acme",null],
+["@m",["","m"]],
+["x",null],
+["",null],
+["a @b@c",null],
+["(@ma",["(","ma"]],
+["_@ma",null],
+["٣@ma",null],
+["🙂@ma",["🙂","ma"]],
+["line\n@ma",["line\n","ma"]],
+["@ma ",null],
+["@ma",null],
+["@WEB-1",["","WEB-1"]]
+],
+"readable": [
+["@[Maya Chen](user:00000000-0000-0000-0000-000000000007) can you look at @WEB-14 and @[Release v2](doc:00000000-0000-0000-0000-000000000009)?","@Maya Chen can you look at @WEB-14 and @Release v2?",[["@Maya Chen","@[Maya Chen](user:00000000-0000-0000-0000-000000000007)"],["@Release v2","@[Release v2](doc:00000000-0000-0000-0000-000000000009)"]]],
+["شكراً يا @[نورة العتيبي](user:00000000-0000-0000-0000-000000000007) وانظر @HOME-13.","شكراً يا @نورة العتيبي وانظر @HOME-13.",[["@نورة العتيبي","@[نورة العتيبي](user:00000000-0000-0000-0000-000000000007)"]]],
+["write to rami@WEB-14.example","write to rami@WEB-14.example",[]],
+["@web-14","@web-14",[]],
+["@WEB-14x","@WEB-14x",[]],
+["@WEBSITE-1","@WEBSITE-1",[]],
+["@[Maya](user:not-a-uuid)","@[Maya](user:not-a-uuid)",[]],
+["@[Maya](mailto:maya@acme.test)","@[Maya](mailto:maya@acme.test)",[]],
+["[Maya](user:00000000-0000-0000-0000-000000000007)","[Maya](user:00000000-0000-0000-0000-000000000007)",[]],
+["(@OB-7)","(@OB-7)",[]],
+["```\n@[Maya](user:00000000-0000-0000-0000-000000000007) @WEB-1\n```\nsee `@WEB-2` and @WEB-3 @[Maya](user:00000000-0000-0000-0000-000000000007)","```\n@[Maya](user:00000000-0000-0000-0000-000000000007) @WEB-1\n```\nsee `@WEB-2` and @WEB-3 @Maya",[["@Maya","@[Maya](user:00000000-0000-0000-0000-000000000007)"]]],
+["it`s @WEB-4","it`s @WEB-4",[]],
+["``@WEB-5`` @WEB-6 `","``@WEB-5`` @WEB-6 `",[]],
+["  ```rust\n@WEB-7\n  ```\n@WEB-8","  ```rust\n@WEB-7\n  ```\n@WEB-8",[]],
+["شكراً@WEB-1 ٣@WEB-2 بَ@WEB-3 🙂@WEB-4 _@WEB-5 -@WEB-6","شكراً@WEB-1 ٣@WEB-2 بَ@WEB-3 🙂@WEB-4 _@WEB-5 -@WEB-6",[]],
+["@WEB-1_ @WEB-2٣ @WEB-3ب @WEB-4. @WEB-5🙂","@WEB-1_ @WEB-2٣ @WEB-3ب @WEB-4. @WEB-5🙂",[]],
+["@WEB-0123456789 @WEB-012345678 @A-1 @ABCDE-1 @ABCDEF-1 @9A-1 @AB_C-1","@WEB-0123456789 @WEB-012345678 @A-1 @ABCDE-1 @ABCDEF-1 @9A-1 @AB_C-1",[]],
+["@[multi\nline](user:00000000-0000-0000-0000-000000000007) @[ok](user:00000000-0000-0000-0000-000000000007)","@[multi\nline](user:00000000-0000-0000-0000-000000000007) @ok",[["@ok","@[ok](user:00000000-0000-0000-0000-000000000007)"]]],
+["@[a](user:00000000-0000-0000-0000-000000000007) @[b](doc:00000000-0000-0000-0000-000000000009) @[c](task:00000000-0000-0000-0000-000000000009) @[](user:00000000-0000-0000-0000-000000000007)","@a @b @[c](task:00000000-0000-0000-0000-000000000009) @",[["@a","@[a](user:00000000-0000-0000-0000-000000000007)"],["@b","@[b](doc:00000000-0000-0000-0000-000000000009)"],["@","@[](user:00000000-0000-0000-0000-000000000007)"]]],
+["@[A team lead](user:00000000-0000-0000-0000-000000000007)@[Maya](user:00000000-0000-0000-0000-000000000007)","@A team lead@Maya",[["@A team lead","@[A team lead](user:00000000-0000-0000-0000-000000000007)"],["@Maya","@[Maya](user:00000000-0000-0000-0000-000000000007)"]]],
+["@@WEB-1 @","@@WEB-1 @",[]],
+["no mentions","no mentions",[]],
+["@[a](user:67e5504410b1426f9247bb680e5fe0c8) @[b](user:{67e55044-10b1-426f-9247-bb680e5fe0c8}) @[c](user:urn:uuid:67e55044-10b1-426f-9247-bb680e5fe0c8) @[d](user:URN:UUID:67E55044-10B1-426F-9247-BB680E5FE0C8) @[e](user:67E55044-10B1-426F-9247-BB680E5FE0C8) @[f](user:67e55044-10b1-426f-9247-bb680e5fe0c8x) @[g](doc:{67E55044-10B1-426F-9247-BB680E5FE0C8}) @[h](user: 67e55044-10b1-426f-9247-bb680e5fe0c8)","@a @b @c @d @e @[f](user:67e55044-10b1-426f-9247-bb680e5fe0c8x) @g @[h](user: 67e55044-10b1-426f-9247-bb680e5fe0c8)",[["@a","@[a](user:67e55044-10b1-426f-9247-bb680e5fe0c8)"],["@b","@[b](user:67e55044-10b1-426f-9247-bb680e5fe0c8)"],["@c","@[c](user:67e55044-10b1-426f-9247-bb680e5fe0c8)"],["@d","@[d](user:67e55044-10b1-426f-9247-bb680e5fe0c8)"],["@e","@[e](user:67e55044-10b1-426f-9247-bb680e5fe0c8)"],["@g","@[g](doc:67e55044-10b1-426f-9247-bb680e5fe0c8)"]]]
+],
+"scans": [
+["@[Maya Chen](user:00000000-0000-0000-0000-000000000007) can you look at @WEB-14 and @[Release v2](doc:00000000-0000-0000-0000-000000000009)?",[["@[Maya Chen](user:00000000-0000-0000-0000-000000000007)",{"name":"Maya Chen","person":"00000000-0000-0000-0000-000000000007"}],["@WEB-14",{"number":14,"task":"WEB"}],["@[Release v2](doc:00000000-0000-0000-0000-000000000009)",{"doc":"00000000-0000-0000-0000-000000000009","title":"Release v2"}]],"@Maya Chen can you look at @WEB-14 and @Release v2?"],
+["شكراً يا @[نورة العتيبي](user:00000000-0000-0000-0000-000000000007) وانظر @HOME-13.",[["@[نورة العتيبي](user:00000000-0000-0000-0000-000000000007)",{"name":"نورة العتيبي","person":"00000000-0000-0000-0000-000000000007"}],["@HOME-13",{"number":13,"task":"HOME"}]],"شكراً يا @نورة العتيبي وانظر @HOME-13."],
+["write to rami@WEB-14.example",[],"write to rami@WEB-14.example"],
+["@web-14",[],"@web-14"],
+["@WEB-14x",[],"@WEB-14x"],
+["@WEBSITE-1",[],"@WEBSITE-1"],
+["@[Maya](user:not-a-uuid)",[],"@[Maya](user:not-a-uuid)"],
+["@[Maya](mailto:maya@acme.test)",[],"@[Maya](mailto:maya@acme.test)"],
+["[Maya](user:00000000-0000-0000-0000-000000000007)",[],"[Maya](user:00000000-0000-0000-0000-000000000007)"],
+["(@OB-7)",[["@OB-7",{"number":7,"task":"OB"}]],"(@OB-7)"],
+["```\n@[Maya](user:00000000-0000-0000-0000-000000000007) @WEB-1\n```\nsee `@WEB-2` and @WEB-3 @[Maya](user:00000000-0000-0000-0000-000000000007)",[["@WEB-3",{"number":3,"task":"WEB"}],["@[Maya](user:00000000-0000-0000-0000-000000000007)",{"name":"Maya","person":"00000000-0000-0000-0000-000000000007"}]],"```\n@[Maya](user:00000000-0000-0000-0000-000000000007) @WEB-1\n```\nsee `@WEB-2` and @WEB-3 @Maya"],
+["it`s @WEB-4",[["@WEB-4",{"number":4,"task":"WEB"}]],"it`s @WEB-4"],
+["``@WEB-5`` @WEB-6 `",[["@WEB-5",{"number":5,"task":"WEB"}],["@WEB-6",{"number":6,"task":"WEB"}]],"``@WEB-5`` @WEB-6 `"],
+["  ```rust\n@WEB-7\n  ```\n@WEB-8",[["@WEB-8",{"number":8,"task":"WEB"}]],"  ```rust\n@WEB-7\n  ```\n@WEB-8"],
+["شكراً@WEB-1 ٣@WEB-2 بَ@WEB-3 🙂@WEB-4 _@WEB-5 -@WEB-6",[["@WEB-4",{"number":4,"task":"WEB"}],["@WEB-6",{"number":6,"task":"WEB"}]],"شكراً@WEB-1 ٣@WEB-2 بَ@WEB-3 🙂@WEB-4 _@WEB-5 -@WEB-6"],
+["@WEB-1_ @WEB-2٣ @WEB-3ب @WEB-4. @WEB-5🙂",[["@WEB-4",{"number":4,"task":"WEB"}],["@WEB-5",{"number":5,"task":"WEB"}]],"@WEB-1_ @WEB-2٣ @WEB-3ب @WEB-4. @WEB-5🙂"],
+["@WEB-0123456789 @WEB-012345678 @A-1 @ABCDE-1 @ABCDEF-1 @9A-1 @AB_C-1",[["@WEB-012345678",{"number":12345678,"task":"WEB"}],["@A-1",{"number":1,"task":"A"}],["@ABCDE-1",{"number":1,"task":"ABCDE"}]],"@WEB-0123456789 @WEB-012345678 @A-1 @ABCDE-1 @ABCDEF-1 @9A-1 @AB_C-1"],
+["@[multi\nline](user:00000000-0000-0000-0000-000000000007) @[ok](user:00000000-0000-0000-0000-000000000007)",[["@[ok](user:00000000-0000-0000-0000-000000000007)",{"name":"ok","person":"00000000-0000-0000-0000-000000000007"}]],"@[multi\nline](user:00000000-0000-0000-0000-000000000007) @ok"],
+["@[a](user:00000000-0000-0000-0000-000000000007) @[b](doc:00000000-0000-0000-0000-000000000009) @[c](task:00000000-0000-0000-0000-000000000009) @[](user:00000000-0000-0000-0000-000000000007)",[["@[a](user:00000000-0000-0000-0000-000000000007)",{"name":"a","person":"00000000-0000-0000-0000-000000000007"}],["@[b](doc:00000000-0000-0000-0000-000000000009)",{"doc":"00000000-0000-0000-0000-000000000009","title":"b"}],["@[](user:00000000-0000-0000-0000-000000000007)",{"name":"","person":"00000000-0000-0000-0000-000000000007"}]],"@a @b @[c](task:00000000-0000-0000-0000-000000000009) @"],
+["@[A team lead](user:00000000-0000-0000-0000-000000000007)@[Maya](user:00000000-0000-0000-0000-000000000007)",[["@[A team lead](user:00000000-0000-0000-0000-000000000007)",{"name":"A team lead","person":"00000000-0000-0000-0000-000000000007"}],["@[Maya](user:00000000-0000-0000-0000-000000000007)",{"name":"Maya","person":"00000000-0000-0000-0000-000000000007"}]],"@A team lead@Maya"],
+["@@WEB-1 @",[["@WEB-1",{"number":1,"task":"WEB"}]],"@@WEB-1 @"],
+["no mentions",[],"no mentions"],
+["@[a](user:67e5504410b1426f9247bb680e5fe0c8) @[b](user:{67e55044-10b1-426f-9247-bb680e5fe0c8}) @[c](user:urn:uuid:67e55044-10b1-426f-9247-bb680e5fe0c8) @[d](user:URN:UUID:67E55044-10B1-426F-9247-BB680E5FE0C8) @[e](user:67E55044-10B1-426F-9247-BB680E5FE0C8) @[f](user:67e55044-10b1-426f-9247-bb680e5fe0c8x) @[g](doc:{67E55044-10B1-426F-9247-BB680E5FE0C8}) @[h](user: 67e55044-10b1-426f-9247-bb680e5fe0c8)",[["@[a](user:67e5504410b1426f9247bb680e5fe0c8)",{"name":"a","person":"67e55044-10b1-426f-9247-bb680e5fe0c8"}],["@[b](user:{67e55044-10b1-426f-9247-bb680e5fe0c8})",{"name":"b","person":"67e55044-10b1-426f-9247-bb680e5fe0c8"}],["@[c](user:urn:uuid:67e55044-10b1-426f-9247-bb680e5fe0c8)",{"name":"c","person":"67e55044-10b1-426f-9247-bb680e5fe0c8"}],["@[d](user:URN:UUID:67E55044-10B1-426F-9247-BB680E5FE0C8)",{"name":"d","person":"67e55044-10b1-426f-9247-bb680e5fe0c8"}],["@[e](user:67E55044-10B1-426F-9247-BB680E5FE0C8)",{"name":"e","person":"67e55044-10b1-426f-9247-bb680e5fe0c8"}],["@[g](doc:{67E55044-10B1-426F-9247-BB680E5FE0C8})",{"doc":"67e55044-10b1-426f-9247-bb680e5fe0c8","title":"g"}]],"@a @b @c @d @e @[f](user:67e55044-10b1-426f-9247-bb680e5fe0c8x) @g @[h](user: 67e55044-10b1-426f-9247-bb680e5fe0c8)"]
+],
+"storable": [
+["@Maya Chen and @Sam, see @خطة and @WEB-2. Not @Maya Chenko, `@Sam`, or sam@Sam.","@[Maya Chen](user:00000000-0000-0000-0000-000000000007) and @[Sam](user:00000000-0000-0000-0000-00000000000a), see @[خطة](doc:00000000-0000-0000-0000-000000000009) and @WEB-2. Not @Maya Chenko, `@Sam`, or sam@Sam."],
+["@Sam Lee @Sam @Sam_x @Samٱ @Sam. (@Sam) @Sam🙂","@[Sam Lee](user:00000000-0000-0000-0000-00000000000a) @[Sam](user:00000000-0000-0000-0000-00000000000a) @Sam_x @Samٱ @[Sam](user:00000000-0000-0000-0000-00000000000a). (@[Sam](user:00000000-0000-0000-0000-00000000000a)) @[Sam](user:00000000-0000-0000-0000-00000000000a)🙂"],
+["```\n@Sam\n```\n@Sam","```\n@Sam\n```\n@[Sam](user:00000000-0000-0000-0000-00000000000a)"],
+["شكراً @خطة، @خطةً @Maya Chen x","شكراً @[خطة](doc:00000000-0000-0000-0000-000000000009)، @خطةً @[Maya Chen](user:00000000-0000-0000-0000-000000000007) x"],
+["@Maya Chen","@[Maya Chen](user:00000000-0000-0000-0000-000000000007)"]
+],
+"topics": [
+[" Weekly ","Weekly"],
+["",""],
+[" x  ","x"],
+["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"],
+["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",null],
+["تتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتتت",null]
+]
+}
