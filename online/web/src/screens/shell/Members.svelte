@@ -61,7 +61,7 @@
         {#each rows as { person, locked, roles, projects } (person.id)}
           {@const off = person.deactivated}
           <tr>
-            <td>
+            <td class="who">
               <span class="row">
                 <Avatar name={person.name} color={person.color} {off} beside />
                 <span dir="auto">{person.name}</span>
@@ -123,6 +123,12 @@
 
 <style>
   .acts {
+    white-space: nowrap;
+  }
+  /* The initials and the name stay on one line, the name whole: a long list elsewhere in the row wraps
+     instead (the prototype's row wraps, which puts the name under the initials). */
+  .who .row {
+    flex-wrap: nowrap;
     white-space: nowrap;
   }
 </style>

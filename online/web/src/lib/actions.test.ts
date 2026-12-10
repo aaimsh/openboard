@@ -73,6 +73,29 @@ describe('the table of actions', () => {
     for (const mac of [true, false]) expect(() => new Shortcuts(table, mac)).not.toThrow()
   })
 
+  it('has these shortcuts, as the reports list them', () => {
+    expect(Object.fromEntries(ACTIONS.map((a) => [a.id, a.keys]))).toEqual({
+      'new-task': ['c'],
+      'new-project': ['shift+c'],
+      invite: ['shift+i'],
+      search: ['mod+k', '/'],
+      home: ['g h'],
+      assigned: ['g a'],
+      pinned: ['g p'],
+      members: ['g m'],
+      invites: ['g i'],
+      audit: ['g l'],
+      board: ['1'],
+      archive: ['2'],
+      labels: ['3'],
+      access: ['4'],
+      pin: ['p'],
+      'archive-task': ['e'],
+      account: ['g u'],
+      'sign-out': ['alt+shift+q'],
+    })
+  })
+
   it('leaves the browser its keys: only Cmd-K holds Cmd or Ctrl, none holds Ctrl and Alt (AltGr), Esc closes', () => {
     for (const a of ACTIONS) {
       for (const k of a.keys) {
@@ -95,13 +118,19 @@ describe('the table of actions', () => {
     expect(page.flatMap((g) => g.items.map((i) => i.text))).toEqual([
       'New Work Item…',
       'New Project…',
+      'Invite People…',
       'Search…',
       'Go to Home',
       'Show Work Assigned to Me',
       'Show Pinned',
+      'Members',
+      'Invites',
+      'Audit Log',
       'Board',
       'Archive',
       'Labels and Modules',
+      'Members & Access',
+      'Account…',
       'Sign Out',
     ])
     const item = menu(sheet(OWNER), ITEM_MENUS)
@@ -123,21 +152,32 @@ describe('the table of actions', () => {
     expect(ready(at(OWNER))).toEqual([
       'new-task',
       'new-project',
+      'invite',
       'search',
       'home',
       'assigned',
       'pinned',
+      'members',
+      'invites',
+      'audit',
       'board',
       'archive',
       'labels',
+      'access',
+      'account',
       'sign-out',
     ])
     expect(ready(at(OWNER, { view: { kind: 'home' } })), 'no project on screen').toEqual([
       'new-project',
+      'invite',
       'search',
       'home',
       'assigned',
       'pinned',
+      'members',
+      'invites',
+      'audit',
+      'account',
       'sign-out',
     ])
     expect(ready(at(OWNER, { view: { kind: 'project', key: 'NOPE', tab: 'board' } })), 'a project not there').toEqual(
@@ -150,7 +190,13 @@ describe('the table of actions', () => {
     archived.snap.projects[uid(WEB)] = { ...archived.snap.projects[uid(WEB)]!, archived_at: '2026-12-06T10:00:00Z' }
     expect(ready(archived), "an archived project can't be added to").not.toContain('new-task')
 
-    expect(ready(sheet(MEMBER))).toEqual([...ready(at(MEMBER)).slice(0, -1), 'pin', 'archive-task', 'sign-out'])
+    expect(ready(sheet(MEMBER))).toEqual([
+      ...ready(at(MEMBER)).slice(0, -2),
+      'pin',
+      'archive-task',
+      'account',
+      'sign-out',
+    ])
     expect(ready(sheet(VIEWER)), 'viewers pin, and archive nothing').toEqual(
       expect.arrayContaining(['pin']),
     )
@@ -166,6 +212,21 @@ describe('the table of actions', () => {
     expect(ready(pinning), "a pin the server hasn't made yet can't be taken away").not.toContain('pin')
   })
 
+  it("gives the owner's and admins' actions to them only, as their screens are; Account is everyone's", () => {
+    const staff: ActionId[] = ['invite', 'members', 'invites', 'audit']
+    for (const who of [MEMBER, VIEWER, GUEST]) {
+      expect(ready(at(who)).filter((id) => staff.includes(id)), `person ${who}`).toEqual([])
+      expect(ready(at(who)), `person ${who}`).toContain('account')
+    }
+    const admin = at(MEMBER)
+    admin.snap.people[uid(MEMBER)] = { ...admin.snap.people[uid(MEMBER)]!, role: 'admin' }
+    expect(ready(admin).filter((id) => staff.includes(id))).toEqual(staff)
+    // Every person who can see a project sees who is in it.
+    expect(ready(at(VIEWER))).toContain('access')
+    expect(ready(at(GUEST))).toContain('access')
+    expect(ready(at(OWNER, { view: { kind: 'members' } }))).not.toContain('access')
+  })
+
   it("waits for the connection to change anything, and says so; going somewhere doesn't wait", () => {
     const offline = sheet(OWNER, { live: false })
     expect(ACTIONS.filter((a) => readiness(a, offline) === 'offline').map((a) => a.id)).toEqual([
@@ -177,7 +238,12 @@ describe('the table of actions', () => {
     const guest = at(GUEST, { live: false })
     expect(readiness(action('new-project'), guest), "what can't be done at all isn't waiting").toBe('unavailable')
     const page = menu(offline, PAGE_MENUS)
-    expect(page[0]!.items.map((i) => i.state)).toEqual(['offline', 'offline', 'ready'])
+    expect(page[0]!.items.map((i) => i.state), 'Invite People opens; its dialog waits').toEqual([
+      'offline',
+      'offline',
+      'ready',
+      'ready',
+    ])
   })
 
   it('does what each says', () => {
@@ -191,6 +257,12 @@ describe('the table of actions', () => {
     expect(run('board', { ...c, view: { kind: 'project', key: 'WEB', tab: 'labels' } })).toEqual(['/w/acme/p/WEB'])
     expect(run('archive', c)).toEqual(['/w/acme/p/WEB/archive'])
     expect(run('labels', c)).toEqual(['/w/acme/p/WEB/labels'])
+    expect(run('access', c)).toEqual(['/w/acme/p/WEB/access'])
+    expect(run('invite', c)).toEqual([{ kind: 'invite' }])
+    expect(run('members', c)).toEqual(['/w/acme/members'])
+    expect(run('invites', c)).toEqual(['/w/acme/invites'])
+    expect(run('audit', c)).toEqual(['/w/acme/audit'])
+    expect(run('account', c)).toEqual(['/w/acme/account'])
     expect(run('board', { ...c, view: { kind: 'project', key: 'web', tab: 'archive' } }), 'the key as it is').toEqual([
       '/w/acme/p/WEB',
     ])

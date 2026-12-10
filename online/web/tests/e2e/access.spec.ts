@@ -7,6 +7,7 @@ import type { ProjectRecord } from '../../src/lib/types/ProjectRecord.ts'
 import { call, owner, type Owner } from './owner.ts'
 import { OWNER } from './people.ts'
 import { project, type Made } from './projects.ts'
+import { onOneLine } from './layout.ts'
 import { connection, join, signedIn } from './team.ts'
 import { watch } from './watch.ts'
 
@@ -363,5 +364,29 @@ test('offline, the tab changes nothing and says why', async ({ browser, playwrig
   await expect(t.add).not.toHaveAttribute('title')
   expect((await call<ProjectRecord>(o, 'GET', `/projects/${p.id}`)).visibility).toBe('open')
   expect(await roleIn(o, p, off.id)).toBe('viewer')
+  expect(problems).toEqual([])
+})
+
+test('each person shows on one line, their initials then their whole name, however little room the table has', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  const p = await project(o, 'Access narrow', 'ACCW', 'private')
+  const wendell = await join(o, playwright, baseURL!, {
+    name: 'Wendell Widecolumn',
+    email: 'wendell.widecolumn@example.com',
+  })
+  await call(o, 'PUT', `/projects/${p.id}/members/${wendell.id}`, { role: 'editor' })
+  const page = await signedIn(browser, OWNER.email)
+  const problems = await watch(page)
+  await openAccess(page, 'Access narrow')
+  const people = page.getByRole('main').locator('tbody tr > td:first-child')
+  await expect(people.getByText('Wendell Widecolumn', { exact: true })).toBeVisible()
+  await onOneLine(people)
+  // A narrow window leaves the table less room than its columns want: the reasons wrap, not the names.
+  await page.setViewportSize({ width: 800, height: 900 })
+  await onOneLine(people)
   expect(problems).toEqual([])
 })

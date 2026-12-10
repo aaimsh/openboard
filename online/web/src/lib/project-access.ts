@@ -4,6 +4,7 @@
 // project, as editor or viewer, never manager.
 import type { Op } from './state/ops'
 import { addable } from './state/query'
+import { isolated } from './state/text'
 import type { PersonRecord } from './types/PersonRecord'
 import type { ProjectRole } from './types/ProjectRole'
 import type { Snapshot } from './types/Snapshot'
@@ -70,5 +71,5 @@ export function addOp(
 /** A person in the add row's menu: "Omar Member (member)". The name is isolated, so one in Arabic
  * doesn't pull the role to its side (M3 found that). */
 export function offered(person: PersonRecord): string {
-  return `\u2068${person.name}\u2069 (${person.role})`
+  return `${isolated(person.name)} (${person.role})`
 }

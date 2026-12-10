@@ -167,7 +167,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   ports must answer alike. `scripts/` compresses the build and checks its size budget. `tests/e2e/`
   the browser tests (Playwright), run against a real ob-server on a database of their own
   (`tests/e2e/server.mjs`); `speed.spec.ts` measures the plan's speed targets on the demo's
-  projects and a board of 1,000 work items, and `arabic.spec.ts` every screen in Arabic.
+  projects and a board of 1,000 work items, `arabic.spec.ts` every screen in Arabic, and
+  `guest.spec.ts` M3's exit check: a guest's whole path, from invite to reset link, in two browsers.
 
 ## Build and check
 

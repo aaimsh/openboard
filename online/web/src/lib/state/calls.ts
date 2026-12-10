@@ -8,6 +8,7 @@ import type { InviteProjectRecord } from '../types/InviteProjectRecord'
 import type { JsonValue } from '../types/serde_json/JsonValue'
 import type { Snapshot } from '../types/Snapshot'
 import type { WorkspaceRole } from '../types/WorkspaceRole'
+import { isolated } from './text'
 
 /** How many audit rows one request reads. */
 export const AUDIT_PAGE = 100
@@ -97,17 +98,22 @@ export function auditText(row: AuditEntry, snap: Snapshot): string {
     const v = d[key]
     return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0
   }
-  const person = (id: JsonValue | undefined) =>
-    (typeof id === 'string' ? find(snap.people, id)?.name : undefined) ?? 'someone'
+  // Names are isolated, so one in Arabic keeps the words and numbers after it in their place.
+  const person = (id: JsonValue | undefined) => {
+    const name = typeof id === 'string' ? find(snap.people, id)?.name : undefined
+    return name === undefined ? 'someone' : isolated(name)
+  }
   const target = person(row.target)
   const user = person(d.user_id)
-  const project = () =>
-    find(snap.projects, row.target)?.name ?? (typeof d.name === 'string' ? d.name : 'a deleted project')
+  const project = () => {
+    const name = find(snap.projects, row.target)?.name ?? (typeof d.name === 'string' ? d.name : undefined)
+    return name === undefined ? 'a deleted project' : isolated(name)
+  }
   switch (row.action) {
     case 'workspace.setup':
       return 'Set up the workspace'
     case 'workspace.renamed':
-      return `Renamed the workspace to ${s('name')}`
+      return `Renamed the workspace to ${isolated(s('name'))}`
     case 'workspace.ownership':
       return `Made ${target} the owner`
     case 'workspace.import': {
@@ -145,11 +151,13 @@ export function auditText(row: AuditEntry, snap: Snapshot): string {
     case 'project.member_removed':
       return `Removed ${user} from ${project()}`
     case 'project.deleted':
-      return `Deleted the project ${s('name')} (${s('key')})`
-    case 'api_token.created':
-      return `Created the API token “${s('name')}” (${s('scope') === 'write' ? 'read and change' : 'read only'})`
+      return `Deleted the project ${isolated(s('name'))} (${s('key')})`
+    case 'api_token.created': {
+      const scope = s('scope') === 'write' ? 'read and change' : 'read only'
+      return `Created the API token “${isolated(s('name'))}” (${scope})`
+    }
     case 'api_token.revoked':
-      return `Revoked the API token “${s('name')}”`
+      return `Revoked the API token “${isolated(s('name'))}”`
     default:
       return row.action
   }

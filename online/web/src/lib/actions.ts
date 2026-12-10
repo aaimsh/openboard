@@ -1,9 +1,10 @@
 // Every action of the signed-in page, once: its name, its menu, its shortcuts, whether Cmd-K offers
 // it, where it makes sense, and what it does. The workspace menu, the work item's menu, the
 // shortcuts and Cmd-K are all made from this table, so an action can't have one without the
-// others (the Mac app's `actions.rs`, with M2's actions). Closing isn't an action here: whatever is
-// open over the page closes with Esc and its × button.
+// others (the Mac app's `actions.rs`, with M2's and M3's actions). Closing isn't an action here:
+// whatever is open over the page closes with Esc and its × button.
 import type { Overlay } from './overlay'
+import { isStaff } from './people'
 import { workspacePath } from './route'
 import { Level } from './state/access'
 import { standInPinId, type Op } from './state/ops'
@@ -11,7 +12,7 @@ import { level, myRole, pinOf, taskRef } from './state/query'
 import type { ProjectRecord } from './types/ProjectRecord'
 import type { Snapshot } from './types/Snapshot'
 import type { TaskRecord } from './types/TaskRecord'
-import { findProject, pathOf, type Place, type Tab, type View } from './view'
+import { findProject, pathOf, staffOnly, type Place, type Tab, type View } from './view'
 
 /** The Mac app's menus. */
 export type MenuName = 'File' | 'Go' | 'View' | 'Work Item' | 'Account'
@@ -25,15 +26,21 @@ export const ITEM_MENUS: readonly MenuName[] = ['Work Item']
 export type ActionId =
   | 'new-task'
   | 'new-project'
+  | 'invite'
   | 'search'
   | 'home'
   | 'assigned'
   | 'pinned'
+  | 'members'
+  | 'invites'
+  | 'audit'
   | 'board'
   | 'archive'
   | 'labels'
+  | 'access'
   | 'pin'
   | 'archive-task'
+  | 'account'
   | 'sign-out'
 
 /** Where the page is, and who is looking. */
@@ -86,15 +93,19 @@ function address(c: ActionContext, place: Place): string {
   return workspacePath(c.slug, ...pathOf(place))
 }
 
-function goTo(id: ActionId, name: string, keys: string, kind: 'home' | 'assigned' | 'pinned'): Action {
+/** The workspace's screens, which aren't a project's. */
+type Screen = Exclude<Place['kind'], 'project'>
+
+/** A screen of the workspace. The owner's and admins' are theirs only, as the screens are. */
+function goTo(id: ActionId, name: string, keys: string, kind: Screen, menu: MenuName = 'Go'): Action {
   return {
     id,
     name,
-    menu: 'Go',
+    menu,
     keys: [keys],
     palette: true,
     changes: false,
-    available: () => true,
+    available: (c) => !staffOnly({ kind }) || isStaff(c.snap),
     run: (c, host) => host.go(address(c, { kind })),
   }
 }
@@ -146,6 +157,17 @@ export const ACTIONS: readonly Action[] = [
     run: (_, host) => host.open({ kind: 'new-project' }),
   },
   {
+    id: 'invite',
+    name: 'Invite People…',
+    menu: 'File',
+    keys: ['shift+i'],
+    palette: true,
+    // The dialog opens offline too, as from Members and Invites; only making the link waits.
+    changes: false,
+    available: (c) => isStaff(c.snap),
+    run: (_, host) => host.open({ kind: 'invite' }),
+  },
+  {
     id: 'search',
     name: 'Search…',
     menu: 'File',
@@ -158,9 +180,13 @@ export const ACTIONS: readonly Action[] = [
   goTo('home', 'Go to Home', 'g h', 'home'),
   goTo('assigned', 'Show Work Assigned to Me', 'g a', 'assigned'),
   goTo('pinned', 'Show Pinned', 'g p', 'pinned'),
+  goTo('members', 'Members', 'g m', 'members'),
+  goTo('invites', 'Invites', 'g i', 'invites'),
+  goTo('audit', 'Audit Log', 'g l', 'audit'),
   tab('board', 'Board', '1', 'board'),
   tab('archive', 'Archive', '2', 'archive'),
   tab('labels', 'Labels and Modules', '3', 'labels'),
+  tab('access', 'Members & Access', '4', 'access'),
   {
     id: 'pin',
     name: 'Pin or Unpin Work Item',
@@ -206,6 +232,7 @@ export const ACTIONS: readonly Action[] = [
       host.change({ type: t.archived_at === null ? 'ArchiveTask' : 'RestoreTask', id: t.id })
     },
   },
+  goTo('account', 'Account…', 'g u', 'account', 'Account'),
   {
     id: 'sign-out',
     name: 'Sign Out',

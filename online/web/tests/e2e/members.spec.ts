@@ -8,6 +8,7 @@ import type { TaskRecord } from '../../src/lib/types/TaskRecord.ts'
 import { call, owner, type Owner } from './owner.ts'
 import { OWNER, PASSWORD } from './people.ts'
 import { lanes, project, task } from './projects.ts'
+import { onOneLine } from './layout.ts'
 import { connection, greeting, join, signedIn } from './team.ts'
 import { watch } from './watch.ts'
 
@@ -324,5 +325,25 @@ test('Copy works where the page can’t use the Clipboard API, as on a plain-htt
   const page = await reader.newPage()
   await page.goto('/')
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(made)
+  expect(problems).toEqual([])
+})
+
+test('each person shows on one line, their initials then their whole name, however little room the table has', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  await join(o, playwright, baseURL!, { name: 'Winifred Widecolumn', email: 'winifred.widecolumn@example.com' })
+  const page = await signedIn(browser, OWNER.email)
+  const problems = await watch(page)
+  await openMembers(page)
+  const people = page.getByRole('main').locator('tbody tr > td:first-child')
+  await expect(people.getByText('Winifred Widecolumn', { exact: true })).toBeVisible()
+  await onOneLine(people)
+  // A narrow window leaves the table less room than its columns want, as a long list of projects does:
+  // the projects wrap, not the names.
+  await page.setViewportSize({ width: 800, height: 900 })
+  await onOneLine(people)
   expect(problems).toEqual([])
 })

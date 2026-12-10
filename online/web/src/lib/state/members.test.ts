@@ -338,8 +338,10 @@ describe('people and access', () => {
     expect(addable(snap, uid(SECRET)).map((p) => p.name)).toEqual(['Gus Guest', 'Omar Member'])
   })
 
-  it('word audit rows as the prototype does', () => {
+  it('word audit rows as the prototype does, each name isolated so Arabic keeps what follows in place', () => {
     const snap = workspace(OWNER)
+    /** A name as the words have it: between FSI and PDI. */
+    const iso = (name: string) => `\u2068${name}\u2069`
     const row = (action: string, actor: number, target: string, data: JsonValue): AuditEntry => ({
       id: 1,
       at: t0,
@@ -352,15 +354,18 @@ describe('people and access', () => {
     const cases: [AuditEntry, string][] = [
       [
         row('member.role', OWNER, member, { role: 'admin', from: 'member' }),
-        'Changed Omar Member from member to admin',
+        `Changed ${iso('Omar Member')} from member to admin`,
       ],
       [
         row('member.deactivated', OWNER, member, { unassigned: 3 }),
-        'Deactivated Omar Member; 3 open tasks unassigned',
+        `Deactivated ${iso('Omar Member')}; 3 open tasks unassigned`,
       ],
-      [row('member.deactivated', OWNER, member, { unassigned: 1 }), 'Deactivated Omar Member; 1 open task unassigned'],
-      [row('member.reactivated', OWNER, member, {}), 'Reactivated Omar Member'],
-      [row('password_reset.created', OWNER, member, {}), 'Created a password reset link for Omar Member'],
+      [
+        row('member.deactivated', OWNER, member, { unassigned: 1 }),
+        `Deactivated ${iso('Omar Member')}; 1 open task unassigned`,
+      ],
+      [row('member.reactivated', OWNER, member, {}), `Reactivated ${iso('Omar Member')}`],
+      [row('password_reset.created', OWNER, member, {}), `Created a password reset link for ${iso('Omar Member')}`],
       [
         row('invite.created', OWNER, 'x', {
           role: 'guest',
@@ -372,24 +377,30 @@ describe('people and access', () => {
       [row('invite.revoked', OWNER, 'x', {}), 'Revoked an invite link'],
       [
         row('invite.accepted', GUEST, 'x', { role: 'guest', invited_by: uid(OWNER) }),
-        'Joined as guest with invite from Maya Owner',
+        `Joined as guest with invite from ${iso('Maya Owner')}`,
       ],
-      [row('project.visibility', OWNER, web, { visibility: 'private', name: 'Old name' }), 'Made Website private'],
+      [
+        row('project.visibility', OWNER, web, { visibility: 'private', name: 'Old name' }),
+        `Made ${iso('Website')} private`,
+      ],
       [
         row('project.member_set', OWNER, web, { user_id: uid(GUEST), role: 'editor', from: null, name: 'Website' }),
-        'Added Gus Guest to Website as editor',
+        `Added ${iso('Gus Guest')} to ${iso('Website')} as editor`,
       ],
       [
         row('project.member_set', OWNER, web, { user_id: uid(GUEST), role: 'viewer', from: 'editor', name: 'Website' }),
-        'Set Gus Guest to viewer on Website',
+        `Set ${iso('Gus Guest')} to viewer on ${iso('Website')}`,
       ],
       [
         row('project.member_removed', OWNER, gone, { user_id: uid(GUEST), name: 'Kitchen' }),
-        'Removed Gus Guest from Kitchen',
+        `Removed ${iso('Gus Guest')} from ${iso('Kitchen')}`,
       ],
-      [row('project.deleted', OWNER, gone, { name: 'Kitchen', key: 'KIT' }), 'Deleted the project Kitchen (KIT)'],
-      [row('workspace.renamed', OWNER, '', { name: 'الفريق' }), 'Renamed the workspace to الفريق'],
-      [row('workspace.ownership', OWNER, member, {}), 'Made Omar Member the owner'],
+      [
+        row('project.deleted', OWNER, gone, { name: 'Kitchen', key: 'KIT' }),
+        `Deleted the project ${iso('Kitchen')} (KIT)`,
+      ],
+      [row('workspace.renamed', OWNER, '', { name: 'الفريق' }), `Renamed the workspace to ${iso('الفريق')}`],
+      [row('workspace.ownership', OWNER, member, {}), `Made ${iso('Omar Member')} the owner`],
       [row('workspace.setup', OWNER, '', {}), 'Set up the workspace'],
       [
         row('workspace.import', OWNER, 'merge', { projects: 5, tasks: 59 }),
@@ -401,15 +412,22 @@ describe('people and access', () => {
       ],
       [
         row('api_token.created', OWNER, 'x', { name: 'Claude on my laptop', scope: 'write' }),
-        'Created the API token “Claude on my laptop” (read and change)',
+        `Created the API token “${iso('Claude on my laptop')}” (read and change)`,
       ],
       [
         row('api_token.created', OWNER, 'x', { name: 'Reports', scope: 'read' }),
-        'Created the API token “Reports” (read only)',
+        `Created the API token “${iso('Reports')}” (read only)`,
       ],
-      [row('api_token.created', OWNER, 'x', { name: 'Old' }), 'Created the API token “Old” (read only)'],
-      [row('api_token.revoked', OWNER, 'x', { name: 'Reports', scope: 'read' }), 'Revoked the API token “Reports”'],
+      [row('api_token.created', OWNER, 'x', { name: 'Old' }), `Created the API token “${iso('Old')}” (read only)`],
+      [
+        row('api_token.revoked', OWNER, 'x', { name: 'Reports', scope: 'read' }),
+        `Revoked the API token “${iso('Reports')}”`,
+      ],
       [row('something.new', OWNER, '', {}), 'something.new'],
+      [
+        row('project.member_removed', OWNER, gone, { user_id: uid(GUEST) }),
+        `Removed ${iso('Gus Guest')} from a deleted project`,
+      ],
     ]
     for (const [r, text] of cases) expect(auditText(r, snap), r.action).toBe(text)
   })

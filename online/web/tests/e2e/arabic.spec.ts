@@ -20,6 +20,13 @@ const MIXED = 'راجع WEB-12 اليوم'
 const LONG = 'مراجعة شاملة لصفحة الهبوط وتحسين سرعة التحميل على الهواتف المحمولة قبل موعد الإطلاق النهائي'
 const HARAKAT = 'مُحَمَّد يُرَاجِعُ التَّصْمِيمَ وَالْأَلْوَانَ'
 const ENGLISH = 'Check the English copy'
+const GARDEN = 'حديقة المجتمع'
+const SALMA = 'سلمى الحربي'
+const LAYLA = 'ليلى القحطاني'
+const HIND = 'هند العلي'
+/** Around a name in a sentence (FSI, PDI), so the words after it keep their place. */
+const FSI = '\u2068'
+const PDI = '\u2069'
 
 type Span = { left: number; right: number }
 
@@ -412,6 +419,110 @@ test('Labels and modules, the archive, the delete question, New project and Cmd-
   await expect(page).toHaveURL(/\/w\/acme\/p\/PRJ\d*$/)
   await expect(main.getByRole('heading', { level: 1, name: 'حملة الربيع' })).toBeVisible()
   await linesUp(sidebar(page).getByRole('link', { name: 'حملة الربيع' }).locator('.t'))
+  expect(problems).toEqual([])
+})
+
+test('Members, Invites, the invite and reset dialogs, Members & access, the audit log and Account, with Arabic names', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  const garden = await project(o, GARDEN, 'RTLG', 'private')
+  await project(o, 'Rtl English garden', 'RTLE', 'private')
+  const ln = await lanes(o, garden)
+  const salma = await join(o, playwright, baseURL!, { name: SALMA, email: 'salma.rtl@example.com', role: 'admin' })
+  const layla = await join(o, playwright, baseURL!, {
+    name: LAYLA,
+    email: 'layla.rtl@example.com',
+    role: 'guest',
+    projects: [{ project_id: garden.id, role: 'editor' }],
+  })
+  await join(o, playwright, baseURL!, { name: HIND, email: 'hind.rtl@example.com' })
+  const ray = await join(o, playwright, baseURL!, {
+    name: 'Ray English',
+    email: 'ray.rtl@example.com',
+    projects: [{ project_id: garden.id, role: 'viewer' }],
+  })
+  // What the audit log says, in Arabic and English: an admin with an Arabic name changes a role in
+  // the Arabic project and makes an invite; the owner makes one too, and deactivates the guest,
+  // whose open work goes back.
+  await call(salma, 'PUT', `/projects/${garden.id}/members/${ray.id}`, { role: 'editor' })
+  await call(salma, 'POST', `/workspaces/${o.ws}/invites`, { role: 'member', projects: [] })
+  await call(o, 'POST', `/workspaces/${o.ws}/invites`, { role: 'member', projects: [] })
+  await task(o, garden, { title: 'سقي الورد', lane_id: ln.todo, assignee_id: layla.id })
+  await call(o, 'POST', `/workspaces/${o.ws}/members/${layla.id}/deactivate`)
+  const page = await signedIn(browser, 'salma.rtl@example.com')
+  const problems = await watch(page)
+  const main = page.getByRole('main')
+  /** A name in its row of a table: the row is found by the name. */
+  const named = (name: string, column = 0) =>
+    main
+      .getByRole('row')
+      .filter({ has: page.getByText(name, { exact: true }) })
+      .getByRole('cell')
+      .nth(column)
+      .getByText(name, { exact: true })
+
+  // Members: Arabic names read right to left and start where the English ones do.
+  await sidebar(page).getByRole('link', { name: /^Members/ }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Members' })).toBeVisible()
+  const english = await fromTheLeft(named('Ray English'))
+  for (const name of [SALMA, LAYLA, HIND]) oneColumn((await linesUp(named(name))).text.left, english.text.left)
+
+  // A reset link names its person in the middle of English, in order.
+  await main.getByRole('button', { name: `Reset link for ${HIND}` }).click()
+  const reset = page.getByRole('dialog', { name: `Reset link for ${HIND}` })
+  await leftToRight(reset.getByRole('heading'), ['Reset', 'العلي', 'هند'])
+  await leftToRight(reset.getByText(/^Works once/), ['Give', 'العلي', 'هند', 'yourself'])
+  await reset.getByRole('button', { name: 'Done' }).click()
+
+  // Invites: who made each link, in either language, from one column; the dialog's projects too.
+  await sidebar(page).getByRole('link', { name: /^Invites/ }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Invites' })).toBeVisible()
+  oneColumn((await linesUp(named(SALMA, 2))).text.left, (await fromTheLeft(named(OWNER.name, 2).first())).text.left)
+  await main.getByRole('button', { name: 'Invite people' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Invite people' })
+  const projectName = (name: string) =>
+    dialog.getByRole('listitem').getByText(name, { exact: true })
+  const arabic = await linesUp(projectName(GARDEN))
+  oneColumn(arabic.text.left, (await fromTheLeft(projectName('Rtl English garden'))).text.left)
+  await expect(dialog.getByRole('combobox', { name: `Role in ${GARDEN}` })).toHaveValue('editor')
+  await page.keyboard.press('Escape')
+
+  // The Arabic project's Members & access: names as on Members; the add menu isolates each name, so
+  // the role after it stays after it.
+  await sidebar(page).getByRole('link', { name: GARDEN }).click()
+  await page.getByRole('navigation', { name: 'Project' }).getByRole('link', { name: 'Members & access' }).click()
+  await expect(page.getByRole('heading', { name: 'People and what they can do' })).toBeVisible()
+  oneColumn((await linesUp(named(LAYLA))).text.left, (await fromTheLeft(named('Ray English'))).text.left)
+  await expect(page.getByLabel('Person to add').locator('option', { hasText: HIND })).toHaveText(
+    `${FSI}${HIND}${PDI} (member)`,
+  )
+
+  // The audit log: who, from one column whatever the language; what, with each name in its place.
+  await sidebar(page).getByRole('link', { name: 'Audit log' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Audit log' })).toBeVisible()
+  /** The row that says all these, and its cells. */
+  const entry = (...texts: string[]) =>
+    texts.reduce((row, text) => row.filter({ hasText: text }), main.getByRole('row')).getByRole('cell')
+  const what = (...texts: string[]) => entry(...texts).nth(2)
+  await leftToRight(what('Deactivated', LAYLA), ['Deactivated', 'القحطاني', 'ليلى', ';', '1', 'open'])
+  await leftToRight(what('to editor on', 'Ray English'), ['Set', 'Ray', 'editor', 'المجتمع', 'حديقة'])
+  await leftToRight(entry('Joined as guest', LAYLA).nth(1), ['القحطاني', 'ليلى', 'deactivated'])
+  const who = entry('to editor on', 'Ray English').nth(1).getByText(SALMA, { exact: true })
+  const maya = entry('Deactivated', LAYLA).nth(1).getByText(OWNER.name, { exact: true })
+  oneColumn((await linesUp(who)).text.left, (await fromTheLeft(maya)).text.left)
+
+  // Account: the name over the email, from one edge; the name field writes right to left.
+  await sidebar(page).getByRole('link', { name: 'Account' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Account' })).toBeVisible()
+  const header = main.locator('.account > .row').first()
+  const shown = await linesUp(header.locator('b'))
+  oneColumn(shown.text.left, (await fromTheLeft(header.locator('.muted'))).text.left)
+  const field = page.getByLabel('Name', { exact: true })
+  await expect(field).toHaveValue(SALMA)
+  expect(await typedDirection(field)).toBe('rtl start')
   expect(problems).toEqual([])
 })
 

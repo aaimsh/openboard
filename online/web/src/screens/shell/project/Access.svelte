@@ -123,7 +123,7 @@
       <tbody>
         {#each rows as { person, why, role, level: result } (person.id)}
           <tr class={[result === Level.None && 'none']}>
-            <td>
+            <td class="who">
               <span class="row">
                 <Avatar name={person.name} color={person.color} off={person.deactivated} beside />
                 <span dir="auto">{person.name}</span>
@@ -212,6 +212,12 @@
 <style>
   .choices {
     margin-top: 6px;
+  }
+  /* The initials and the name stay on one line, the name whole: a long list elsewhere in the row wraps
+     instead (the prototype's row wraps, which puts the name under the initials). */
+  .who .row {
+    flex-wrap: nowrap;
+    white-space: nowrap;
   }
   h3 {
     margin: 18px 0 6px;

@@ -32,32 +32,46 @@ describe('Cmd-K', () => {
     expect(shown(paletteItems(at(OWNER), ''))).toEqual([
       'Commands: New Work Item in Website…',
       'Commands: New Project…',
+      'Commands: Invite People…',
       'Commands: Go to Home',
       'Commands: Show Work Assigned to Me',
       'Commands: Show Pinned',
+      'Commands: Members',
+      'Commands: Invites',
+      'Commands: Audit Log',
       'Commands: Board',
       'Commands: Archive',
       'Commands: Labels and Modules',
+      'Commands: Members & Access',
+      'Commands: Account…',
       'Commands: Sign Out',
     ])
     const c = at(OWNER)
     expect(shown(paletteItems({ ...c, task: c.snap.tasks[uid(11)] }, '  ')), 'over a work item').toEqual([
       'Commands: New Work Item in Website…',
       'Commands: New Project…',
+      'Commands: Invite People…',
       'Commands: Go to Home',
       'Commands: Show Work Assigned to Me',
       'Commands: Show Pinned',
+      'Commands: Members',
+      'Commands: Invites',
+      'Commands: Audit Log',
       'Commands: Board',
       'Commands: Archive',
       'Commands: Labels and Modules',
+      'Commands: Members & Access',
       'Commands: Pin WEB-1',
       'Commands: Archive WEB-1',
+      'Commands: Account…',
       'Commands: Sign Out',
     ])
+    // A guest: none of the owner's and admins' commands, and no project's away from one.
     expect(shown(paletteItems(at(GUEST, { view: { kind: 'home' } }), ''))).toEqual([
       'Commands: Go to Home',
       'Commands: Show Work Assigned to Me',
       'Commands: Show Pinned',
+      'Commands: Account…',
       'Commands: Sign Out',
     ])
   })

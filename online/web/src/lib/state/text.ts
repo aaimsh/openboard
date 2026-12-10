@@ -40,3 +40,10 @@ export function compareText(a: string, b: string): number {
 export function compareAscii(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
 }
+
+/** A name in a sentence, isolated (FSI before it, PDI after it) as `<bdi>` isolates one in markup:
+ * an Arabic name in English words keeps its place, and so do the words and numbers after it.
+ * Without it, "Deactivated <an Arabic name>; 1 open task unassigned" shows the 1 before the name. */
+export function isolated(text: string): string {
+  return `\u2068${text}\u2069`
+}

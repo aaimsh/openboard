@@ -11,6 +11,8 @@ import { watch } from './watch.ts'
 
 const NOTE = "Owner and admins only. Rows can't be changed or deleted."
 const UNREACHABLE = "Can't reach the server. Check the connection and try again."
+/** A name in the log's words, isolated (FSI, PDI) so one in Arabic keeps what follows in place. */
+const iso = (name: string) => `\u2068${name}\u2069`
 
 const side = (page: Page) => page.getByRole('navigation', { name: 'Workspace' })
 
@@ -89,11 +91,15 @@ test('the owner reads who did what, newest first, 100 rows at a time', async ({ 
   const l = log(mine)
 
   await expect(l.rows).toHaveCount(100)
-  await expect(l.cells(0)).toHaveText(['just now', OWNER.name, 'Deactivated Quinn Audit; 0 open tasks unassigned'])
-  await expect(l.cells(1)).toHaveText(['just now', OWNER.name, 'Changed Quinn Audit from member to guest'])
+  await expect(l.cells(0)).toHaveText([
+    'just now',
+    OWNER.name,
+    `Deactivated ${iso('Quinn Audit')}; 0 open tasks unassigned`,
+  ])
+  await expect(l.cells(1)).toHaveText(['just now', OWNER.name, `Changed ${iso('Quinn Audit')} from member to guest`])
   const before = last === 'open' ? 'private' : 'open'
-  await expect(l.cells(2)).toHaveText(['just now', OWNER.name, `Made Audit trail ${last}`])
-  await expect(l.cells(3)).toHaveText(['just now', OWNER.name, `Made Audit trail ${before}`])
+  await expect(l.cells(2)).toHaveText(['just now', OWNER.name, `Made ${iso('Audit trail')} ${last}`])
+  await expect(l.cells(3)).toHaveText(['just now', OWNER.name, `Made ${iso('Audit trail')} ${before}`])
   await expect(l.rows.nth(0).locator('time')).toHaveAttribute('title', /\d{4}, \d{1,2}:\d{2}/)
 
   // Show older adds the page before, until none is left. The keyboard goes to the first older row
@@ -111,7 +117,9 @@ test('the owner reads who did what, newest first, 100 rows at a time', async ({ 
   await expect(l.rows.last(), 'the empty page ended it').toBeFocused()
   await expect(l.rows.last().getByRole('cell').last()).toHaveText(/^(Set up the workspace|Imported .*)$/)
   // Quinn joined, then was deactivated: the row names them as they are now.
-  const joined = l.rows.filter({ hasText: 'Joined as member with invite from Maya Chen' }).filter({ hasText: 'Quinn' })
+  const joined = l.rows
+    .filter({ hasText: `Joined as member with invite from ${iso(OWNER.name)}` })
+    .filter({ hasText: 'Quinn' })
   await expect(joined.getByRole('cell').nth(1)).toHaveText('Quinn Audit (deactivated)')
   expect(problems).toEqual([])
 })
@@ -130,7 +138,7 @@ test('only the owner and admins see the log', async ({ browser, playwright, base
   await expect(log(adas).cells(0)).toHaveText([
     'just now',
     'Mel Logless',
-    'Joined as member with invite from Maya Chen',
+    `Joined as member with invite from ${iso(OWNER.name)}`,
   ])
 
   const mels = await signedIn(browser, mel.email)

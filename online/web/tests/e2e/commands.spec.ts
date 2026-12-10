@@ -2,7 +2,7 @@
 // src/lib/actions.ts makes all three, and the first test runs every action of it each way. Then
 // Cmd-K's search, the keys' manners (not while writing, not over a dialog, offline, for viewers),
 // and the menus by keyboard.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { ACTIONS, type ActionId } from '../../src/lib/actions.ts'
 import { parseShortcut, shortcutText } from '../../src/lib/keys.ts'
 import { call, owner } from './owner.ts'
@@ -30,14 +30,12 @@ async function press(page: Page, keys: string) {
   for (const p of presses(keys)) await page.keyboard.press(p)
 }
 
-function starting(text: string): RegExp {
-  return new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)
-}
-
 const workspaceMenu = (page: Page) =>
   page.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name: WORKSPACE, exact: true })
 const palette = (page: Page) => page.getByRole('combobox', { name: 'Search' })
 const options = (page: Page) => page.getByRole('listbox', { name: 'Results' }).getByRole('option')
+/** A menu item or a Cmd-K row by its name, whatever key it shows ("Members" is not "Members & Access"). */
+const named = (items: Locator, name: string) => items.filter({ has: items.page().getByText(name, { exact: true }) })
 const sheet = (page: Page) => page.getByRole('dialog', { name: /^CMDS-1 / })
 
 /** Waits for the page to draw what the last event changed. */
@@ -89,6 +87,13 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
         await page.keyboard.press('Escape')
       },
     },
+    invite: {
+      from: board,
+      ran: async (page) => {
+        await expect(page.getByRole('dialog', { name: 'Invite people' })).toBeVisible()
+        await page.keyboard.press('Escape')
+      },
+    },
     search: {
       from: board,
       ran: async (page) => {
@@ -100,9 +105,13 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
     home: { from: board, ran: (page) => expect(page).toHaveURL(url('/w/acme')) },
     assigned: { from: board, ran: (page) => expect(page).toHaveURL(url('/w/acme/assigned')) },
     pinned: { from: board, ran: (page) => expect(page).toHaveURL(url('/w/acme/pinned')) },
+    members: { from: board, ran: (page) => expect(page).toHaveURL(url('/w/acme/members')) },
+    invites: { from: board, ran: (page) => expect(page).toHaveURL(url('/w/acme/invites')) },
+    audit: { from: board, ran: (page) => expect(page).toHaveURL(url('/w/acme/audit')) },
     board: { from: `${board}/archive`, ran: (page) => expect(page).toHaveURL(url(board)) },
     archive: { from: board, ran: (page) => expect(page).toHaveURL(url(`${board}/archive`)) },
     labels: { from: board, ran: (page) => expect(page).toHaveURL(url(`${board}/labels`)) },
+    access: { from: board, ran: (page) => expect(page).toHaveURL(url(`${board}/access`)) },
     pin: {
       from: item,
       ran: async (page) => {
@@ -123,6 +132,7 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
         await expect(sheet(page).getByRole('button', { name: button, exact: true })).toBeEnabled()
       },
     },
+    account: { from: board, ran: (page) => expect(page).toHaveURL(url('/w/acme/account')) },
     'sign-out': {
       from: '/w/acme',
       ran: async (page) => {
@@ -144,7 +154,7 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
         entry = page.getByRole('menuitem').filter({ hasText: a.id === 'pin' ? /^(Pin|Unpin)/ : /^(Archive|Restore)/ })
       } else {
         await workspaceMenu(page).click()
-        entry = page.getByRole('menuitem', { name: starting(a.name) })
+        entry = named(page.getByRole('menuitem'), a.name)
       }
       for (const cap of shortcutText(a.keys[0]!, MAC)) {
         await expect(entry.locator('kbd', { hasText: cap })).toHaveCount(1)
@@ -223,6 +233,8 @@ test('Cmd-K finds the work items, projects and modules the person can see, in an
     /^\s*Board/,
     /^\s*Archive/,
     /^\s*Labels and Modules/,
+    /^\s*Members & Access/,
+    /^\s*Account…/,
     /^\s*Sign Out/,
   ])
   await page.keyboard.press('Escape')
@@ -391,6 +403,31 @@ test("keys wait for the keyboard, a dialog and the connection, and do nothing a 
   await page.keyboard.press('Shift+C')
   await expect(page.getByRole('dialog', { name: 'New project' })).toBeVisible()
   await page.keyboard.press('Escape')
+
+  // The owner's and admins' actions aren't a member's: their keys do nothing, their menu items are
+  // off, and Cmd-K leaves them out. Account is everyone's.
+  for (const keys of ['Shift+I', 'g m', 'g i', 'g l']) {
+    for (const key of keys.split(' ')) await page.keyboard.press(key)
+    await drawn(page)
+    await expect(page.getByRole('dialog'), keys).toHaveCount(0)
+    await expect(page, keys).toHaveURL(/\/w\/acme\/assigned$/)
+  }
+  await workspaceMenu(page).click()
+  for (const name of ['Invite People…', 'Members', 'Invites', 'Audit Log']) {
+    await expect(named(page.getByRole('menuitem'), name)).toHaveAttribute('aria-disabled', 'true')
+  }
+  await expect(named(page.getByRole('menuitem'), 'Account…')).not.toHaveAttribute('aria-disabled')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('ControlOrMeta+k')
+  await expect(named(options(page), 'Account…')).toHaveCount(1)
+  for (const name of ['Invite People…', 'Members', 'Invites', 'Audit Log']) {
+    await expect(named(options(page), name)).toHaveCount(0)
+  }
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('g')
+  await page.keyboard.press('u')
+  await expect(page).toHaveURL(/\/w\/acme\/account$/)
+  await page.goBack()
 
   // Offline, what would change something says so; going somewhere doesn't wait.
   await at(page, '/w/acme/p/KEYS')
