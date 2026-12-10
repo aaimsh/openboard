@@ -148,11 +148,13 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   `reader.ts` what the person can see, for Markdown; `icons.ts` the icons, for `parts/Icon.svelte`
   and HTML made in code; `lazy.svelte.ts` a screen's code loaded when first opened, tried again
   after a failed load; `channel.ts` the channel page's rules (the composer's words, which key
-  sends, when what is shown counts as read, where the New line goes, how the list follows what
-  changes in it); `actions.ts` the table of actions: each one's name, menu, shortcuts and place
-  in Cmd-K, where it makes sense and what it does, so the menus, the shortcuts and Cmd-K are made
-  from one list; `keys.ts` the shortcuts: the table's notation, how they read on a Mac and
-  elsewhere, and which presses make them on any keyboard layout; `palette.ts` what Cmd-K lists),
+  sends, what a message or an edit sends, when what is shown counts as read, where the New line
+  goes, how the list follows what changes in it); `mention-picker.ts` what `@` offers while
+  someone writes, which keys choose, and what picking writes; `actions.ts` the table of actions:
+  each one's name, menu, shortcuts and place in Cmd-K, where it makes sense and what it does, so
+  the menus, the shortcuts and Cmd-K are made from one list; `keys.ts` the shortcuts: the table's
+  notation, how they read on a Mac and elsewhere, and which presses make them on any keyboard
+  layout; `palette.ts` what Cmd-K lists),
   `src/lib/state/` the client's state, ported from `ob-client` and `ob-shared` with their tests (the
   replica, changes shown at once, queries, the access rule, Arabic folding, positions; `chat.ts`
   channels, a channel's messages a page at a time, who is online and typing, what @ offers,
@@ -164,7 +166,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   `Invites.svelte` the links that still work, `Audit.svelte` the audit log, `Account.svelte` the
   person's name, password and sessions, `Channel.svelte` a channel or direct message: its header,
   its messages drawn a screen at a time (virtua) with older pages coming in as it is scrolled up,
-  the New line, the composer, read marks; loaded the first time a channel opens) with a project's
+  the New line, the composer with what `@` suggests, editing and deleting one's own messages, who
+  is typing, read marks; loaded the first time a channel opens) with a project's
   tabs in `screens/shell/project/` (the
   board, the archive, labels and modules, `Access.svelte` who can do what in it and why),
   and the one thing open over the page, from `screens/overlays/` in `parts/Overlay.svelte`:
@@ -173,7 +176,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   `ConfirmDelete.svelte` the question before deleting a label or module that work items use,
   `Palette.svelte` Cmd-K, `Invite.svelte` inviting people, `LinkReady.svelte` a new invite or reset
   link, shown once, with Copy), `src/parts/` pieces they share (`Menu.svelte` a menu of the table's
-  actions, as the workspace's name and the work item's ⋯ show them), `src/fonts/` IBM Plex Sans
+  actions, as the workspace's name and the work item's ⋯ show them, `Suggestions.svelte` the list
+  `@` offers above the text it writes into), `src/fonts/` IBM Plex Sans
   Arabic and IBM Plex Mono (OFL), served by the server itself.
   `tests/spec/` the cases the Rust rules answer (`crates/ob-shared/tests/web_spec.rs`), which the
   ports must answer alike. `scripts/` compresses the build and checks its size budget. `tests/e2e/`
@@ -183,7 +187,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   `guest.spec.ts` M3's exit check: a guest's whole path, from invite to reset link, in two browsers,
   `chat-session.spec.ts` people's chat sessions (`session.ts` and the store) run under Node against
   the server, without a page, and `chat.spec.ts` the sidebar's channels and a channel's page,
-  including one of 230 messages scrolled both ways.
+  including one of 230 messages scrolled both ways, what `@` suggests, who is typing, and editing
+  and deleting one's own messages.
 
 ## Build and check
 

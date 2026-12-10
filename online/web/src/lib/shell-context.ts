@@ -32,6 +32,10 @@ export interface ChatContext {
   thread(channel: string): Readonly<Thread> | undefined
   /** Whether someone is online now (not known while offline). */
   online(user: string): boolean
+  /** The people typing in a channel now, not this person. */
+  typing(channel: string): readonly string[]
+  /** This person is typing in a channel: others are told, at most every few seconds. */
+  typed(channel: string): void
 }
 
 export const [shellContext, setShellContext] = createContext<ShellContext>()

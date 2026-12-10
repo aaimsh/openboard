@@ -174,6 +174,11 @@
       void revision
       return store.isOnline(user)
     },
+    typing: (channel) => {
+      void revision
+      return store.typingIn(channel, Date.now())
+    },
+    typed: (channel) => session?.typing(channel),
   }
 
   setShellContext({ change, open, call, chat })

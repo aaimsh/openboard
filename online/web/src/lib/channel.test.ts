@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { atEnd, changedAtStart, newLineAt, outgoing, placeholder, readUpTo, sends, startText } from './channel'
+import {
+  atEnd,
+  changedAtStart,
+  editedBody,
+  EMPTY_EDIT,
+  newLineAt,
+  outgoing,
+  placeholder,
+  readUpTo,
+  sends,
+  startText,
+} from './channel'
 import type { ShownMessage } from './state/chat'
 import {
   DM_OWNER_MEMBER,
@@ -13,7 +24,7 @@ import {
   uid,
 } from './state/fixtures'
 import { Invalid } from './state/invalid'
-import { MAX_MESSAGE } from './state/chat-rules'
+import { MAX_MESSAGE, namedPerson, personMention, readable } from './state/chat-rules'
 
 const shown = (...seqs: number[]): ShownMessage[] =>
   seqs.map((seq) => ({ record: message(GENERAL, seq, OWNER, `m${seq}`), sending: false }))
@@ -66,13 +77,32 @@ describe('the channel page', () => {
   })
 
   it('sends what the server stores, nothing for blank text, and keeps what it would refuse', () => {
-    expect(outgoing('  \n\t ')).toBeNull()
-    expect(outgoing('  indented code  \n')).toBe('  indented code')
-    expect(outgoing('مرحبا')).toBe('مرحبا')
-    const long = outgoing('x'.repeat(MAX_MESSAGE + 1))
+    expect(outgoing('  \n\t ', [])).toBeNull()
+    expect(outgoing('  indented code  \n', [])).toBe('  indented code')
+    expect(outgoing('مرحبا', [])).toBe('مرحبا')
+    const long = outgoing('x'.repeat(MAX_MESSAGE + 1), [])
     expect(long).toBeInstanceOf(Invalid)
     expect((long as Invalid).message).toBe(`A message has at most ${MAX_MESSAGE} characters.`)
-    expect(outgoing('x'.repeat(MAX_MESSAGE))).toHaveLength(MAX_MESSAGE)
+    expect(outgoing('x'.repeat(MAX_MESSAGE), [])).toHaveLength(MAX_MESSAGE)
+    // A name picked from the suggestions goes as its mention; one typed by hand stays text.
+    const omar = namedPerson(uid(MEMBER), 'Omar Member')
+    expect(outgoing('Thanks @Omar Member ', [omar])).toBe(`Thanks ${personMention(uid(MEMBER), 'Omar Member')}`)
+    expect(outgoing('Thanks @Omar Member', [])).toBe('Thanks @Omar Member')
+  })
+
+  it('saves an edit as the server stores it, nothing when it is the same, and not an emptied one', () => {
+    const before = `Ask ${personMention(uid(MEMBER), 'Omar Member')} about it`
+    const [text, named] = readable(before)
+    expect(text).toBe('Ask @Omar Member about it')
+    expect(editedBody(text, named, before), 'unchanged').toBeNull()
+    expect(editedBody(`${text}  \n`, named, before), 'only trailing space added').toBeNull()
+    expect(editedBody(`${text} today`, named, before)).toBe(`${before} today`)
+    expect(editedBody(' \n ', named, before)).toEqual(new Invalid(EMPTY_EDIT, 'body'))
+    expect((editedBody(' \n ', named, before) as Invalid).message).toBe(
+      "A message can't be empty. To remove it, delete it.",
+    )
+    const long = editedBody('x'.repeat(MAX_MESSAGE + 1), [], before)
+    expect((long as Invalid).message).toBe(`A message has at most ${MAX_MESSAGE} characters.`)
   })
 
   it('reads up to the newest message only while the person can see it and the page has come', () => {

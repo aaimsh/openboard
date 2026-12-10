@@ -2,8 +2,8 @@
 // which key sends, what a message sends, when what is shown counts as read, and how the list of
 // messages follows its changes.
 import { channelTitle, dmOther, firstNew, type ShownMessage } from './state/chat'
-import { messageBody } from './state/chat-rules'
-import type { Invalid } from './state/invalid'
+import { messageBody, storable, type Named } from './state/chat-rules'
+import { Invalid } from './state/invalid'
 import { trim } from './state/text'
 import type { ChannelRecord } from './types/ChannelRecord'
 import type { Snapshot } from './types/Snapshot'
@@ -49,9 +49,22 @@ export function sends(e: Press): boolean {
 }
 
 /** What the composer's text sends: nothing for blank text; else the message as the server stores it
- * (trailing space trimmed), or why the server would refuse it, while the composer keeps the text. */
-export function outgoing(text: string): string | Invalid | null {
-  return trim(text) === '' ? null : messageBody(text)
+ * (the names picked as their mentions, trailing space trimmed), or why the server would refuse it,
+ * while the composer keeps the text. */
+export function outgoing(text: string, named: readonly Named[]): string | Invalid | null {
+  return trim(text) === '' ? null : messageBody(storable(text, named))
+}
+
+/** Why an emptied message can't be saved: deleting is its own button. */
+export const EMPTY_EDIT = "A message can't be empty. To remove it, delete it."
+
+/** What saving an edit sends: the message as the server stores it, with the names in it as their
+ * mentions; null when that is what it says already; or why it can't be saved, while the box keeps
+ * the text. */
+export function editedBody(text: string, named: readonly Named[], before: string): string | Invalid | null {
+  if (trim(text) === '') return new Invalid(EMPTY_EDIT, 'body')
+  const body = messageBody(storable(text, named))
+  return body instanceof Invalid || body !== before ? body : null
 }
 
 /** Up to where the open channel is read now, if that moves its read mark: what is shown counts as

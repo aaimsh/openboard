@@ -147,7 +147,7 @@ test('a guest invited to one project works in it, is added elsewhere and removed
 
   // Reactivated, they come back with a reset link and a new password, to the garden alone.
   await g.reactivate.click()
-  await expect(g.status).toHaveText('active')
+  await expect(g.status).toHaveText('away')
   // Their sessions ended for good: reactivating brings none back.
   await gus.reload()
   await expect(gus.getByRole('button', { name: 'Sign in' })).toBeVisible()

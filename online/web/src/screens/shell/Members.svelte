@@ -87,7 +87,13 @@
             </td>
             <td class="muted">{projects}</td>
             <td>
-              {#if off}<span class="role none">deactivated</span>{:else}<span class="muted">active</span>{/if}
+              {#if off}
+                <span class="role none">deactivated</span>
+              {:else if shell.chat.online(person.id)}
+                <span class="pres on" aria-hidden="true"></span> online
+              {:else}
+                <span class="muted">away</span>
+              {/if}
             </td>
             <td class="acts">
               {#if locked}
@@ -130,5 +136,9 @@
   .who .row {
     flex-wrap: nowrap;
     white-space: nowrap;
+  }
+  /* The prototype's green mark, in the line of text. */
+  .pres {
+    display: inline-block;
   }
 </style>

@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest'
+import { moved, pick, pickerFor, pickerKey, type Picker } from './mention-picker'
+import { mentionPeople } from './state/chat'
+import { namedPerson, personMention, storable } from './state/chat-rules'
+import { GENERAL, MEMBER, OWNER, SECRET, VIEWER, WEB, chatWorld, uid } from './state/fixtures'
+
+const snap = chatWorld(OWNER)
+const pool = mentionPeople(snap, snap.channels[uid(GENERAL)]!)
+
+describe('what @ offers while someone writes', () => {
+  it('offers what matches the words typed after an @ that starts a word', () => {
+    const text = 'Thanks @ve'
+    expect(pickerFor(snap, pool, uid(WEB), text, text.length)).toEqual({
+      at: 7,
+      items: [{ kind: 'person', id: uid(VIEWER) }],
+      selected: 0,
+    })
+    expect(pickerFor(snap, pool, null, '@', 1)!.items.length, 'everything, after a bare @').toBeGreaterThan(2)
+    expect(pickerFor(snap, pool, null, 'mail@ve', 7), 'not inside a word').toBeNull()
+    expect(pickerFor(snap, pool, null, '@ve x', 5), 'the caret past a space').toBeNull()
+    expect(pickerFor(snap, pool, null, '@ve x', 3), 'the caret back in the mention').not.toBeNull()
+    expect(pickerFor(snap, pool, null, '@zzz', 4), 'nothing matches').toBeNull()
+    expect(pickerFor(snap, pool, null, '@web-3', 6)!.items).toEqual([{ kind: 'task', id: uid(13) }])
+    // The work items of the project nearby come first.
+    const first = (near: number) => pickerFor(snap, pool, uid(near), '@', 1)!.items.find((i) => i.kind === 'task')
+    expect(first(SECRET)).toEqual({ kind: 'task', id: uid(21) })
+    expect(first(WEB)!.id).not.toBe(uid(21))
+  })
+
+  it('moves the choice round, and reads only the keys it uses', () => {
+    const items = [
+      { kind: 'person', id: uid(MEMBER) },
+      { kind: 'task', id: uid(13) },
+    ] as const
+    const picker: Picker = { at: 0, items, selected: 0 }
+    expect(moved(picker, 1).selected).toBe(1)
+    expect(moved(moved(picker, 1), 1).selected).toBe(0)
+    expect(moved(picker, -1).selected).toBe(1)
+    const press = { key: 'Enter', shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, isComposing: false }
+    expect(pickerKey(press)).toBe('pick')
+    expect(pickerKey({ ...press, key: 'Tab' })).toBe('pick')
+    expect(pickerKey({ ...press, shiftKey: true }), 'Shift+Enter starts a line').toBeNull()
+    expect(pickerKey({ ...press, key: 'ArrowDown' })).toBe('down')
+    expect(pickerKey({ ...press, key: 'ArrowUp' })).toBe('up')
+    expect(pickerKey({ ...press, key: 'Escape' })).toBe('close')
+    expect(pickerKey({ ...press, isComposing: true }), 'an input method has the keys').toBeNull()
+    expect(pickerKey({ ...press, metaKey: true })).toBeNull()
+    expect(pickerKey({ ...press, key: 'a' })).toBeNull()
+  })
+
+  it('writes the pick over the @ and what was typed, and keeps the name for sending', () => {
+    const text = 'Ask @ve about it'
+    const picker = pickerFor(snap, pool, null, text, 7)!
+    const done = pick(snap, picker, 0, text, 7, [])!
+    expect(done.text).toBe('Ask @Vera Viewer  about it')
+    expect(done.caret).toBe('Ask @Vera Viewer '.length)
+    expect(done.named).toEqual([namedPerson(uid(VIEWER), 'Vera Viewer')])
+    expect(storable(done.text, done.named)).toBe(`Ask ${personMention(uid(VIEWER), 'Vera Viewer')}  about it`)
+
+    // A work item is written as its id, with no name to keep.
+    const item = pick(snap, pickerFor(snap, pool, null, '@web-3', 6)!, 0, '@web-3', 6, done.named)!
+    expect(item.text).toBe('@WEB-3 ')
+    expect(item.named).toEqual(done.named)
+
+    // Picked again, a name moves to the end (it wins over another of the same name).
+    const omar = namedPerson(uid(MEMBER), 'Omar Member')
+    const again = pick(snap, pickerFor(snap, pool, null, '@ve', 3)!, 0, '@ve', 3, [done.named[0]!, omar])!
+    expect(again.named).toEqual([omar, done.named[0]])
+
+    // What it names is gone, or there's no such choice.
+    const gone = { ...snap, people: { ...snap.people } }
+    delete gone.people[uid(VIEWER)]
+    expect(pick(gone, picker, 0, text, 7, [])).toBeNull()
+    expect(pick(snap, picker, 5, text, 7, [])).toBeNull()
+  })
+})

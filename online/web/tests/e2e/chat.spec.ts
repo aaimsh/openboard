@@ -1,30 +1,38 @@
 // Chat in the browser: the sidebar's Channels and Direct messages, with their unread and @ counts and
 // who is online, and a channel's page: its header, its messages with mentions as chips, the New line,
-// edits and deletions as they happen, the composer, read marks, and a long channel that draws only
-// what is in sight and brings in older pages as it is scrolled up.
+// edits and deletions as they happen, the composer with what `@` suggests, who is typing, editing and
+// deleting one's own messages, read marks, and a long channel that draws only what is in sight and
+// brings in older pages as it is scrolled up. Members shows who is online.
 import { expect, test, type Browser, type Page } from '@playwright/test'
 import { docMention, personMention } from '../../src/lib/state/chat-rules.ts'
 import type { ChannelRecord } from '../../src/lib/types/ChannelRecord.ts'
 import type { MessageRecord } from '../../src/lib/types/MessageRecord.ts'
 import type { ReadState } from '../../src/lib/types/ReadState.ts'
 import type { Snapshot } from '../../src/lib/types/Snapshot.ts'
+import { isolated } from '../../src/lib/state/text.ts'
 import { call, owner, type Owner } from './owner.ts'
+import { OWNER } from './people.ts'
 import { project, task } from './projects.ts'
 import { greeting, join, signedIn, signIn } from './team.ts'
 import { watch } from './watch.ts'
 
-/** A browser of the person's own on Home, with what its page reports that it shouldn't, and the
- * scripts it loaded. */
+/** A browser of the person's own on Home, with what its page reports that it shouldn't, the
+ * scripts it loaded, the changes it asked the server for, and what it sent on the live connection. */
 async function opened(browser: Browser, email: string) {
   const page = await (await browser.newContext()).newPage()
   const problems = await watch(page)
   const scripts: string[] = []
+  const changes: string[] = []
   page.on('request', (r) => {
-    if (r.resourceType() === 'script') scripts.push(new URL(r.url()).pathname)
+    const path = new URL(r.url()).pathname
+    if (r.resourceType() === 'script') scripts.push(path)
+    if (r.method() !== 'GET' && path.startsWith('/api/v1/')) changes.push(`${r.method()} ${path.slice(7)}`)
   })
+  const frames: string[] = []
+  page.on('websocket', (ws) => ws.on('framesent', (f) => frames.push(String(f.payload))))
   await page.goto('/')
   await signIn(page, email)
-  return { page, problems, scripts }
+  return { page, problems, scripts, changes, frames }
 }
 
 const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Workspace' })
@@ -277,6 +285,279 @@ test('a channel shows its messages with mentions as chips, what is new, and chan
   await expect(page.getByText('Project channel: follows access to Chat Chips')).toBeVisible()
   await expect(page.getByRole('textbox', { name: 'Read-only' })).toBeDisabled()
   expect(problems).toEqual([])
+})
+
+test('@ suggests people and work items, others see who is typing, and Members who is online', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  const wren = await join(o, playwright, baseURL!, { name: 'Wren Writer', email: 'wren.writer@example.com' })
+  const ned = await join(o, playwright, baseURL!, { name: 'Ned Typist', email: 'ned.typist@example.com' })
+  const p = await project(o, 'Pick Mentions', 'PKM')
+  await task(o, p, { title: 'Pick the mention task' })
+  // Newer, but in another project: the channel's project comes first.
+  await task(o, await project(o, 'Pick Others', 'PKO'), { title: 'Newer elsewhere' })
+  const c = Object.values((await call<Snapshot>(o, 'GET', `/workspaces/${o.ws}/snapshot`)).channels).find(
+    (x) => x.project_id === p.id,
+  )!
+  const { page, problems, frames } = await opened(browser, wren.email)
+  const neds = await opened(browser, ned.email)
+  await channelRow(page, 'pkm').click()
+  const composer = page.getByRole('textbox', { name: 'Message #pkm' })
+  await expect(composer).toBeFocused()
+  const list = page.getByRole('listbox', { name: 'Mentions' })
+  const options = list.getByRole('option')
+
+  // Escape closes what `@` offers; so do the caret leaving what was typed after it, and the keyboard
+  // leaving the composer. Typing again brings it back.
+  await composer.pressSequentially('@')
+  await expect(list).toBeVisible()
+  await composer.press('Escape')
+  await expect(list).toHaveCount(0)
+  await expect(composer).toBeFocused()
+  await expect(composer).toHaveValue('@')
+  await composer.pressSequentially('N')
+  await expect(list).toBeVisible()
+  await composer.press('Home')
+  await expect(list).toHaveCount(0)
+  await composer.press('End')
+  await expect(list, 'only typing opens it').toHaveCount(0)
+  await composer.pressSequentially('e')
+  await expect(list).toBeVisible()
+  await page.getByRole('heading', { level: 1 }).click()
+  await expect(list).toHaveCount(0)
+  await composer.fill('')
+  await composer.focus()
+
+  // A bare `@` offers the people who can read the channel and the work items this person can see,
+  // the channel's project's first, and the first one is chosen. The keyboard stays in the composer:
+  // up and down choose, round the ends.
+  await composer.pressSequentially('Ask @')
+  await expect(list).toBeVisible()
+  await expect(list.getByRole('group', { name: 'Work items' }).getByRole('option').first()).toHaveAccessibleName(
+    'Task PKM-1 Pick the mention task',
+  )
+  await expect(composer).toHaveAttribute('aria-controls', (await list.getAttribute('id'))!)
+  const ids = await options.evaluateAll((all) => all.map((e) => e.id))
+  expect(ids.length).toBeGreaterThan(2)
+  const chosen = async (n: number) => {
+    await expect(options.nth(n)).toHaveAttribute('aria-selected', 'true')
+    await expect(options.nth(n)).toHaveClass(/\bon\b/)
+    await expect(list.locator('[aria-selected="true"]')).toHaveCount(1)
+    await expect(composer).toHaveAttribute('aria-activedescendant', ids[n]!)
+  }
+  await chosen(0)
+  await composer.press('ArrowDown')
+  await chosen(1)
+  await composer.press('ArrowUp')
+  await chosen(0)
+  await composer.press('ArrowUp')
+  await chosen(ids.length - 1)
+  await composer.press('ArrowDown')
+  await chosen(0)
+
+  // What is typed after it narrows the list, and Enter writes the person's name.
+  await composer.pressSequentially('Ned')
+  const person = list.getByRole('group', { name: 'People' }).getByRole('option')
+  await expect(person).toHaveCount(1)
+  await expect(person).toHaveAccessibleName('Ned Typist')
+  await chosen(0)
+  await composer.press('Enter')
+  await expect(list).toHaveCount(0)
+  await expect(composer).toHaveValue('Ask @Ned Typist ')
+  await expect(composer).not.toHaveAttribute('aria-activedescendant')
+
+  // A work item, picked with the mouse: its id is written, and the keyboard stays in the composer.
+  await composer.pressSequentially('about @pkm-1')
+  const item = list.getByRole('group', { name: 'Work items' }).getByRole('option')
+  await expect(item).toHaveCount(1)
+  await expect(item).toHaveAccessibleName('Task PKM-1 Pick the mention task')
+  await expect(list.getByRole('group', { name: 'People' })).toHaveCount(0)
+  await item.click()
+  await expect(list).toHaveCount(0)
+  await expect(composer).toHaveValue('Ask @Ned Typist about @PKM-1 ')
+  await expect(composer).toBeFocused()
+
+  // The draft keeps what the name stands for while another screen is open.
+  await sidebar(page).getByRole('link', { name: 'Home' }).click()
+  await expect(greeting(page)).toBeVisible()
+  await channelRow(page, 'pkm').click()
+  await expect(composer).toHaveValue('Ask @Ned Typist about @PKM-1 ')
+
+  // Sent, the name goes as a mention of Ned, which Ned's sidebar counts.
+  await composer.press('Enter')
+  await expect(composer).toHaveValue('')
+  const wanted = `Ask ${personMention(ned.id, 'Ned Typist')} about @PKM-1`
+  await expect.poll(async () => (await everything(o, c.id)).at(-1)?.body).toBe(wanted)
+  expect((await everything(o, c.id)).at(-1)!.mentions).toEqual([ned.id])
+  const nedsRow = channelRow(neds.page, 'pkm')
+  await expect(nedsRow).toHaveAccessibleName('pkm 1 unread mentioning you')
+  await nedsRow.click()
+  await expect(messages(neds.page).locator('.mention.me')).toHaveText('@Ned Typist')
+  await expect(messages(neds.page).getByRole('link', { name: 'Task PKM-1 Pick the mention task' })).toBeVisible()
+
+  // Ned sees Wren typing, until Wren's message comes. Blank text tells no one.
+  const typing = neds.page.locator('.typing')
+  await expect(typing).toHaveText('')
+  const typed = () => frames.filter((f) => f.includes('"typing"')).length
+  const before = typed()
+  await composer.pressSequentially('  ')
+  // Nothing to wait for: a frame would have gone at once.
+  await page.waitForTimeout(500)
+  expect(typed()).toBe(before)
+  await expect(typing).toHaveText('')
+  await composer.fill('')
+  await composer.pressSequentially('on my way')
+  await expect(typing).toHaveText(`${isolated('Wren Writer')} is typing…`)
+  expect(typed(), 'one frame for a few words').toBe(before + 1)
+  await composer.press('Enter')
+  await expect(message(neds.page, 'on my way')).toBeVisible()
+  await expect(typing).toHaveText('')
+
+  // Once sent, a name stands for no one: typed by hand, it stays text.
+  await composer.pressSequentially('by hand @Ned Typist')
+  await expect(list).toHaveCount(0)
+  await composer.press('Enter')
+  await expect.poll(async () => (await everything(o, c.id)).at(-1)?.body).toBe('by hand @Ned Typist')
+
+  // Members says who has the app open.
+  const mayas = await opened(browser, OWNER.email)
+  await sidebar(mayas.page).getByRole('link', { name: /^Members/ }).click()
+  const status = (name: string) =>
+    mayas.page
+      .getByRole('row')
+      .filter({ has: mayas.page.getByText(name, { exact: true }) })
+      .getByRole('cell')
+      .nth(4)
+  await expect(status('Wren Writer')).toHaveText('online')
+  await expect(status('Wren Writer').locator('.pres.on')).toBeVisible()
+  await expect(status('Ned Typist')).toHaveText('online')
+  await neds.page.context().close()
+  await expect(status('Ned Typist')).toHaveText('away')
+  await expect(status('Ned Typist').locator('.pres')).toHaveCount(0)
+  expect(problems).toEqual([])
+  expect(mayas.problems).toEqual([])
+})
+
+test("one edits and deletes one's own messages, and others see it as it happens", async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  const eda = await join(o, playwright, baseURL!, { name: 'Eda Editor', email: 'eda.editor@example.com' })
+  const maya = (await call<Snapshot>(o, 'GET', `/workspaces/${o.ws}/snapshot`)).me
+  const c = await made(o, { kind: 'public', name: 'edit-checks' })
+  // Enough before them that the list scrolls.
+  for (let i = 1; i <= 12; i++) await post(o, c.id, `earlier ${i}`)
+  await post(o, c.id, 'from the owner')
+  const draft = await post(eda, c.id, 'first draft')
+  const asked = await post(eda, c.id, `ask ${personMention(maya, 'Maya Chen')} please`)
+  const { page, problems, changes } = await opened(browser, eda.email)
+  const mayas = await opened(browser, OWNER.email)
+  await channelRow(page, 'edit-checks').click()
+  await channelRow(mayas.page, 'edit-checks').click()
+  const composer = page.getByRole('textbox', { name: 'Message #edit-checks' })
+  await expect(composer).toBeFocused()
+  const editor = page.getByRole('textbox', { name: 'Edit message' })
+  const edit = (text: string) => message(page, text).getByRole('button', { name: 'Edit message' })
+  const remove = (text: string) => message(page, text).getByRole('button', { name: 'Delete message' })
+  const edits = () => changes.filter((x) => x.startsWith('PATCH /messages/'))
+
+  // Only one's own messages can be changed. Their buttons show on hover, or with the keyboard on one.
+  await expect(message(page, 'from the owner')).toBeVisible()
+  await expect(message(page, 'from the owner').getByRole('button')).toHaveCount(0)
+  const tools = message(page, 'first draft').locator('.acts')
+  await page.mouse.move(1, 1)
+  await expect(tools).toHaveCSS('opacity', '0')
+  await message(page, 'first draft').hover()
+  await expect(tools).toHaveCSS('opacity', '1')
+  await page.mouse.move(1, 1)
+  await expect(tools).toHaveCSS('opacity', '0')
+  await edit('first draft').focus()
+  await expect(tools).toHaveCSS('opacity', '1')
+  await expect(edit('first draft')).toHaveAttribute('title', 'Edit')
+  await expect(remove('first draft')).toHaveAttribute('title', 'Delete')
+
+  // Edited in place: the box has the keyboard, at the end of the text. Enter saves, for everyone.
+  await edit('first draft').click()
+  await expect(editor).toBeFocused()
+  await expect(editor).toHaveValue('first draft')
+  expect(await editor.evaluate((e: HTMLTextAreaElement) => [e.selectionStart, e.selectionEnd])).toEqual([11, 11])
+  const editing = messages(page).locator('.msg').filter({ has: editor })
+  await expect(editing.getByRole('button')).toHaveText(['Save', 'Cancel'])
+  await editor.pressSequentially(' and more')
+  await editor.press('Enter')
+  await expect(editor).toHaveCount(0)
+  await expect(composer).toBeFocused()
+  for (const where of [page, mayas.page]) {
+    await expect(message(where, 'first draft and more').locator('.when', { hasText: '(edited)' })).toBeVisible()
+  }
+  await expect.poll(async () => (await everything(o, c.id)).find((m) => m.id === draft.id)?.body).toBe(
+    'first draft and more',
+  )
+
+  // Mentions show by name in the box and stay mentions when saved (here with the Save button). The
+  // last message's box shows whole, its buttons too.
+  await edit('ask @Maya Chen please').click()
+  await expect(editor).toHaveValue('ask @Maya Chen please')
+  await expect(page.getByRole('button', { name: 'Save' })).toBeInViewport()
+  await expect(page.getByRole('button', { name: 'Cancel' })).toBeInViewport()
+  await editor.pressSequentially(' now')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(editor).toHaveCount(0)
+  await expect(message(mayas.page, 'ask @Maya Chen please now').locator('.mention.me')).toHaveText('@Maya Chen')
+  await expect.poll(async () => (await everything(o, c.id)).find((m) => m.id === asked.id)?.body).toBe(
+    `ask ${personMention(maya, 'Maya Chen')} please now`,
+  )
+  expect((await everything(o, c.id)).find((m) => m.id === asked.id)!.mentions).toEqual([maya])
+
+  // Saved as it was, nothing is sent; Escape and Cancel put it back; emptied, it can't be saved.
+  await edit('ask @Maya Chen please now').click()
+  await editor.press('Enter')
+  await expect(editor).toHaveCount(0)
+  await edit('ask @Maya Chen please now').click()
+  await editor.pressSequentially(' nope')
+  await editor.press('Escape')
+  await expect(editor).toHaveCount(0)
+  await expect(composer).toBeFocused()
+  await expect(message(page, 'ask @Maya Chen please now')).toBeVisible()
+  await edit('ask @Maya Chen please now').click()
+  await editor.fill('')
+  await editor.press('Enter')
+  await expect(page.getByText("A message can't be empty. To remove it, delete it.")).toBeVisible()
+  await expect(editor).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(editor).toHaveCount(0)
+  await expect(composer).toBeFocused()
+  expect(edits()).toEqual([`PATCH /messages/${draft.id}`, `PATCH /messages/${asked.id}`])
+
+  // Deleted at once, for everyone.
+  await message(page, 'first draft and more').hover()
+  await remove('first draft and more').click()
+  const gone = (where: Page) => messages(where).locator('.msg').filter({ hasText: 'This message was deleted.' })
+  for (const where of [page, mayas.page]) await expect(gone(where)).toHaveCount(1)
+  await expect(composer).toBeFocused()
+  expect(changes.filter((x) => x.startsWith('DELETE /messages/'))).toEqual([`DELETE /messages/${draft.id}`])
+  await expect(gone(page).getByRole('button')).toHaveCount(0)
+
+  // Offline, nothing can be changed.
+  await page.context().setOffline(true)
+  await expect(page.getByRole('textbox', { name: 'Read-only' })).toBeDisabled()
+  await expect(messages(page).getByRole('button', { name: 'Edit message' })).toHaveCount(0)
+  await page.context().setOffline(false)
+  await expect(edit('ask @Maya Chen please now')).toHaveCount(1)
+
+  // A message deleted elsewhere while it is being edited: the box goes.
+  await edit('ask @Maya Chen please now').click()
+  await expect(editor).toBeVisible()
+  await call(eda, 'DELETE', `/messages/${asked.id}`)
+  await expect(editor).toHaveCount(0)
+  await expect(gone(page)).toHaveCount(2)
+  expect(problems).toEqual([])
+  expect(mayas.problems).toEqual([])
 })
 
 test('a long channel draws only what is in sight and brings in older pages as it is scrolled up', async ({

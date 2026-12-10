@@ -96,7 +96,7 @@ test('Members lists everyone; a role change shows in that person’s browser at 
   await expect(m.role).toHaveValue('member')
   await expect(m.projects).toContainText('MEMS')
   await expect(m.projects).toContainText('MEMP')
-  await expect(m.status).toHaveText('active')
+  await expect(m.status).toHaveText('online')
   await expect(m.reset).toBeEnabled()
   await expect(m.deactivate).toBeEnabled()
   await expect(projectList(mias).getByText('Members site')).toBeVisible()
@@ -215,7 +215,7 @@ test('deactivating someone signs them out and unassigns their open work; reactiv
   await expect(dinas.getByText('This account is deactivated. Ask an admin.')).toBeVisible()
 
   await d.reactivate.click()
-  await expect(d.status).toHaveText('active')
+  await expect(d.status).toHaveText('away')
   await expect(d.deactivate).toBeFocused()
   await expect(d.role).toBeEnabled()
   await expect(head).toContainText(`${before} active`)
