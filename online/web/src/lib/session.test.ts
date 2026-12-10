@@ -1,22 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, type Answer } from './api'
+import { ApiError, type Answer, type SendOptions } from './api'
 import {
   ANSWER_MS,
   CLOSE_SIGNED_OUT,
   CLOSE_SLOW,
+  EDITING_TICK_MS,
   MAX_BACKOFF,
   QUIET_MS,
   Session,
+  TICK_MS,
   liveUrl,
   type Requester,
 } from './session'
 import type { MadeLink } from './state/calls'
 import { MESSAGE_PAGE, TYPING_EVERY, TYPING_SHOWS } from './state/chat'
+import { both } from './state/docs'
 import {
   chatEvent,
   chatWorld,
+  docsWorld,
   event,
   GENERAL,
+  HANDBOOK,
   GUEST,
   LEADS,
   MEMBER,
@@ -31,9 +36,10 @@ import {
   VIEWER,
   world,
 } from './state/fixtures'
-import type { Op } from './state/ops'
+import { request as requestOf, type Op } from './state/ops'
 import { newReadState } from './state/replica'
 import { ACK_WAIT, Store, type Conn } from './state/store'
+import { byteLength } from './state/text'
 import type { ClientFrame } from './types/ClientFrame'
 import type { ProjectBundle } from './types/ProjectBundle'
 import type { Snapshot } from './types/Snapshot'
@@ -108,9 +114,11 @@ function harness(me = OWNER, routes: Record<string, Handler> = {}, make: (me: nu
     'GET /me': () => answer({}),
     ...routes,
   }
-  const request: Requester = (method, path, body) => {
+  const sentHow: (SendOptions | undefined)[] = []
+  const request: Requester = (method, path, body, how) => {
     const route = `${method} ${path}`
     calls.push(route)
+    sentHow.push(how)
     const handler = server[route]
     if (handler === undefined) throw new Error(`no answer for ${route}`)
     return handler(body)
@@ -136,6 +144,8 @@ function harness(me = OWNER, routes: Record<string, Handler> = {}, make: (me: nu
     server,
     sockets,
     calls,
+    /** How each request went (`keepalive`). */
+    sentHow,
     statuses,
     snapshots,
     last: () => sockets.at(-1)!,
@@ -144,6 +154,8 @@ function harness(me = OWNER, routes: Record<string, Handler> = {}, make: (me: nu
     settle: () => vi.advanceTimersByTimeAsync(1),
   }
 }
+
+type Harness = ReturnType<typeof harness>
 
 /** A session that is live, from the snapshot of `make(me)`. */
 async function live(me = OWNER, routes: Record<string, Handler> = {}, make: (me: number) => Snapshot = world) {
@@ -880,5 +892,220 @@ describe('chat in the live session', () => {
     await h.settle()
     h.session.typing(uid(GENERAL))
     expect(frames()).toEqual([typing])
+  })
+})
+
+describe('pages in the live session', () => {
+  const DOC = uid(HANDBOOK)
+  const SAVE = `PUT /docs/${DOC}/content`
+  const frames = (h: Harness) =>
+    h.last().sent.flatMap((f) => (f.t === 'live' ? [`${f.kind} ${JSON.stringify(f.data)}`] : []))
+  const frame = (content: string) =>
+    `doc.frame ${JSON.stringify({ doc_id: DOC, user_id: uid(MEMBER), content, until: null })}`
+  const letGo = `doc.edit ${JSON.stringify({ doc_id: DOC, editing: false })}`
+  const saves = (h: Harness) => h.calls.filter((c) => c === SAVE).length
+  const saved = (seq: number) => () => answer({}, seq)
+
+  it('sends the text as the person types, at most every 250 ms, and saves it 700 ms after the last key', async () => {
+    const h = await live(MEMBER, { [SAVE]: saved(11) }, docsWorld)
+    expect(h.session.startEditing(DOC)).toBe(true)
+    h.session.typeDoc(DOC, 'a')
+    expect(frames(h), 'the first key goes at once').toEqual([frame('a')])
+    await vi.advanceTimersByTimeAsync(100)
+    h.session.typeDoc(DOC, 'ab')
+    expect(frames(h), 'not yet').toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(250)
+    expect(frames(h), 'once 250 ms have passed').toEqual([frame('a'), frame('ab')])
+    expect(saves(h)).toBe(0)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(saves(h), 'not before 700 ms after the last key').toBe(0)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(saves(h)).toBe(1)
+    expect(h.store.docEditing(DOC)!.state(true)).toEqual({ kind: 'saved', version: 2 })
+  })
+
+  it('shows what others type, and who holds a page, from live frames', async () => {
+    const h = await live(MEMBER, {}, docsWorld)
+    const until = new Date(Date.now() + 30_000).toISOString()
+    h.last().receive({
+      t: 'live',
+      kind: 'doc.frame',
+      data: { doc_id: DOC, user_id: uid(OWNER), content: 'Their words', until },
+    })
+    await h.settle()
+    expect(h.store.liveText(DOC, Date.now())?.content).toBe('Their words')
+    expect(h.session.startEditing(DOC), 'not while they edit').toBe(false)
+    h.last().receive({ t: 'live', kind: 'doc.lease', data: { doc_id: DOC, user_id: null, until: null } })
+    await h.settle()
+    expect(h.store.editor(DOC, Date.now())).toBeNull()
+  })
+
+  it('keeps text typed offline and saves it once back', async () => {
+    const h = await live(MEMBER, { [SAVE]: saved(11) }, docsWorld)
+    h.session.startEditing(DOC)
+    h.session.typeDoc(DOC, 'a')
+    h.last().drop()
+    await h.settle()
+    h.session.typeDoc(DOC, 'offline words')
+    await vi.advanceTimersByTimeAsync(900)
+    expect(saves(h), 'nothing goes while offline').toBe(0)
+    expect(frames(h)).toEqual([frame('a')])
+    await vi.advanceTimersByTimeAsync(100)
+    expect(h.sockets).toHaveLength(2)
+    h.last().hello()
+    await h.settle()
+    expect(saves(h), 'saved once back').toBe(1)
+    expect(frames(h), 'and sent live after the resume').toEqual([frame('offline words')])
+    expect(h.last().sent[0]).toEqual({ t: 'resume', after_seq: 10 })
+  })
+
+  it('saves what is left when the person leaves a page, then lets it go', async () => {
+    const save = later<Answer<unknown>>()
+    const h = await live(MEMBER, { [SAVE]: () => save.promise }, docsWorld)
+    h.session.startEditing(DOC)
+    h.session.typeDoc(DOC, 'last words')
+    h.session.stopEditing(DOC)
+    await h.settle()
+    expect(saves(h), 'at once, not after the pause').toBe(1)
+    expect(frames(h)).toEqual([frame('last words')])
+    save.give({ data: {}, seq: 11 })
+    await h.settle()
+    expect(frames(h), 'let go once saved').toEqual([frame('last words'), letGo])
+    expect(h.store.editingAny).toBe(false)
+  })
+
+  it('says when everything is saved, after the answers to what is on its way', async () => {
+    const save = later<Answer<unknown>>()
+    const h = await live(MEMBER, { [SAVE]: () => save.promise }, docsWorld)
+    await h.session.settled()
+    h.session.startEditing(DOC)
+    h.session.typeDoc(DOC, 'words')
+    h.session.saveAllNow()
+    let settled = false
+    void h.session.settled().then(() => (settled = true))
+    await h.settle()
+    expect([saves(h), settled]).toEqual([1, false])
+    save.give({ data: {}, seq: 11 })
+    await h.settle()
+    expect(settled).toBe(true)
+    expect(h.store.allSaved).toBe(true)
+  })
+
+  it('sends a page’s save so it outlives the tab, when the browser can take it', async () => {
+    const h = await live(MEMBER, { [SAVE]: saved(11), [`PATCH /tasks/${uid(11)}`]: saved(12) }, docsWorld)
+    const bytes = (content: string) =>
+      byteLength(JSON.stringify(requestOf({ type: 'SaveDoc', id: DOC, base_version: 1, content }, WS).body))
+    // Text whose save carries just as much as may go so (60,000 bytes: browsers take 64 KiB at
+    // once, and may count more than the body): Arabic letters take two bytes each.
+    const room = 60_000 - bytes('')
+    const most = 'س'.repeat(Math.floor(room / 2)) + 'x'.repeat(room % 2)
+    expect(bytes(most)).toBe(60_000)
+    for (const text of ['short', most, `${most}y`]) {
+      h.session.startEditing(DOC)
+      h.session.typeDoc(DOC, text)
+      h.session.stopEditing(DOC)
+      await h.settle()
+    }
+    h.session.change({ type: 'UpdateTask', id: uid(11), patch: { title: 'Header v2' } })
+    await h.settle()
+    expect(h.calls.slice(-4)).toEqual([SAVE, SAVE, SAVE, `PATCH /tasks/${uid(11)}`])
+    expect(h.sentHow.slice(-4)).toEqual([{ keepalive: true }, { keepalive: true }, undefined, undefined])
+  })
+
+  it('asks the browser itself to carry a page’s save past the tab’s end', async () => {
+    const asked: [string, boolean | undefined][] = []
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      asked.push([`${init.method} ${url}`, init.keepalive])
+      if (url.endsWith('/snapshot')) return new Response(JSON.stringify(docsWorld(MEMBER)), { status: 200 })
+      return new Response('{}', { status: 200, headers: { 'x-ob-seq': '11' } })
+    })
+    const sockets: FakeSocket[] = []
+    const store = new Store()
+    const session = new Session({
+      workspace: WS,
+      store,
+      open: (url) => {
+        sockets.push(new FakeSocket(url))
+        return sockets.at(-1) as unknown as WebSocket
+      },
+      location: { protocol: 'https:', host: 'board.example.com' },
+    })
+    try {
+      session.start()
+      await vi.advanceTimersByTimeAsync(1)
+      sockets[0]!.hello()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(session.startEditing(DOC)).toBe(true)
+      session.typeDoc(DOC, 'words')
+      session.stopEditing(DOC)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(asked).toEqual([
+        [`GET /api/v1/workspaces/${WS}/snapshot`, undefined],
+        [`PUT /api/v1/docs/${DOC}/content`, true],
+      ])
+      expect(store.allSaved).toBe(true)
+    } finally {
+      session.stop()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('settles a save that crossed someone else’s as the person picks, and saves that at once', async () => {
+    const bodies: unknown[] = []
+    const crossed = new ApiError(409, 'conflict', 'Someone saved this page first.', undefined, {
+      content: 'Theirs',
+      version: 2,
+      user_id: uid(OWNER),
+    })
+    const h = await live(
+      MEMBER,
+      {
+        [SAVE]: (body) => {
+          bodies.push(body)
+          return bodies.length === 1 ? Promise.reject(crossed) : answer({}, 12)
+        },
+      },
+      docsWorld,
+    )
+    h.session.startEditing(DOC)
+    h.session.typeDoc(DOC, 'Mine')
+    h.session.stopEditing(DOC)
+    await h.settle()
+    expect(h.store.takeNotices()).toEqual([
+      { type: 'doc-conflict', doc: DOC, mine: 'Mine', theirs: 'Theirs', theirsVersion: 2, by: uid(OWNER) },
+    ])
+    expect(h.store.allSaved).toBe(false)
+    h.session.settleConflict(DOC, 'both', 'Mine', 'Theirs', 2)
+    await h.settle()
+    expect(bodies).toEqual([
+      { base_version: 1, content: 'Mine' },
+      { base_version: 2, content: both('Theirs', 'Mine') },
+    ])
+    expect(frames(h), 'let go once saved').toEqual([frame('Mine'), letGo])
+    expect(h.store.allSaved).toBe(true)
+  })
+
+  it('lets no more time pass once stopped', async () => {
+    const h = await live(MEMBER, { [SAVE]: saved(11) }, docsWorld)
+    const tick = vi.spyOn(h.store, 'tick')
+    h.session.stop()
+    h.session.startEditing(DOC)
+    await vi.advanceTimersByTimeAsync(3 * TICK_MS)
+    expect(tick).not.toHaveBeenCalled()
+  })
+
+  it('lets time pass ten times a second while a page is being edited, else once a second', async () => {
+    const h = await live(MEMBER, { [SAVE]: saved(11) }, docsWorld)
+    const tick = vi.spyOn(h.store, 'tick')
+    await vi.advanceTimersByTimeAsync(TICK_MS)
+    expect(tick).toHaveBeenCalledTimes(1)
+    tick.mockClear()
+    h.session.startEditing(DOC)
+    await vi.advanceTimersByTimeAsync(10 * EDITING_TICK_MS)
+    expect(tick).toHaveBeenCalledTimes(10)
+    h.session.stopEditing(DOC)
+    tick.mockClear()
+    await vi.advanceTimersByTimeAsync(3 * TICK_MS)
+    expect(tick).toHaveBeenCalledTimes(3)
   })
 })

@@ -67,6 +67,8 @@
   let retryAt = $state<number | null>(null)
   let session: Session | null = null
   let leaving = false
+  /** How long signing out waits for the answers to the last changes. */
+  const SIGN_OUT_WAIT_MS = 10_000
   // The shell is going (signed out, another workspace): what closes with it saves nothing.
   let ending = false
   // Home's greeting and what is overdue follow the clock.
@@ -401,12 +403,24 @@
       // The browser knows when the network goes and comes back before the connection does.
       const online = () => started.retryNow()
       const offline = () => started.networkLost()
+      // Closing the tab asks first while typed text isn't saved, and sends it as the tab goes.
+      const closing = (event: BeforeUnloadEvent) => {
+        if (store.allSaved) return
+        event.preventDefault()
+        // Chrome before 119 asks only so.
+        event.returnValue = true
+      }
+      const gone = () => started.saveAllNow()
       addEventListener('online', online)
       addEventListener('offline', offline)
+      addEventListener('beforeunload', closing)
+      addEventListener('pagehide', gone)
       return () => {
         ending = true
         removeEventListener('online', online)
         removeEventListener('offline', offline)
+        removeEventListener('beforeunload', closing)
+        removeEventListener('pagehide', gone)
         started.stop()
         session = null
         stopListening()
@@ -465,6 +479,23 @@
   async function signOut() {
     // The server ends the live connection too, maybe before it answers: that is no news.
     leaving = true
+    // Typed page text is saved first, and the changes on their way get their answers: what can't
+    // be saved yet keeps the person signed in, rather than lost.
+    const current = session
+    if (current !== null) {
+      current.saveAllNow()
+      // A while at most: what the server doesn't answer then counts as not saved.
+      await Promise.race([current.settled(), new Promise((done) => setTimeout(done, SIGN_OUT_WAIT_MS))])
+      if (!store.allSaved) {
+        leaving = false
+        toasts.show(
+          store.conn === 'live'
+            ? "The server hasn't confirmed your last changes yet. Sign out once it has."
+            : "You're offline, so your last changes haven't reached the server. Sign out once the connection is back.",
+        )
+        return
+      }
+    }
     try {
       await api('POST', '/auth/logout')
     } catch (e) {

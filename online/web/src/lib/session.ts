@@ -17,11 +17,18 @@
 // queue as the frames, so every event the store takes before a page was written before the page
 // was read, and pages and events meet without gaps (see state/chat.ts). Who is online and typing
 // comes in live frames, which carry no seq; this person's typing goes out as one.
-import { ApiError, send, type Answer } from './api'
+//
+// Pages: what the store says to do goes out as it says it: a page's text in a live frame, its save
+// with the other changes, in order. Time passes for the store once a second, and ten times a
+// second while a page is being edited (its text goes out at most every 250 ms and is saved 700 ms
+// after the last key). A save goes so that it still reaches the server if the tab closes on it.
+import { ApiError, send, type Answer, type SendOptions } from './api'
 import { callRequest, type Call } from './state/calls'
-import { MESSAGE_PAGE, liveFrame, messageRecord, parseLive } from './state/chat'
+import { MESSAGE_PAGE, liveFrame, messageRecord, parseLive, type Live } from './state/chat'
+import type { Settle } from './state/docs'
 import { request as requestOf, type Op } from './state/ops'
-import type { Cmd, FetchMessagesCmd, PerformCmd, Refusal, Store, Update } from './state/store'
+import type { Cmd, FetchMessagesCmd, PerformCmd, Refusal, SendCmd, Store, Update } from './state/store'
+import { byteLength } from './state/text'
 import type { ChannelBundle } from './types/ChannelBundle'
 import type { ClientFrame } from './types/ClientFrame'
 import type { EventEnvelope } from './types/EventEnvelope'
@@ -40,6 +47,13 @@ export const MAX_BACKOFF = 30
 export const QUIET_MS = 25_000
 /** How long the server may take to greet, or to answer that question. */
 export const ANSWER_MS = 10_000
+/** How often time passes for the store, and how often while a page is being edited. */
+export const TICK_MS = 1000
+export const EDITING_TICK_MS = 100
+/** The most a request may carry and still be sent so that it outlives the tab: browsers allow
+ * 64 KiB for all such requests at once (one save goes at a time), and this leaves room for what a
+ * browser may count besides the body. */
+export const KEEPALIVE_BYTES = 60_000
 
 const OPEN = 1
 
@@ -51,7 +65,12 @@ function page(data: unknown): MessageRecord[] | null {
 }
 
 /** Sends a request to the API: `send` in the app, a fake server in tests. */
-export type Requester = (method: string, path: string, body?: unknown) => Promise<Answer<unknown>>
+export type Requester = (
+  method: string,
+  path: string,
+  body?: unknown,
+  options?: SendOptions,
+) => Promise<Answer<unknown>>
 
 export interface SessionOptions {
   workspace: string
@@ -69,7 +88,7 @@ export function liveUrl(workspace: string, location: { protocol: string; host: s
 }
 
 /** What the store asks the session to fetch. */
-type Ask = Exclude<Cmd, PerformCmd | { type: 'live' }>
+type Ask = Exclude<Cmd, SendCmd>
 
 /** What one connection takes, in order. */
 type Item = { type: 'frame'; frame: ServerFrame } | { type: 'ask'; cmd: Ask } | { type: 'load' }
@@ -108,43 +127,126 @@ export class Session {
   #cursor: number | null = null
   #backoff = 1
   #retry: ReturnType<typeof setTimeout> | null = null
-  #ticker: ReturnType<typeof setInterval> | null = null
+  #ticker: ReturnType<typeof setTimeout> | null = null
+  /** When the next tick comes. */
+  #tickAt = 0
   #stopped = false
   #outgoing: Outgoing[] = []
   #sending = false
+  /** Waiting for every change and call queued to have its answer (`settled`). */
+  #waiting: (() => void)[] = []
   /** The channels the page shows, with how many of its parts show each. */
   readonly #followed = new Map<string, number>()
 
   constructor(options: SessionOptions) {
     this.#workspace = options.workspace
     this.#store = options.store
-    this.#request = options.request ?? ((method, path, body) => send(method, path, body))
+    this.#request = options.request ?? ((method, path, body, how) => send(method, path, body, undefined, how))
     this.#open = options.open ?? ((url) => new WebSocket(url))
     this.#location = options.location
   }
 
   start(): void {
     this.#connect()
-    // Accepted changes whose event never comes stop showing after a while (`Store.tick`).
-    this.#ticker = setInterval(() => this.#store.tick(Date.now()), 1000)
+    this.#schedule()
   }
 
   /** Closes for good. Changes on their way still get their answers. */
   stop(): void {
     this.#stopped = true
     if (this.#retry !== null) clearTimeout(this.#retry)
-    if (this.#ticker !== null) clearInterval(this.#ticker)
+    if (this.#ticker !== null) clearTimeout(this.#ticker)
     this.#retry = null
     this.#ticker = null
     this.#end(this.#conn)
+  }
+
+  /** Time passes for the store (`Store.tick`): accepted changes whose event never comes stop
+   * showing, typing that stopped goes, and pages move on (their text sent and saved, leases ended). */
+  #tick(): void {
+    this.#ticker = null
+    this.#run(this.#store.tick(Date.now()))
+    this.#schedule()
+  }
+
+  /** Sets the next tick: soon while a page is being edited, else in a second. A tick set for later
+   * than that comes sooner instead. Each tick sets the next at the pace it needs; starting to edit
+   * can't wait for that, as typing follows at once. */
+  #schedule(): void {
+    if (this.#stopped) return
+    const wait = this.#store.editingAny ? EDITING_TICK_MS : TICK_MS
+    const at = Date.now() + wait
+    if (this.#ticker !== null) {
+      if (this.#tickAt <= at) return
+      clearTimeout(this.#ticker)
+    }
+    this.#tickAt = at
+    this.#ticker = setTimeout(() => this.#tick(), wait)
+  }
+
+  /** Resolves once every change and call made so far has its answer (signing out waits for it). */
+  settled(): Promise<void> {
+    // Whatever is queued is being sent (`#queue`).
+    if (!this.#sending) return Promise.resolve()
+    return new Promise((resolve) => this.#waiting.push(resolve))
+  }
+
+  // --- Pages ---
+
+  /** The person starts editing a page (`Store.startEditing`): false when they can't. */
+  startEditing(doc: string): boolean {
+    const started = this.#store.startEditing(doc, Date.now())
+    this.#schedule()
+    return started
+  }
+
+  /** The person typed in a page: the editor's whole text. */
+  typeDoc(doc: string, text: string): void {
+    this.#run(this.#store.typeDoc(doc, text, Date.now()))
+  }
+
+  /** The person leaves a page: what isn't saved is saved now, then the page is let go. */
+  stopEditing(doc: string): void {
+    this.#run(this.#store.stopEditing(doc, Date.now()))
+  }
+
+  /** Saves what is typed in every page now, and lets each page go once saved (signing out,
+   * closing the tab). */
+  saveAllNow(): void {
+    this.#run(this.#store.saveAllNow(Date.now()))
+  }
+
+  /** Settles a conflict the person was shown. */
+  settleConflict(doc: string, how: Settle, mine: string, theirs: string, theirsVersion: number): void {
+    this.#run(this.#store.settleConflict(doc, how, mine, theirs, theirsVersion, Date.now()))
+  }
+
+  /** Sends what the store says to: changes to the server, in order with the others, and live frames
+   * on the connection. */
+  #run(cmds: readonly SendCmd[]): void {
+    for (const cmd of cmds) {
+      if (cmd.type === 'perform') this.#queue({ type: 'change', cmd })
+      else this.#sendLive(cmd.live)
+    }
+  }
+
+  /** A live frame the store sends (only while live, after the resume; one lost on the way is no
+   * loss, the saved text follows). */
+  #sendLive(live: Live): void {
+    const conn = this.#conn
+    if (conn !== null) this.#send(conn, { t: 'live', ...liveFrame(live) })
+  }
+
+  #queue(next: Outgoing): void {
+    this.#outgoing.push(next)
+    if (!this.#sending) void this.#sendChanges()
   }
 
   /** Shows the change at once and sends it, or says why it can't be made. */
   change(op: Op): Refusal | null {
     const begun = this.#store.begin(op, Date.now())
     if (typeof begun === 'string') return begun
-    this.#outgoing.push({ type: 'change', cmd: begun })
-    if (!this.#sending) void this.#sendChanges()
+    this.#queue({ type: 'change', cmd: begun })
     return null
   }
 
@@ -155,8 +257,7 @@ export class Session {
   call<T>(call: Call): Promise<T> {
     if (this.#stopped) return Promise.reject(new ApiError(0, 'offline', 'Signed out.'))
     return new Promise<T>((resolve, reject) => {
-      this.#outgoing.push({ type: 'call', call, answered: (data) => resolve(data as T), failed: reject })
-      if (!this.#sending) void this.#sendChanges()
+      this.#queue({ type: 'call', call, answered: (data) => resolve(data as T), failed: reject })
     })
   }
 
@@ -203,10 +304,14 @@ export class Session {
     if (conn !== null && cmd !== null) this.#send(conn, { t: 'live', ...liveFrame(cmd.live) })
   }
 
-  #update(update: Update): Cmd[] {
+  /** Gives the store an update and does what it says, except what it asks to fetch, which is
+   * returned: after a burst of events, that comes before the frames after them. (Only events make
+   * the store ask.) */
+  #update(update: Update): Ask[] {
     const cmds = this.#store.receive(update, Date.now())
+    this.#run(cmds.filter((cmd): cmd is SendCmd => cmd.type === 'perform' || cmd.type === 'live'))
     this.#askMessages()
-    return cmds
+    return cmds.filter((cmd): cmd is Ask => cmd.type !== 'perform' && cmd.type !== 'live')
   }
 
   /** Asks for the newest messages of the channels followed that need them. */
@@ -284,10 +389,9 @@ export class Session {
             events.push(next.frame)
             conn.items.shift()
           }
-          const asks = this.#update({ type: 'events', events })
+          const first = this.#update({ type: 'events', events })
           this.#cursor = Math.max(this.#cursor ?? 0, events.at(-1)!.seq)
           // What the store asks for comes before the frames after these.
-          const first = asks.filter((cmd): cmd is Ask => cmd.type !== 'perform' && cmd.type !== 'live')
           conn.items.unshift(...first.map((cmd) => ({ type: 'ask', cmd }) as const))
           conn.owed += first.length
         } else {
@@ -473,9 +577,15 @@ export class Session {
       const next = this.#outgoing.shift()!
       const req =
         next.type === 'change' ? requestOf(next.cmd.change, this.#workspace) : callRequest(next.call, this.#workspace)
+      // A page's save still reaches the server if the tab closes while it is on its way (the
+      // browser takes only small ones so).
+      const keepalive =
+        next.type === 'change' &&
+        next.cmd.change.type === 'SaveDoc' &&
+        byteLength(JSON.stringify(req.body)) <= KEEPALIVE_BYTES
       let error: ApiError | null = null
       try {
-        const answer = await this.#request(req.method, req.path, req.body)
+        const answer = await this.#request(req.method, req.path, req.body, keepalive ? { keepalive } : undefined)
         if (next.type === 'change') this.#update({ type: 'done', op: next.cmd.op, seq: answer.seq })
         else next.answered(answer.data)
       } catch (e) {
@@ -486,5 +596,6 @@ export class Session {
       if (error?.signedOut && !this.#stopped) this.#signedOut()
     }
     this.#sending = false
+    for (const settled of this.#waiting.splice(0)) settled()
   }
 }

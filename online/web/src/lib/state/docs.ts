@@ -27,7 +27,7 @@ import { FRAME_EVERY_MS, holder, leaseUntil, tree as placeTree, wouldCycle } fro
 import type { Op } from './ops'
 import { me, level as projectLevel } from './query'
 import { own } from './snapshot'
-import type { Cmd, Notice, PerformCmd, Refusal } from './store'
+import type { Notice, PerformCmd, Refusal, SendCmd } from './store'
 import { compareAscii, compareText } from './text'
 import { compareMaybeTimes, compareTimes, timeAt } from './time'
 
@@ -163,7 +163,9 @@ export function pagesMentioningTask(snap: Snapshot, task: TaskRecord): DocRecord
   const project = find(snap.projects, task.project_id)
   if (project === undefined) return []
   const names = (text: string) =>
-    scan(text).some((f) => f.mention.kind === 'task' && f.mention.key === project.key && f.mention.number === task.number)
+    scan(text).some(
+      (f) => f.mention.kind === 'task' && f.mention.key === project.key && f.mention.number === task.number,
+    )
   return Object.values(snap.docs)
     .filter((d) => d.archived_at === null && names(d.content))
     .sort(byUpdated)
@@ -346,7 +348,7 @@ export class Docs {
 
   /** The person typed: the editor's whole text. It goes to the others at most every 250 ms and is
    * saved 700 ms after the last key. */
-  type(doc: string, text: string, now: number): Cmd[] {
+  type(doc: string, text: string, now: number): SendCmd[] {
     const e = this.editingOf(doc)
     if (e === undefined || e.text === text) return []
     e.text = text
@@ -358,7 +360,7 @@ export class Docs {
 
   /** The person leaves a page (views it, or goes elsewhere): what isn't saved is saved now, then
    * the page is let go. */
-  stop(doc: string, now: number): Cmd[] {
+  stop(doc: string, now: number): SendCmd[] {
     const e = this.editing.get(doc)
     if (e === undefined) return []
     e.leaving = true
@@ -368,12 +370,12 @@ export class Docs {
 
   /** Saves what is typed in every page now, without waiting for the pause, and lets each page go
    * once saved (signing out, closing the tab). */
-  saveAllNow(now: number): Cmd[] {
+  saveAllNow(now: number): SendCmd[] {
     return this.#docs().flatMap((doc) => this.stop(doc, now))
   }
 
   /** Settles a conflict the person was shown (a `doc-conflict` notice). */
-  settle(doc: string, how: Settle, mine: string, theirs: string, theirsVersion: number, now: number): Cmd[] {
+  settle(doc: string, how: Settle, mine: string, theirs: string, theirsVersion: number, now: number): SendCmd[] {
     let e = this.editing.get(doc)
     if (e === undefined) {
       this.#runs++
@@ -394,7 +396,7 @@ export class Docs {
 
   /** Time passes for the pages: text due goes out, typed text is saved, leases past their time
    * end. */
-  tick(now: number): Cmd[] {
+  tick(now: number): SendCmd[] {
     const cmds = this.#docs().flatMap((doc) => this.#step(doc, now))
     const replica = this.#host.replica()
     if (replica === null) return cmds
@@ -412,8 +414,8 @@ export class Docs {
 
   /** One page's editing moves on: a frame due goes out, typed text is saved once the person paused
    * (or left), and a page left with everything saved is let go. */
-  #step(doc: string, now: number): Cmd[] {
-    const cmds: Cmd[] = []
+  #step(doc: string, now: number): SendCmd[] {
+    const cmds: SendCmd[] = []
     const live = this.#host.live()
     const replica = this.#host.replica()
     if (replica === null) return cmds
@@ -453,7 +455,7 @@ export class Docs {
   }
 
   /** Lets go of a page this person holds. */
-  #letGo(doc: string, me: string): Cmd[] {
+  #letGo(doc: string, me: string): SendCmd[] {
     const replica = this.#host.replica()
     if (replica === null || find(replica.leases, doc)?.user_id !== me) return []
     this.#setLease(doc, null)
@@ -484,7 +486,7 @@ export class Docs {
   }
 
   /** A live frame about a page: its lease, or its text. */
-  onLive(live: Live, now: number): Cmd[] {
+  onLive(live: Live, now: number): SendCmd[] {
     const replica = this.#host.replica()
     if (replica === null) return []
     const me = replica.me
@@ -513,7 +515,7 @@ export class Docs {
 
   /** Someone holds a page this person may be editing: if it's someone else, this person stops (what
    * they typed is still saved, if the server takes it). */
-  #taken(doc: string, who: string, me: string, now: number): Cmd[] {
+  #taken(doc: string, who: string, me: string, now: number): SendCmd[] {
     if (who === me) return []
     const e = this.editing.get(doc)
     if (e === undefined) return []
@@ -530,7 +532,7 @@ export class Docs {
   }
 
   /** The server answered a save of this person's: took it (`error` null), or not. */
-  saved(op: number, error: ApiError | null, now: number): Cmd[] {
+  saved(op: number, error: ApiError | null, now: number): SendCmd[] {
     const doc = [...this.editing].find(([, e]) => e.saving?.op === op)?.[0]
     if (doc === undefined) return []
     const me = this.#host.replica()?.me ?? NIL
@@ -572,8 +574,8 @@ export class Docs {
 
   /** After the replica changed: pages being edited follow saves by others when nothing typed is
    * waiting, and stop when they can't be edited any more. */
-  follow(now: number): Cmd[] {
-    const cmds: Cmd[] = []
+  follow(now: number): SendCmd[] {
+    const cmds: SendCmd[] = []
     for (const doc of this.#docs()) {
       const shown = this.#host.shown()
       if (shown === null) continue

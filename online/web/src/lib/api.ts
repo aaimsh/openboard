@@ -35,6 +35,12 @@ export interface Answer<T> {
   seq: number | null
 }
 
+/** How a request goes: `keepalive` ones outlive the page that sent them (the browser takes them
+ * only up to 64 KiB). */
+export interface SendOptions {
+  keepalive?: boolean
+}
+
 export async function api<T>(method: string, path: string, body?: unknown, fetcher: Fetch = fetch): Promise<T> {
   return (await send<T>(method, path, body, fetcher)).data
 }
@@ -44,6 +50,7 @@ export async function send<T>(
   path: string,
   body?: unknown,
   fetcher: Fetch = fetch,
+  options: SendOptions = {},
 ): Promise<Answer<T>> {
   const headers: Record<string, string> = { 'x-ob-client': APP_VERSION }
   if (body !== undefined) headers['content-type'] = 'application/json'
@@ -54,6 +61,7 @@ export async function send<T>(
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       credentials: 'same-origin',
+      ...(options.keepalive === true ? { keepalive: true } : {}),
     })
   } catch {
     throw new ApiError(0, 'offline', "Can't reach the server. Check the connection and try again.")

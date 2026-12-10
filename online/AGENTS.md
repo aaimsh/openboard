@@ -115,11 +115,14 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
 - `web/` the web app: Svelte 5 and TypeScript, built by Vite into `web/dist/`, which the server
   sends (`OB_WEB_DIR`, `crates/ob-server/src/http/web.rs`). `src/lib/` the code without screens
   (`api.ts` requests, `session.ts` the live session: the snapshot, the WebSocket, resuming, retries,
-  changes sent in order; `route.ts` the addresses, `/w/<workspace>/…` and the links' `/join#TOKEN`,
-  and `router.svelte.ts` following them without loading the page again (`closeItem` closes a work
-  item's sheet: Back when the app opened it, else the address without it); `view.ts` a workspace's
-  screens and their addresses, and `?item=WEB-12`, the work item open over any of them; `auth.ts`
-  what the sign-in screens ask the server; `shell.ts` the shell's words, `toasts.ts` the toasts;
+  changes sent in order, a page's text sent live as it is typed and saved after a pause (time passes
+  ten times a second while a page is being edited; a save goes so it outlives the tab), and
+  `settled`, which signing out waits for; `route.ts` the addresses, `/w/<workspace>/…` and the
+  links' `/join#TOKEN`, and `router.svelte.ts` following them without loading the page again
+  (`closeItem` closes a work item's sheet: Back when the app opened it, else the address without
+  it); `view.ts` a workspace's screens and their addresses, and `?item=WEB-12`, the work item open
+  over any of them; `auth.ts` what the sign-in screens ask the server; `shell.ts` the shell's words,
+  `toasts.ts` the toasts;
   `board.ts` the board's rules: where a dropped card goes and what the server is told, the slot,
   scrolling near edges and with the wheel, the filters' choices, a new work item, how many cards a
   long lane draws each frame; `drag.svelte.ts` dragging cards with the pointer, as the Mac app's
@@ -173,7 +176,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   writes them),
   `src/lib/types/` generated from the Rust types (never edit: `scripts/web-types.sh`),
   `src/screens/` the screens (`Shell.svelte` the signed-in page: the session, the shortcuts, the
-  sidebar, the screens in `screens/shell/` (`Members.svelte` the owner's and admins' list of people,
+  sidebar, closing the tab and signing out, which ask or wait while changes are on their way, the
+  screens in `screens/shell/` (`Members.svelte` the owner's and admins' list of people,
   `Invites.svelte` the links that still work, `Audit.svelte` the audit log, `Account.svelte` the
   person's name, password and sessions, `Channel.svelte` a channel or direct message: its header
   (a private channel's members, Edit),
@@ -204,11 +208,14 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   invite to reset link in two browsers, and M4's, a guest seeing and finding only their project's
   channel and their own conversations, in the page and from the server, `chat-session.spec.ts`
   people's chat sessions (`session.ts` and the store) run under Node against the server, without
-  a page, and `chat.spec.ts` the sidebar's channels and a channel's page, including one of 230
-  messages scrolled both ways, what `@` suggests, who is typing, and editing and deleting one's
-  own messages; `chat-dialogs.spec.ts` New channel, New message, a private channel's members and
-  Edit channel; `chat-find.spec.ts` Cmd-K's channels, people and messages, a work item's
-  "Mentioned in", and `@` in its notes.
+  a page, `docs-session.spec.ts` M5's exit check the same way, two people's sessions on one page
+  (what one types reaches the other within 2 s, one editor at a time, a save that crossed another
+  keeps both texts), `sign-in.spec.ts` signing in and out, and closing the tab or signing out while
+  a change is on its way, and `chat.spec.ts` the sidebar's channels and a channel's page,
+  including one of 230 messages scrolled both ways, what `@` suggests, who is typing, and editing
+  and deleting one's own messages; `chat-dialogs.spec.ts` New channel, New message, a private
+  channel's members and Edit channel; `chat-find.spec.ts` Cmd-K's channels, people and messages, a
+  work item's "Mentioned in", and `@` in its notes.
 
 ## Build and check
 

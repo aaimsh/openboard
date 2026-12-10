@@ -104,6 +104,9 @@ export type Cmd =
   | FetchMessagesCmd
   | LiveCmd
 
+/** What goes out at once, as pages' editing says: a change, or a live frame. */
+export type SendCmd = PerformCmd | LiveCmd
+
 /** Something to tell the person. */
 export type Notice =
   /** A change was refused; it has been taken back. */
@@ -511,24 +514,31 @@ export class Store {
 
   /** The person typed: the editor's whole text. It goes to the others at most every 250 ms and is
    * saved 700 ms after the last key. */
-  typeDoc(doc: string, text: string, now: number): Cmd[] {
+  typeDoc(doc: string, text: string, now: number): SendCmd[] {
     return this.#docsDid(() => this.#docs.type(doc, text, now))
   }
 
   /** The person leaves a page (views it, or goes elsewhere): what isn't saved is saved now, then
    * the page is let go. */
-  stopEditing(doc: string, now: number): Cmd[] {
+  stopEditing(doc: string, now: number): SendCmd[] {
     return this.#docsDid(() => this.#docs.stop(doc, now))
   }
 
   /** Saves what is typed in every page now, without waiting for the pause, and lets each page go
    * once saved (signing out, closing the tab). */
-  saveAllNow(now: number): Cmd[] {
+  saveAllNow(now: number): SendCmd[] {
     return this.#docsDid(() => this.#docs.saveAllNow(now))
   }
 
   /** Settles a conflict the person was shown (a `doc-conflict` notice). */
-  settleConflict(doc: string, how: Settle, mine: string, theirs: string, theirsVersion: number, now: number): Cmd[] {
+  settleConflict(
+    doc: string,
+    how: Settle,
+    mine: string,
+    theirs: string,
+    theirsVersion: number,
+    now: number,
+  ): SendCmd[] {
     return this.#docsDid(() => this.#docs.settle(doc, how, mine, theirs, theirsVersion, now))
   }
 
@@ -553,7 +563,7 @@ export class Store {
   /** Time passes: accepted changes whose event never came are dropped (it may have been filtered
    * away), typing that stopped goes, and pages move on (text sent, saved, leases ended). Returns
    * what to send. */
-  tick(now: number): Cmd[] {
+  tick(now: number): SendCmd[] {
     const before = this.#pending.length
     this.#pending = this.#pending.filter((p) => p.ackedAt === null || now - p.ackedAt < ACK_WAIT)
     if (this.#pending.length !== before) this.#recompute()

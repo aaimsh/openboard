@@ -53,6 +53,14 @@ describe('api', () => {
     expect((await send('PATCH', '/tasks/t', {}, odd)).seq).toBeNull()
   })
 
+  it('sends a request that outlives the page only when asked', async () => {
+    const calls: Call[] = []
+    const body = { base_version: 1, content: 'x' }
+    await send('PUT', '/docs/d/content', body, server(200, '{}', calls), { keepalive: true })
+    await send('PUT', '/docs/d/content', { base_version: 2, content: 'y' }, server(200, '{}', calls))
+    expect(calls.map((c) => c.init.keepalive)).toEqual([true, undefined])
+  })
+
   it('answers nothing for 204', async () => {
     expect(await api('POST', '/auth/logout', undefined, server(204, ''))).toBeUndefined()
   })
