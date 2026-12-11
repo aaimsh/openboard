@@ -3,7 +3,7 @@
   import { action, type ActionId } from '../../lib/actions'
   import { ariaShortcuts, IS_MAC, shortcutText } from '../../lib/keys'
   import { Lazy } from '../../lib/lazy.svelte'
-  import { BlockRenderer } from '../../lib/markdown'
+  import { BlockRenderer, Chunker } from '../../lib/markdown'
   import { MentionedIn } from '../../lib/mentioned-in'
   import { moved, pick, pickerFor, pickerKey, placeBy, type At, type Picker } from '../../lib/mention-picker'
   import { mentionsOf, pageNote, pagePeople, saveText, showsEditor, shownText, titleSave } from '../../lib/page'
@@ -306,9 +306,12 @@
   const text = $derived(shownText(doc, pages.liveText(doc.id), typed))
   const reader = $derived(readerOf(snap))
   // Rendered by markdown-it with HTML off (only its own markup and escaped text), a block at a time:
-  // what is typed changes one block, and only that block is made and drawn again.
+  // what is typed changes one block, and only that block is made and drawn again. The blocks come in
+  // runs that the browser skips while they are out of sight, so a key lays out and paints only the
+  // run it changed and those in sight, not the whole text.
   const renderer = new BlockRenderer()
-  const blocks = $derived(text.trim() === '' ? null : renderer.render(text, reader))
+  const chunker = new Chunker()
+  const runs = $derived(text.trim() === '' ? null : chunker.chunk(renderer.render(text, reader)))
 
   // --- Where the page is mentioned, among the places this person can see: messages, read from the
   // server (again whenever messages change), then pages and work items. ---
@@ -436,10 +439,14 @@
     {/if}
     <div class="pv">
       <div class="column">
-        {#if blocks === null}
+        {#if runs === null}
           {#if !inEditor}<p class="note">This page is empty.</p>{/if}
         {:else}
-          <div class="md">{#each blocks as block (block.key)}{@html block.html}{/each}</div>
+          <div class="md">
+            {#each runs as run (run.key)}
+              <div class="chunk">{#each run.blocks as block (block.key)}{@html block.html}{/each}</div>
+            {/each}
+          </div>
         {/if}
         {#if mentions.length > 0}
           <h3 id="{id}-mentioned">Mentioned in <span class="cnt">{mentions.length}</span></h3>

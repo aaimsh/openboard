@@ -4,6 +4,7 @@
 // they are and for how long, why it can only be read, where it is mentioned, and a page that can't
 // be seen as Not found.
 import { expect, test, type Browser, type Page } from '@playwright/test'
+import { CHUNK } from '../../src/lib/markdown.ts'
 import { docMention } from '../../src/lib/state/chat-rules.ts'
 import type { ChannelRecord } from '../../src/lib/types/ChannelRecord.ts'
 import type { DocRecord } from '../../src/lib/types/DocRecord.ts'
@@ -347,3 +348,152 @@ test('a page shows only to people who can see it, and says why it can only be re
   await expect(banner(maya.page)).toHaveText('This project is archived, so its pages are read-only.')
   expect(maya.problems).toEqual([])
 })
+
+test('a page’s text comes in runs the browser skips out of sight, spaced as one text, with nothing cut off', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  // Three runs of CHUNK blocks, with Arabic marked above its letters where runs start, and below
+  // them where the text ends, quotes and lists of paragraphs where runs start and end, and a table
+  // wider than the text.
+  const blocks = Array.from({ length: 3 * CHUNK }, (_, i) => `Line ${i} of the gravel tally.`)
+  blocks[0] = 'وَقَّعَ الْمُدِيرُ عَلَى الْعَقْدِ بِحُضُورِ الشُّهُودِ.'
+  blocks[CHUNK - 1] = '- First stone\n\n- Second stone'
+  blocks[CHUNK] = '> A quote that starts a run.\n>\n> Its second paragraph.'
+  blocks[2 * CHUNK - 1] = '> A quote that ends a run.'
+  blocks[2 * CHUNK] = 'إِنَّ الصُّخُورَ ثَقِيلَةٌ، فَاحْمِلُوهَا بِحَذَرٍ.'
+  blocks[2 * CHUNK + 1] = '- A list\n- of lines'
+  const columns = Array.from({ length: 60 }, (_, i) => `Pit ${i}`)
+  blocks[2 * CHUNK + 2] = [columns, columns.map(() => '---'), columns.map(() => 'Full')]
+    .map((row) => `| ${row.join(' | ')} |`)
+    .join('\n')
+  blocks[3 * CHUNK - 1] = 'احْمِلُوا الصُّخُورَ بِحَذَرٍ إِلَى الْبِئْرِ.'
+  const tally = await made(o, { title: 'Gravel tally', content: blocks.join('\n\n') })
+  await made(o, { title: 'Gravel index', content: `See @[Gravel tally](doc:${tally.id}).` })
+  const maya = await opened(browser, OWNER.email)
+  const page = maya.page
+  await page.goto(`/w/acme/d/${tally.id}`)
+  await view(page)
+  await expect(page.getByRole('heading', { name: 'Mentioned in 1' })).toBeVisible()
+  const runs = text(page).locator(':scope > .chunk')
+  await expect(runs).toHaveCount(3)
+  for (const n of [0, 1, 2]) {
+    await expect(runs.nth(n).locator(':scope > *')).toHaveCount(CHUNK)
+    await expect(runs.nth(n)).toHaveCSS('content-visibility', 'auto')
+  }
+
+  /** Each block's top and bottom, from the text's top, and how far apart blocks are (0.6em). */
+  const measured = () =>
+    text(page).evaluate((md) => {
+      const top = md.getBoundingClientRect().top
+      const blocks = [...md.querySelectorAll(':scope > .chunk > *')].map((b) => {
+        const r = b.getBoundingClientRect()
+        return { top: r.top - top, bottom: r.bottom - top }
+      })
+      return { blocks, gap: 0.6 * parseFloat(getComputedStyle(md).fontSize) }
+    })
+  const { blocks: placed, gap } = await measured()
+  expect(placed).toHaveLength(3 * CHUNK)
+  // As one text: every block the same way apart, the quotes and lists too, where runs meet too.
+  for (let i = 1; i < placed.length; i++) {
+    expect(placed[i]!.top - placed[i - 1]!.bottom, `between blocks ${i - 1} and ${i}`).toBeCloseTo(gap, 0)
+  }
+  // The text is where it was: its first line at the top of its column, and what follows it (where
+  // the page is mentioned) its margin under its last line.
+  const edges = await text(page).evaluate((md) => {
+    const column = md.parentElement!
+    const after = md.nextElementSibling!
+    const lines = md.querySelectorAll(':scope > .chunk > *')
+    return {
+      top: lines[0]!.getBoundingClientRect().top - column.getBoundingClientRect().top,
+      padding: parseFloat(getComputedStyle(column).paddingTop),
+      below: after.getBoundingClientRect().top - lines[lines.length - 1]!.getBoundingClientRect().bottom,
+      margin: parseFloat(getComputedStyle(after).marginTop),
+    }
+  })
+  expect(edges.top).toBeCloseTo(edges.padding, 1)
+  expect(edges.below).toBeCloseTo(edges.margin, 1)
+  // A quote's bar is as tall as its text, and a list of paragraphs begins and ends with them.
+  for (const box of [text(page).locator('blockquote').first(), text(page).locator('ul').first()]) {
+    const [outer, first, last] = await box.evaluate((e) =>
+      [e, e.querySelector('p'), [...e.querySelectorAll('p')].at(-1)].map((x) => x!.getBoundingClientRect()),
+    )
+    expect(first!.top).toBeCloseTo(outer!.top, 1)
+    expect(last!.bottom).toBeCloseTo(outer!.bottom, 1)
+  }
+  // The wide table scrolls in its box to its last column.
+  const pit = text(page).getByRole('columnheader', { name: 'Pit 59', exact: true })
+  await pit.scrollIntoViewIfNeeded()
+  await expect(pit).toBeInViewport()
+  const scrolled = await text(page)
+    .locator('.table-wrap')
+    .evaluate((e) => e.scrollLeft)
+  expect(scrolled).toBeGreaterThan(0)
+  // Skipping runs out of sight changes nothing: drawn whole, they are where they were.
+  await runs.evaluateAll((all) => all.forEach((r) => ((r as HTMLElement).style.contentVisibility = 'visible')))
+  expect((await measured()).blocks).toEqual(placed)
+
+  // Nothing is cut off at a run's edges, the marks over and under Arabic letters included: the line
+  // at the top of the first and the third run, and the text's last, have as much ink in each row and
+  // column skipped or not (moved by a pixel at most: the browser rounds a run's place).
+  for (const [n, line] of [
+    [0, 'first'],
+    [2, 'first'],
+    [2, 'last'],
+  ] as const) {
+    const run = runs.nth(n)
+    const block = run.locator(`:scope > :${line}-child`)
+    await block.scrollIntoViewIfNeeded()
+    const shot = async (shown: string) => {
+      await run.evaluate((r, shown) => ((r as HTMLElement).style.contentVisibility = shown), shown)
+      const box = (await block.boundingBox())!
+      const y = line === 'first' ? box.y - 12 : box.y
+      const clip = { x: box.x - 4, y, width: box.width + 8, height: box.height + 12 }
+      return ink(browser, await page.screenshot({ clip }))
+    }
+    const [skipped, whole] = [await shot('auto'), await shot('visible')]
+    const same = alike(skipped.rows, whole.rows) && alike(skipped.columns, whole.columns)
+    expect(same, `run ${n}, ${line} line`).toBe(true)
+  }
+  expect(maya.problems).toEqual([])
+})
+
+/** How much ink (darkness) each row and each column of a screenshot has, read in a page of its own. */
+async function ink(browser: Browser, png: Buffer): Promise<{ rows: number[]; columns: number[] }> {
+  const page = await browser.newPage()
+  try {
+    const src = `data:image/png;base64,${png.toString('base64')}`
+    return await page.evaluate(async (src) => {
+      const image = new Image()
+      image.src = src
+      await image.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = image.width
+      canvas.height = image.height
+      const g = canvas.getContext('2d')!
+      g.drawImage(image, 0, 0)
+      const { data } = g.getImageData(0, 0, image.width, image.height)
+      const rows: number[] = Array(image.height).fill(0)
+      const columns: number[] = Array(image.width).fill(0)
+      for (let y = 0; y < image.height; y++) {
+        for (let x = 0; x < image.width; x++) {
+          const at = (y * image.width + x) * 4
+          const dark = 765 - data[at]! - data[at + 1]! - data[at + 2]!
+          rows[y]! += dark
+          columns[x]! += dark
+        }
+      }
+      return { rows, columns }
+    }, src)
+  } finally {
+    await page.close()
+  }
+}
+
+/** Whether two rows (or columns) of ink amounts are the same, one moved by a pixel at most, give or
+ * take a trace: the faintest edge of a letter cut off is more. */
+function alike(a: number[], b: number[]): boolean {
+  return [-1, 0, 1].some((by) => a.every((v, i) => Math.abs(v - (b[i - by] ?? 0)) <= 4))
+}

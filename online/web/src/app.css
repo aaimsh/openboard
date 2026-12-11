@@ -280,8 +280,18 @@ textarea.in{resize:vertical;min-height:80px;line-height:1.6;unicode-bidi:plainte
 
 /* Markdown (notes) */
 .md{line-height:1.65;overflow-wrap:anywhere}
-.md>*{margin:0 0 .6em;unicode-bidi:plaintext}
-.md>:last-child{margin-bottom:0}
+.md>*,.md>.chunk>*{margin:0 0 .6em;unicode-bidi:plaintext}
+.md>:last-child,.md>.chunk:last-child>:last-child{margin-bottom:0}
+/* A page's text comes in runs of blocks, each skipped by the browser while it is out of sight. A run
+   shows nothing past its edges, so they are .5em past the text's (for marks above Arabic letters and
+   letters that lean out), its margins keeping the text where it was; a wide table scrolls in its box. */
+.md>.chunk{margin:-.5em -.5em 0;padding:.5em .5em 0;unicode-bidi:normal;content-visibility:auto;contain-intrinsic-block-size:auto 800px}
+.md>.chunk:last-child{margin-bottom:-.5em;padding-bottom:.5em}
+.md .table-wrap{overflow-x:auto}
+/* What a quote or a list item holds starts and ends at its edges, so it is spaced as other blocks
+   are (in a page's runs too, whose edges margins can't pass). */
+.md blockquote>:first-child,.md li:first-child>:first-child{margin-top:0}
+.md blockquote>:last-child,.md li:last-child>:last-child{margin-bottom:0}
 .md h1{font-size:22px}.md h2{font-size:18px}.md h3{font-size:15px}
 .md blockquote{border-inline-start:3px solid var(--faint);padding-inline-start:12px;color:var(--mute);margin-inline:0}
 /* IBM Plex Mono has no Arabic: Arabic in code takes the app's Arabic face, not the system's. */

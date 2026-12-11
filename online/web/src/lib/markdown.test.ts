@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { KIND_COLORS } from './colors'
 import { iconHtml } from './icons'
-import { BlockRenderer, renderMarkdown, splitBlocks, type Reader } from './markdown'
+import { BlockRenderer, CHUNK, Chunker, renderMarkdown, splitBlocks, type Chunk, type Reader } from './markdown'
 
 const ME = '3f2a0000-0000-4000-8000-00000000000a'
 const OMAR = '3f2a0000-0000-4000-8000-00000000000b'
@@ -129,8 +129,8 @@ describe('notes in Markdown', () => {
     )
     expect(html(`- @[Maya](user:${ME})\n\n| @WEB-3 |\n|---|\n| x |`), 'in lists and tables too').toBe(
       `<ul>\n<li><span class="mention me" dir="auto">@Maya Chen</span></li>\n</ul>\n` +
-        `<table dir="ltr">\n<thead>\n<tr>\n<th>${task}</th>\n</tr>\n</thead>\n` +
-        '<tbody>\n<tr>\n<td dir="ltr">x</td>\n</tr>\n</tbody>\n</table>\n',
+        `<div class="table-wrap" dir="ltr">\n<table dir="ltr">\n<thead>\n<tr>\n<th>${task}</th>\n</tr>\n</thead>\n` +
+        '<tbody>\n<tr>\n<td dir="ltr">x</td>\n</tr>\n</tbody>\n</table>\n</div>\n',
     )
   })
 
@@ -174,12 +174,16 @@ describe('notes in Markdown', () => {
     expect(html('![alt](https://example.com/a.png)')).not.toContain('<img')
   })
 
-  it('show tables with a header row, each cell in its own direction', () => {
+  it('show tables with a header row, each cell in its own direction, in a box that scrolls them when wide', () => {
     expect(html('| Page | Owner |\n|---|---|\n| About | **Rami** |\n| من نحن | 12 |')).toBe(
-      '<table dir="ltr">\n<thead>\n<tr>\n<th dir="ltr">Page</th>\n<th dir="ltr">Owner</th>\n</tr>\n</thead>\n' +
+      '<div class="table-wrap" dir="ltr">\n' +
+        '<table dir="ltr">\n<thead>\n<tr>\n<th dir="ltr">Page</th>\n<th dir="ltr">Owner</th>\n</tr>\n</thead>\n' +
         '<tbody>\n<tr>\n<td dir="ltr">About</td>\n<td dir="ltr"><strong>Rami</strong></td>\n</tr>\n' +
-        '<tr>\n<td dir="rtl">من نحن</td>\n<td>12</td>\n</tr>\n</tbody>\n</table>\n',
+        '<tr>\n<td dir="rtl">من نحن</td>\n<td>12</td>\n</tr>\n</tbody>\n</table>\n</div>\n',
     )
+    // The box scrolls from the table's start: an Arabic one's from the right.
+    expect(html('| الصفحة |\n|---|\n| 12 |')).toMatch(/^<div class="table-wrap" dir="rtl">\n<table dir="rtl">\n/)
+    expect(html('| 1 |\n|---|\n| 2 |')).toMatch(/^<div class="table-wrap">\n<table>\n/)
   })
 })
 
@@ -436,5 +440,96 @@ describe('a page a block at a time', () => {
     expect(none.map((b) => b.html).join('')).toBe(html('No references.\n\nSee [a].\n\nPlain.'))
     const again = render('[a]: https://example.com/three\n\nSee [a].\n\nPlain.')
     expect(again[1]!.html).toContain('https://example.com/three')
+  })
+})
+
+describe('a page’s blocks in runs, which the browser skips while they are out of sight', () => {
+  /** `n` paragraphs, each its own block. */
+  const paragraphs = (n: number) => Array.from({ length: n }, (_, i) => `Paragraph ${i}.`)
+  const sizes = (runs: readonly Chunk[]) => runs.map((run) => run.blocks.length)
+  /** The runs of `n` paragraphs, made at once. */
+  const first = (n: number) => new Chunker().chunk(new BlockRenderer().render(paragraphs(n).join('\n\n'), reader))
+
+  it('start in runs of as near CHUNK blocks as can be, with every block once and in order', () => {
+    expect(CHUNK).toBe(16)
+    const blocks = new BlockRenderer().render(paragraphs(100).join('\n\n'), reader)
+    const runs = new Chunker().chunk(blocks)
+    expect(sizes(runs)).toEqual([15, 15, 14, 14, 14, 14, 14])
+    expect(runs.flatMap((run) => run.blocks)).toEqual(blocks)
+    expect(new Set(runs.map((run) => run.key)).size).toBe(7)
+    // Up to twice CHUNK blocks are one run.
+    expect(sizes(first(32))).toEqual([32])
+    expect(sizes(first(33))).toEqual([11, 11, 11])
+    expect(sizes(first(48))).toEqual([16, 16, 16])
+    expect(new Chunker().chunk([])).toEqual([])
+  })
+
+  it('stay as the text changes, so that a change touches only the runs where it is', () => {
+    const renderer = new BlockRenderer()
+    const chunker = new Chunker()
+    const text = paragraphs(100)
+    let runs = chunker.chunk(renderer.render(text.join('\n\n'), reader))
+    /** The runs of the text now: which are new (by their place), and their sizes. */
+    const changed = () => {
+      const before = new Set(runs)
+      runs = chunker.chunk(renderer.render(text.join('\n\n'), reader))
+      return { touched: runs.flatMap((run, i) => (before.has(run) ? [] : [i])), sizes: sizes(runs) }
+    }
+    const keys = runs.map((run) => run.key)
+
+    // Typed in a block inside a run, the first of a run, the last of one: that run, with the block
+    // in its place.
+    text[40] = 'Typed in 40.'
+    expect(changed()).toEqual({ touched: [2], sizes: [15, 15, 14, 14, 14, 14, 14] })
+    expect(runs[2]!.blocks[10]!.html).toContain('Typed in 40.')
+    text[44] = 'Typed in 44.'
+    expect(changed().touched).toEqual([3])
+    expect(runs[3]!.blocks[0]!.html).toContain('Typed in 44.')
+    text[43] = 'Typed in 43.'
+    expect(changed().touched).toEqual([2])
+    expect(runs[2]!.blocks.at(-1)!.html).toContain('Typed in 43.')
+    // The last paragraph of a run and the first of the next made one: the first run has it, the
+    // next is a block shorter.
+    text.splice(29, 2, 'Paragraph 29.\nParagraph 30.')
+    expect(changed()).toEqual({ touched: [1, 2], sizes: [15, 15, 13, 14, 14, 14, 14] })
+    // A paragraph cut in two (Return twice) and a paragraph added: their run, a block longer.
+    text.splice(50, 1, 'Half of 50.', 'The other half of 50.')
+    expect(changed()).toEqual({ touched: [3], sizes: [15, 15, 13, 15, 14, 14, 14] })
+    // (After the last block of a run: that run.)
+    text.splice(72, 0, 'A new paragraph.')
+    expect(changed()).toEqual({ touched: [4], sizes: [15, 15, 13, 15, 15, 14, 14] })
+    expect(runs[4]!.blocks.at(-1)!.html).toContain('A new paragraph.')
+    // A paragraph taken away: its run, a block shorter.
+    text.splice(80, 1)
+    expect(changed()).toEqual({ touched: [5], sizes: [15, 15, 13, 15, 15, 13, 14] })
+    // A paragraph added at the top: the first run, which isn't full.
+    text.unshift('A first paragraph.')
+    expect(changed()).toEqual({ touched: [0], sizes: [16, 15, 13, 15, 15, 13, 14] })
+    expect(runs.map((run) => run.key)).toEqual(keys)
+    // And to a full run, which grows: a run is cut only past twice CHUNK.
+    text.splice(5, 0, 'Grown.')
+    expect(changed()).toEqual({ touched: [0], sizes: [17, 15, 13, 15, 15, 13, 14] })
+    // Every block made again (the reader can see other things now, say): the same runs, made again.
+    text.forEach((paragraph, i) => (text[i] = `${paragraph} Again.`))
+    expect(changed()).toEqual({ touched: [0, 1, 2, 3, 4, 5, 6], sizes: [17, 15, 13, 15, 15, 13, 14] })
+    expect(runs.map((run) => run.key)).toEqual(keys)
+
+    // A run grown past twice CHUNK is cut into runs of as near CHUNK as can be; it keeps its key.
+    text.splice(33, 0, ...paragraphs(20).map((paragraph) => `New ${paragraph}`))
+    expect(changed()).toEqual({ touched: [2, 3, 4], sizes: [17, 15, 11, 11, 11, 15, 15, 13, 14] })
+    expect(runs.map((run) => run.key)).toEqual([...keys.slice(0, 3), runs[3]!.key, runs[4]!.key, ...keys.slice(3)])
+    expect(keys).not.toContain(runs[3]!.key)
+    expect(keys).not.toContain(runs[4]!.key)
+    // Runs side by side with CHUNK blocks or fewer between them are joined, under the longer's key.
+    text.splice(95, 11)
+    expect(changed()).toEqual({ touched: [7], sizes: [17, 15, 11, 11, 11, 15, 15, 16] })
+    expect(runs.at(-1)!.key).toBe(keys.at(-1))
+    // Paragraphs moved from the top to the end, after a full run: a run of their own there, under a
+    // new key. (The run before them changes too: the text's last block, before, is made again with
+    // the blank line after it now.)
+    text.push(...text.splice(0, 3))
+    expect(changed()).toEqual({ touched: [0, 7, 8], sizes: [14, 15, 11, 11, 11, 15, 15, 16, 3] })
+    expect(new Set(runs.map((run) => run.key)).size).toBe(9)
+    expect(runs.flatMap((run) => run.blocks)).toEqual(renderer.render(text.join('\n\n'), reader))
   })
 })

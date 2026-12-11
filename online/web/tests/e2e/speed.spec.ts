@@ -794,7 +794,8 @@ test('a page of 256 KB edits without dropped frames, and someone reading it sees
       ([typed, where]) =>
         new Promise<void>((done) => {
           const look = () => {
-            if (document.querySelector(`main .md > :${where}-child`)?.textContent?.includes(typed)) done()
+            const block = document.querySelector(`main .md > :${where}-child > :${where}-child`)
+            if (block?.textContent?.includes(typed)) done()
             else requestAnimationFrame(look)
           }
           look()

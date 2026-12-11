@@ -165,6 +165,113 @@ export interface Block {
   html: string
 }
 
+/** A run of a page's blocks, shown in an element of its own that the browser skips while it is out
+ * of sight (`content-visibility`): on a long page, where a key changes one block, the browser then
+ * lays out and paints only the runs in sight and the one that changed, not the whole text. */
+export interface Chunk {
+  /** Stays while the run does, as its blocks change, come and go. */
+  key: number
+  blocks: readonly Block[]
+}
+
+/** How many blocks a run has, about. A run of more than twice as many is cut into runs of as near
+ * CHUNK as can be, and two runs side by side with CHUNK blocks or fewer between them are joined. */
+export const CHUNK = 16
+
+/** A run being made: its key, and its blocks so far. */
+type Run = { key: number; blocks: Block[] }
+
+/** A page's blocks in runs (see `Chunk`) that stay as the text changes, so that a change touches
+ * only the runs where it is: a block keeps its run, a block made again (its text changed) takes the
+ * run of the block it replaced, and a block added that of the block before it. A run whose blocks
+ * all stay is given back as it was, so the page leaves it be. */
+export class Chunker {
+  #runs: readonly Chunk[] = []
+  #keys = 0
+
+  chunk(blocks: readonly Block[]): Chunk[] {
+    // The blocks before: each one's run and place.
+    const was = new Map<string, { run: number; at: number }>()
+    const order: string[] = []
+    for (const run of this.#runs) {
+      for (const { key } of run.blocks) {
+        was.set(key, { run: run.key, at: order.length })
+        order.push(key)
+      }
+    }
+    const staying = new Set(blocks.map(({ key }) => key))
+    // Each block to its run. A run's blocks stay side by side: one that comes again after another
+    // run (its text moved there) goes on under a new key.
+    const runs: Run[] = []
+    const used = new Set<number>()
+    let at = -1 // the place, before, of the last block that stayed or was replaced
+    for (const block of blocks) {
+      let key: number | undefined
+      const kept = was.get(block.key)
+      if (kept !== undefined) {
+        key = kept.run
+        at = kept.at
+      } else {
+        const replaced = order[at + 1]
+        if (replaced !== undefined && !staying.has(replaced)) {
+          key = was.get(replaced)!.run
+          at += 1
+        }
+      }
+      const last = runs.at(-1)
+      key ??= last?.key
+      if (last !== undefined && key === last.key) {
+        last.blocks.push(block)
+      } else {
+        if (key === undefined || used.has(key)) key = this.#keys++
+        used.add(key)
+        runs.push({ key, blocks: [block] })
+      }
+    }
+    const before = new Map(this.#runs.map((run) => [run.key, run]))
+    this.#runs = joined(runs.flatMap((run) => this.#cut(run))).map((run) => {
+      const old = before.get(run.key)
+      const same =
+        old !== undefined &&
+        old.blocks.length === run.blocks.length &&
+        old.blocks.every((block, i) => block.key === run.blocks[i]!.key)
+      return same ? old : run
+    })
+    return [...this.#runs]
+  }
+
+  /** `run` as it is, or, past twice CHUNK blocks, cut into runs of as near CHUNK as can be (the
+   * longer first), the first keeping its key. */
+  #cut(run: Run): Run[] {
+    const length = run.blocks.length
+    if (length <= 2 * CHUNK) return [run]
+    const n = Math.ceil(length / CHUNK)
+    const runs: Run[] = []
+    for (let i = 0, from = 0; i < n; i++) {
+      const to = from + Math.floor(length / n) + (i < length % n ? 1 : 0)
+      runs.push({ key: i === 0 ? run.key : this.#keys++, blocks: run.blocks.slice(from, to) })
+      from = to
+    }
+    return runs
+  }
+}
+
+/** `runs`, each joined to the one before it where the two have CHUNK blocks or fewer, under the key
+ * of the longer, whose blocks then stay where they are on the page. */
+function joined(runs: Run[]): Run[] {
+  const all: Run[] = []
+  for (const run of runs) {
+    const last = all.at(-1)
+    if (last === undefined || last.blocks.length + run.blocks.length > CHUNK) {
+      all.push(run)
+    } else {
+      if (run.blocks.length > last.blocks.length) last.key = run.key
+      last.blocks.push(...run.blocks)
+    }
+  }
+  return all
+}
+
 /** What a block is rendered by: the reader, and the link references the whole text defines. */
 interface Context {
   reader: Reader
@@ -558,3 +665,12 @@ md.core.ruler.push('directions', (state) => {
     }
   }
 })
+
+// --- Tables: each in a box of its own that scrolls it when it is wider than the text (where a
+// page's runs show nothing past their edges), from the table's start: an Arabic one's right. ---
+
+md.renderer.rules.table_open = (tokens, i, options, _env, self) => {
+  const dir = tokens[i]!.attrGet('dir')
+  return `<div class="table-wrap"${dir === null ? '' : ` dir="${dir}"`}>\n${self.renderToken(tokens, i, options)}`
+}
+md.renderer.rules.table_close = (tokens, i, options, _env, self) => `${self.renderToken(tokens, i, options)}</div>\n`

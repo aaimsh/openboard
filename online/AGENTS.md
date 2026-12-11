@@ -178,9 +178,11 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   plain-http server); `markdown.ts` notes, messages and pages as HTML
   (markdown-it with HTML off: each block's direction from its first letter, checklists, links that
   open outside, work item ids that open their sheet, mentions as chips: people by their names now,
-  work items and pages the reader can see, "Hidden work item" or "Hidden page" for the others; a
-  page's text a block at a time, so a key makes only its block's HTML again), loaded the first time
-  notes, a channel or a page show, by `notes.svelte.ts`, the channel page and the page;
+  work items and pages the reader can see, "Hidden work item" or "Hidden page" for the others,
+  tables in a box that scrolls them when wide; a page's text a block at a time, so a key makes only
+  its block's HTML again, in runs that stay as the text changes (`Chunker`), each an element the
+  browser skips while it is out of sight), loaded the first time notes, a channel or a page show,
+  by `notes.svelte.ts`, the channel page and the page;
   `reader.ts` what the person can see, for Markdown; `icons.ts` the icons, for `parts/Icon.svelte`
   (which also draws a path of a screen's own, so an icon only a lazy screen uses loads with it)
   and HTML made in code; `lazy.svelte.ts` a screen's code loaded when first opened, tried again
@@ -237,7 +239,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   its title (a field while editing) and how its text stands, Edit and View, History, Move and
   Archive or Restore (the Page menu's, with their keys), who is editing it
   (their text shows as they type it) or why it can only be read, the editor beside the text
-  formatted, with what `@` offers by the caret, and where it is mentioned; a page opens to edit for
+  formatted (in runs of blocks), with what `@` offers by the caret, and where it is mentioned; a
+  page opens to edit for
   people who can edit it; loaded the first time a page opens) with
   a project's tabs in `screens/shell/project/` (the board: `Board.svelte` its filters, Kanban's
   lanes (`Lane.svelte`) or the List (`List.svelte`, a section per lane in `ListSection.svelte`),
@@ -297,10 +300,12 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   channel's members and Edit channel; `chat-find.spec.ts` Cmd-K's channels, people and messages, a
   work item's "Mentioned in", and `@` in its notes; `docs.spec.ts` the sidebar's Docs and a
   project's Docs tab, a page's header, someone else's text as they type it with who they are and
-  for how long, where a page is mentioned, and who can see which page; `docs-edit.spec.ts` editing
-  a page: typing seen by others and saved after a pause, one editor at a time, View and Edit, the
-  title, `@` by the caret, Arabic lines, Undo, a lease running out, crossed saves, text that can't
-  be saved, offline, and signing out or closing the tab right after typing; `docs-manage.spec.ts`
+  for how long, where a page is mentioned, who can see which page, and a page's text in runs
+  (spaced as one text, nothing cut off at their edges, a wide table scrolling);
+  `docs-edit.spec.ts` editing a page: typing seen by others and saved after a pause, one editor at
+  a time, View and Edit, the title, `@` by the caret, Arabic lines, Undo, a lease running out,
+  crossed saves, text that can't be saved, offline, and signing out or closing the tab right after
+  typing; `docs-manage.spec.ts`
   keeping pages in order: New page, History and Restore, Move, Archive and Restore, the Page menu's
   keys, and pages in Cmd-K and after `@` in the composer and notes; `docs-exit.spec.ts` M5's exit
   check in two browsers (what one types shows in the other's page within 2 s, one editor at a
@@ -367,8 +372,10 @@ and leaves it behind; `scripts/pg-dev.sh clean` drops them.
   10,000 messages scrolls at the display's frame rate, and a page of 256 KB edits at it, for the
   person typing and someone reading (`web/tests/e2e/speed.spec.ts`). On long lists, work only on
   what is in sight or what changed: the browser skips cards out of sight (`content-visibility`), a
-  long lane (or a List section) draws in batches, a channel draws only the messages in sight (virtua), a change touches
-  only the cards it changes, and a page's text is drawn a block at a time.
+  long lane (or a List section) draws in batches, a channel draws only the messages in sight
+  (virtua), a change touches only the cards it changes, and a page's text is drawn a block at a
+  time, in runs of blocks the browser skips out of sight (a run reaches .5em past the text, as it
+  shows nothing past its edges, and a table scrolls in a box of its own).
 - No inline scripts and nothing from other sites: the Content-Security-Policy allows only the
   server's own files. Browsers sign in with an HttpOnly cookie, so the page never holds a token.
 - Pages and API answers come from the same address; the server refuses changes and live

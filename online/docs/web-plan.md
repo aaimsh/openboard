@@ -208,6 +208,24 @@ a project's look and icon).
 | 5.5 | Pinned by project, a pin dragged among its project's pins, Unpin; Manage Projects: the workspace's order by dragging, archive and restore, delete (asked first); Import for the owner and admins: an export file, Merge or Replace All (asked twice), new projects open or private, the summary, and every browser of the workspace reloads | browser tests in two browsers, and planted faults they must catch |
 | 5.6 | Arabic on the new screens; the speed targets and the first load's budget still met; screenshots; the W5 report | browser tests and the hand run |
 
+### W6 steps
+
+M7 on the web: the app's part of M7 (API Tokens on Account and the token dialog; signing out saves
+first) made for browsers, and the shipping around it (installing the page as an app, `try.sh`,
+the self-hosting guide, releases without the desktop packages). The server's tokens, `ob` and its
+MCP server, Docker Compose and backups are M7's and don't change. First, the room the W5 report
+asked for: typing on a page of 256 KB missed a frame now and then on this machine, in W4's build
+too.
+
+| Step | What | Checked by |
+|---|---|---|
+| 6.1 | A long page's formatted text in runs of about 16 blocks that the browser skips out of sight (`content-visibility`; each block alone was slower), runs that stay as the text changes so a key touches one, with the same spacing around quotes and lists, and nothing clipped (Arabic marks included; a wide table scrolls in a box of its own) | the long page's speed test, passing run after run; unit tests of the runs; browser tests of the spacing, the marks and the table; planted faults |
+| 6.2 | API tokens in the client state (the person's tokens, made and revoked, shown at once and settled) and Account > API Tokens: New API Token… (name, Read and change or Read only, when it expires), the secret shown once with Copy and the `ob login <this server>` line, where to get `ob`, and Revoke asked first; the Account menu, keys and Cmd-K | M7's rules as unit tests; browser tests (a token made in the page works through the API until revoked); planted faults |
+| 6.3 | Signing out saves first: "Saving…" while changes are on their way (at most 10 s), and "Sign out anyway?" when they can't reach the server or a dialog holds words that weren't saved, with Stay; closing the tab asks then too | unit tests for the rules; browser tests offline and with a slow server; planted faults |
+| 6.4 | Installing the page as an app: a web app manifest, the prototype's mark as its icons, the page's theme color | browser tests of the manifest and icons; Chromium's install check |
+| 6.5 | `try.sh` and the demo for W5's screens; the self-hosting guide for the web app; the release workflow (the server image and `ob` for Mac, Windows and Linux) | `scripts/compose-check.sh`; actionlint; the workflow can't run while Actions is off |
+| 6.6 | Arabic on the new screens; the speed targets and the first load's budget; screenshots; the W6 report | browser tests and the hand run |
+
 ## Risks
 
 - The screens are rebuilt from M2 to M7. The server, the rules and their tests don't change, so
