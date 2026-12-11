@@ -117,13 +117,17 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   (`api.ts` requests, `session.ts` the live session: the snapshot, the WebSocket, resuming, retries,
   changes sent in order, a page's text sent live as it is typed and saved after a pause (time passes
   ten times a second while a page is being edited; a save goes so it outlives the tab), and
-  `settled`, which signing out waits for; `route.ts` the addresses, `/w/<workspace>/…` and the
-  links' `/join#TOKEN`, and `router.svelte.ts` following them without loading the page again
-  (`closeItem` closes a work item's sheet: Back when the app opened it, else the address without
-  it); `view.ts` a workspace's screens and their addresses, and `?item=WEB-12`, the work item open
+  `saveAllNow`, which signing out and closing the tab call first; `route.ts` the addresses,
+  `/w/<workspace>/…` and the links' `/join#TOKEN`, and `router.svelte.ts` following them without
+  loading the page again (`closeItem` closes a work item's sheet: Back when the app opened it, else
+  the address without it); `view.ts` a workspace's screens and their addresses, and `?item=WEB-12`,
+  the work item open
   over any of them (a project's key that changed while the page is open still finds it, and the
   address follows the new key); `auth.ts` what the sign-in screens ask the server; `shell.ts` the
-  shell's words (and the dialogs that keep the person from signing out), `toasts.ts` the toasts;
+  shell's words (and the dialogs that keep the person from signing out), `leaving.ts` signing out
+  as M7 did: "Saving…" while the last changes are on their way, then whether to sign out anyway
+  once they can't arrive (a change refused, no answer in 10 s), and offline waiting for the
+  connection, since only the server ends a browser's sign-in; `toasts.ts` the toasts;
   `settings.ts`
   this browser's settings (Settings and the board's Display menu), kept in its storage: a value
   that is missing or not understood takes its default, and another tab's changes are read again;
@@ -262,8 +266,9 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   couldn't be saved, to copy, `NewProject.svelte`,
   `ConfirmDelete.svelte` the question before deleting a label or module that work items use,
   `Palette.svelte` Cmd-K, `Invite.svelte` inviting people, `LinkReady.svelte` a new invite or reset
-  link, shown once, with Copy; chat's dialogs, a chunk of their own (`chat-dialogs.ts`) loaded the
-  first time one opens: `NewChannel.svelte`, `NewDm.svelte` whom to message,
+  link, shown once, with Copy, `Leaving.svelte` signing out while changes are on their way (with
+  the page's own code: it shows offline); chat's dialogs, a chunk of their own (`chat-dialogs.ts`)
+  loaded the first time one opens: `NewChannel.svelte`, `NewDm.svelte` whom to message,
   `ChannelMembers.svelte` a private channel's members, `EditChannel.svelte` a channel's name and
   topic; a page's dialogs, also a chunk of their own (`page-dialogs.ts`): `PageHistory.svelte` its
   versions, newest first, with Restore, `MovePage.svelte` where it goes; a project's, too

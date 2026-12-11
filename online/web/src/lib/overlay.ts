@@ -77,3 +77,6 @@ export type Overlay =
   | { kind: 'new-token' }
   | { kind: 'token-made'; made: MadeApiToken }
   | { kind: 'revoke-token'; token: ApiTokenRecord }
+  /** Signing out while the last changes are on their way: "Saving…", then, if they can't arrive,
+   * whether to sign out anyway (the shell keeps where that stands, `leaving.ts`). */
+  | { kind: 'leaving' }

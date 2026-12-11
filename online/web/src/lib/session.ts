@@ -133,8 +133,6 @@ export class Session {
   #stopped = false
   #outgoing: Outgoing[] = []
   #sending = false
-  /** Waiting for every change and call queued to have its answer (`settled`). */
-  #waiting: (() => void)[] = []
   /** The channels the page shows, with how many of its parts show each. */
   readonly #followed = new Map<string, number>()
 
@@ -182,13 +180,6 @@ export class Session {
     }
     this.#tickAt = at
     this.#ticker = setTimeout(() => this.#tick(), wait)
-  }
-
-  /** Resolves once every change and call made so far has its answer (signing out waits for it). */
-  settled(): Promise<void> {
-    // Whatever is queued is being sent (`#queue`).
-    if (!this.#sending) return Promise.resolve()
-    return new Promise((resolve) => this.#waiting.push(resolve))
   }
 
   // --- Pages ---
@@ -596,6 +587,5 @@ export class Session {
       if (error?.signedOut && !this.#stopped) this.#signedOut()
     }
     this.#sending = false
-    for (const settled of this.#waiting.splice(0)) settled()
   }
 }

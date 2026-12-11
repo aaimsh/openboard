@@ -9,6 +9,15 @@
   import { newId } from '../lib/id'
   import { IS_MAC, matches, parseShortcut, Shortcuts, writing } from '../lib/keys'
   import { Lazy } from '../lib/lazy.svelte'
+  import {
+    askAt,
+    followLeaving,
+    leaveAnyway,
+    refusedWhileLeaving,
+    startLeaving,
+    type Leaving as LeavingState,
+    type Saving,
+  } from '../lib/leaving'
   import { pageTint, tintOf } from '../lib/look'
   import type { Me, WorkspaceRef } from '../lib/me'
   import type { Overlay, PageConflict as Crossed } from '../lib/overlay'
@@ -52,6 +61,7 @@
   import Sidebar from '../parts/Sidebar.svelte'
   import ConfirmDelete from './overlays/ConfirmDelete.svelte'
   import Invite from './overlays/Invite.svelte'
+  import Leaving from './overlays/Leaving.svelte'
   import LinkReady from './overlays/LinkReady.svelte'
   import NewProject from './overlays/NewProject.svelte'
   import NewTask from './overlays/NewTask.svelte'
@@ -89,9 +99,12 @@
   let conn = $state<Conn>('connecting')
   let retryAt = $state<number | null>(null)
   let session: Session | null = null
-  let leaving = false
-  /** How long signing out waits for the answers to the last changes. */
-  const SIGN_OUT_WAIT_MS = 10_000
+  // Signing out saves first (M7's, `leaving.ts`): where that stands while its dialog shows, and
+  // whether the last changes have all reached the server. `signingOut` while the server is told
+  // (it ends the live connection too, maybe before it answers: that is no news).
+  let leaving = $state.raw<LeavingState | null>(null)
+  let allSaved = $state(true)
+  let signingOut = $state(false)
   // The shell is going (signed out, another workspace): what closes with it saves nothing.
   let ending = false
   // Home's greeting and what is overdue follow the clock.
@@ -666,19 +679,24 @@
         retryAt = store.retryAt
         for (const notice of store.takeNotices()) {
           if (notice.type === 'refused') {
-            toasts.show(notice.message)
+            // While signing out waits, the question says it instead.
+            if (leaving !== null && !signingOut) leaving = refusedWhileLeaving(leaving, notice.message)
+            else toasts.show(notice.message)
             if (notice.op.type === 'CreateProject') unmade(notice.op.project.key)
             else if (notice.op.type === 'CreateChannel') unmadeChannel(notice.op.channel.id)
             else if (notice.op.type === 'CreateDoc') unmadePage(notice.op.doc.id)
           } else if (notice.type === 'notes-conflict') {
             const { task, mine, theirs, theirsVersion } = notice
             waiting = [...waiting, { kind: 'notes-conflict', task, mine, theirs, theirsVersion }]
+            stopLeaving()
           } else if (notice.type === 'doc-conflict') {
             const { doc, mine, theirs, theirsVersion, by } = notice
             waiting = [...waiting, { kind: 'page-conflict', doc, mine, theirs, theirsVersion, by }]
+            stopLeaving()
           } else if (notice.type === 'doc-unsaved') {
             const { doc, mine, why } = notice
             waiting = [...waiting, { kind: 'page-unsaved', doc, mine, why }]
+            stopLeaving()
           } else if (notice.type === 'lease-ended') {
             leaseEnded(notice.doc, notice.mine)
           } else if (notice.type === 'restored') {
@@ -686,7 +704,9 @@
           }
         }
         if (store.shown !== null) followOpeningDm(store.shown)
-        if (store.conn === 'signed-out' && !leaving) onSignedOut(true)
+        allSaved = store.allSaved
+        if (store.conn === 'signed-out' && !signingOut) onSignedOut(true)
+        else keepLeaving()
       })
       const started = new Session({ workspace: id, store })
       session = started
@@ -797,39 +817,93 @@
     }
   })
 
-  async function signOut() {
-    // The server ends the live connection too, maybe before it answers: that is no news.
-    leaving = true
-    // Typed page text is saved first, and the changes on their way get their answers: what can't
-    // be saved yet keeps the person signed in, rather than lost.
-    const current = session
-    if (current !== null) {
-      current.saveAllNow()
-      // A while at most: what the server doesn't answer then counts as not saved. A dialog showing
-      // the person words of theirs that would be lost keeps them here too.
-      await Promise.race([current.settled(), new Promise((done) => setTimeout(done, SIGN_OUT_WAIT_MS))])
-      const kept = keptByDialog(dialogs())
-      if (kept !== null || !store.allSaved) {
-        leaving = false
-        toasts.show(
-          kept ??
-            (store.conn === 'live'
-              ? "The server hasn't confirmed your last changes yet. Sign out once it has."
-              : "You're offline, so your last changes haven't reached the server. Sign out once the connection is back."),
-        )
-        return
-      }
+  /** Sign Out: what is typed in pages is saved now, and the person is signed out once every change
+   * has reached the server; "Saving…" shows meanwhile, and once they can't arrive, the question
+   * whether to sign out anyway (M7's). A dialog showing the person words of theirs that weren't
+   * saved keeps them here, saying why. */
+  function signOut() {
+    if (leaving !== null || signingOut) return
+    session?.saveAllNow()
+    const kept = keptByDialog(dialogs())
+    if (kept !== null) {
+      toasts.show(kept)
+      return
     }
+    const at = Date.now()
+    const next = followLeaving(startLeaving(at), saving(), at)
+    if (next === 'go') {
+      void goOut()
+      return
+    }
+    leaving = next
+    open({ kind: 'leaving' })
+  }
+
+  function saving(): Saving {
+    return { saved: store.allSaved, live: store.conn === 'live' }
+  }
+
+  /** Signing out follows the changes on their way, the connection and the clock. Another dialog
+   * opened in its place (a save that crossed someone else's) means the person stays. */
+  function keepLeaving() {
+    if (leaving === null || signingOut) return
+    if (overlay?.kind !== 'leaving') {
+      leaving = null
+      return
+    }
+    const next = followLeaving(leaving, saving(), Date.now())
+    if (next === 'go') void goOut()
+    else leaving = next
+  }
+
+  // "Saving…" turns into the question after a while without news from the server.
+  $effect(() => {
+    const at = leaving === null ? null : askAt(leaving)
+    if (at === null) return
+    const asking = setTimeout(() => untrack(keepLeaving), Math.max(0, at - Date.now()))
+    return () => clearTimeout(asking)
+  })
+
+  /** Sign Out Anyway: what is on its way is given up; offline, signing out still waits for the
+   * connection. */
+  function goAnyway() {
+    if (leaving === null || signingOut) return
+    leaving = leaveAnyway(leaving)
+    keepLeaving()
+  }
+
+  /** Cancel or Stay: still signed in, nothing lost. */
+  function stayIn() {
+    leaving = null
+    if (overlay?.kind === 'leaving') close()
+  }
+
+  /** A dialog that shows the person their own words came while signing out waited: they stay, to
+   * settle it first, and are told why. */
+  function stopLeaving() {
+    if (leaving === null || signingOut) return
+    const kept = keptByDialog(waiting.map((o) => o.kind))
+    stayIn()
+    if (kept !== null) toasts.show(kept)
+  }
+
+  /** Signs out now: the server ends the sign-in (a cookie the page can't touch). If it can't be
+   * reached, signing out waits for the connection, which the session tries again. */
+  async function goOut() {
+    signingOut = true
     try {
       await api('POST', '/auth/logout')
     } catch (e) {
-      // Not signed out while the server can't be told: the browser keeps the sign-in.
       if (e instanceof ApiError && e.status === 0) {
-        leaving = false
-        toasts.show(e.message)
+        signingOut = false
+        leaving ??= startLeaving(Date.now())
+        if (overlay?.kind !== 'leaving') open({ kind: 'leaving' })
+        session?.networkLost()
+        keepLeaving()
         return
       }
     }
+    leaving = null
     session?.stop()
     onSignedOut(false)
   }
@@ -931,8 +1005,11 @@
   bind:this={importInput}
   onchange={(e) => void importPicked(e.currentTarget)}
 />
-{#if snap === null}
-  <!-- Nothing opens over the page before it has loaded. -->
+{#if overlay?.kind === 'leaving' && leaving !== null}
+  <!-- Signing out, before the page has loaded too. -->
+  <Leaving {leaving} saved={allSaved} going={signingOut} onanyway={goAnyway} onclose={stayIn} />
+{:else if snap === null}
+  <!-- Nothing else opens over the page before it has loaded. -->
 {:else if overlay?.kind === 'new-task'}
   {#if snap.projects[overlay.project] !== undefined}
     <NewTask

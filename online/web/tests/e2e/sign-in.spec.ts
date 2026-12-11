@@ -189,7 +189,7 @@ test('closing the tab asks first while a change is on its way to the server, and
   expect(problems).toEqual([])
 })
 
-test('signing out waits for the server to take the last change, and stays signed in when it doesn’t in time', async ({
+test('signing out shows “Saving…” until the server has the last change, and asks once it can’t have it', async ({
   browser,
   playwright,
   baseURL,
@@ -201,12 +201,15 @@ test('signing out waits for the server to take the last change, and stays signed
   const p = await project(o, 'Staying checks', 'STCK')
   const item = await task(o, p, { title: 'Wait for me', lane_id: (await lanes(o, p)).todo })
   const page = await signedIn(browser, sia.email)
-  const problems = await watch(page)
+  // The change let go after Sign Out Anyway reaches a server that has ended the sign-in (401); the
+  // server's refusal is the test's (403).
+  const problems = await watch(page, [401, 403])
   const changes = await held(page, item.id)
   const signOut = page.getByRole('button', { name: 'Sign out', exact: true })
-  const notYet = "The server hasn't confirmed your last changes yet. Sign out once it has."
-  const toast = page.locator('#toasts').getByRole('button', { name: notYet })
   const signInHeading = page.getByRole('heading', { name: 'Sign in' })
+  const saving = page.getByRole('dialog', { name: 'Saving…' })
+  const asked = page.getByRole('dialog', { name: 'Sign out anyway?' })
+  const priority = async () => (await call<TaskRecord>(o, 'GET', `/tasks/${item.id}`)).priority
 
   // Signing out goes on once the server has answered.
   changes.hold()
@@ -214,14 +217,17 @@ test('signing out waits for the server to take the last change, and stays signed
   await pickPriority(page, 'High')
   await page.keyboard.press('Escape')
   await signOut.click()
+  await expect(saving).toHaveText(
+    /Your last changes are on their way to the server\. You are signed out once they arrive\.\s*Cancel\s*$/,
+  )
   await page.waitForTimeout(1000)
-  await expect(signOut).toBeVisible()
   await expect(signInHeading).toHaveCount(0)
   changes.letGo()
   await expect(signInHeading).toBeVisible()
-  expect((await call<TaskRecord>(o, 'GET', `/tasks/${item.id}`)).priority).toBe('high')
+  expect(await priority()).toBe('high')
 
-  // An answer that doesn't come keeps the person signed in after a while, and says why.
+  // Cancel stays; ten seconds without an answer, and it asks. Sign Out Anyway signs out, and the
+  // change is lost.
   await signIn(page, sia.email)
   await expect(greeting(page)).toBeVisible()
   changes.hold()
@@ -229,20 +235,119 @@ test('signing out waits for the server to take the last change, and stays signed
   await pickPriority(page, 'Low')
   await page.keyboard.press('Escape')
   await signOut.click()
-  await page.waitForTimeout(1000)
-  await expect(toast).toHaveCount(0)
-  await expect(toast).toBeVisible({ timeout: 15_000 })
-  await expect(signInHeading).toHaveCount(0)
-  await expect(connection(page)).toContainText('Connected')
-  changes.letGo()
-  await expect.poll(async () => (await call<TaskRecord>(o, 'GET', `/tasks/${item.id}`)).priority).toBe('low')
-  // Still signed in as before: a session ended elsewhere sends the page back to sign-in, saying so.
-  const cookie = (await page.context().cookies()).find((c) => c.name === 'ob_session')!
-  const out = await request.post('/api/v1/auth/logout', { headers: { cookie: `ob_session=${cookie.value}` } })
-  expect(out.status()).toBe(204)
-  await expect(signInHeading).toBeVisible({ timeout: 15_000 })
-  await expect(page.getByRole('status')).toHaveText(
-    'You were signed out: your session ended or your account was deactivated. Sign in again to continue.',
+  await saving.getByRole('button', { name: 'Cancel' }).click()
+  await expect(saving).toHaveCount(0)
+  await expect(signOut, 'the keyboard back where it was').toBeFocused()
+  await signOut.click()
+  await expect(saving).toBeVisible()
+  await page.waitForTimeout(8000)
+  await expect(asked).toHaveCount(0)
+  await expect(asked).toBeVisible({ timeout: 5000 })
+  await expect(asked).toContainText(
+    "The server hasn't confirmed your last changes in 10 seconds. Sign out now, and they may be lost.",
   )
+  await expect(asked.locator('.sf button'), 'along the bottom').toHaveText(['Stay', 'Sign Out Anyway'])
+  await expect(connection(page)).toContainText('Connected')
+  await asked.getByRole('button', { name: 'Sign Out Anyway' }).click()
+  await expect(signInHeading).toBeVisible()
+  const late = page.waitForResponse(
+    (r) => r.url().endsWith(`/api/v1/tasks/${item.id}`) && r.request().method() === 'PATCH',
+  )
+  changes.letGo()
+  expect((await late).status(), 'it came after the sign-in had ended').toBe(401)
+  expect(await priority(), 'lost, as it said').toBe('high')
+
+  // A change the server refuses meanwhile: the question says so, and Stay stays.
+  await signIn(page, sia.email)
+  await expect(greeting(page)).toBeVisible()
+  await page.unroute(`**/api/v1/tasks/${item.id}`)
+  let refuse = () => {}
+  const refusing = new Promise<void>((go) => (refuse = go))
+  await page.route(`**/api/v1/tasks/${item.id}`, async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue()
+    await refusing
+    await route.fulfill({
+      status: 403,
+      json: { error: { code: 'forbidden', message: 'You can view this project but not change it.' } },
+    })
+  })
+  await page.goto('/w/acme/p/STCK?item=STCK-1')
+  await pickPriority(page, 'Urgent')
+  await page.keyboard.press('Escape')
+  await signOut.click()
+  await expect(saving).toBeVisible()
+  refuse()
+  await expect(asked).toContainText("A change wasn't saved: You can view this project but not change it.")
+  await expect(page.locator('#toasts'), 'said once, in the question').not.toContainText('You can view this project')
+  await asked.getByRole('button', { name: 'Stay' }).click()
+  await expect(asked).toHaveCount(0)
+  await expect(signOut).toBeFocused()
+  await expect(signInHeading).toHaveCount(0)
+  expect(await priority()).toBe('high')
+  // Nothing on its way now: signing out goes at once.
+  await signOut.click()
+  await expect(signInHeading).toBeVisible()
+  await expect(saving).toHaveCount(0)
+
+  // Offline, signing out waits for the connection: only the server can end the sign-in.
+  await page.unroute(`**/api/v1/tasks/${item.id}`)
+  await signIn(page, sia.email)
+  await expect(connection(page)).toContainText('Connected')
+  const cookie = (await page.context().cookies()).find((c) => c.name === 'ob_session')!
+  await page.context().setOffline(true)
+  await expect(connection(page)).not.toContainText('Connected')
+  const waiting = page.getByRole('dialog', { name: 'Waiting for the connection' })
+  await signOut.click()
+  await expect(waiting).toHaveText(
+    /You're offline, and signing out needs the server\. You are signed out once the connection is back\.\s*Cancel\s*$/,
+  )
+  await waiting.getByRole('button', { name: 'Cancel' }).click()
+  await expect(waiting).toHaveCount(0)
+  await signOut.click()
+  await expect(waiting).toBeVisible()
+  await page.context().setOffline(false)
+  await expect(signInHeading).toBeVisible({ timeout: 15_000 })
+  // Signed out for good: the server ended the sign-in.
+  const me = await request.get('/api/v1/me', { headers: { cookie: `ob_session=${cookie.value}` } })
+  expect(me.status()).toBe(401)
+
+  // The server can't be told this moment: signing out waits for the connection, then goes.
+  await signIn(page, sia.email)
+  await expect(connection(page)).toContainText('Connected')
+  let logouts = 0
+  await page.route('**/api/v1/auth/logout', (route) =>
+    ++logouts === 1 ? route.abort('internetdisconnected') : route.continue(),
+  )
+  await signOut.click()
+  await expect(waiting).toBeVisible()
+  await expect(signInHeading).toBeVisible({ timeout: 15_000 })
+  expect(logouts, 'tried again once the connection was back').toBe(2)
+  await page.unroute('**/api/v1/auth/logout')
+
+  // Offline with a change on its way, it waits; once the change can't be sent, it asks, and Sign
+  // Out Anyway still waits for the connection.
+  await signIn(page, sia.email)
+  await expect(greeting(page)).toBeVisible()
+  const last = await held(page, item.id)
+  last.hold()
+  await page.goto('/w/acme/p/STCK?item=STCK-1')
+  await pickPriority(page, 'Medium')
+  await page.keyboard.press('Escape')
+  await page.context().setOffline(true)
+  await expect(connection(page)).not.toContainText('Connected')
+  await signOut.click()
+  await expect(waiting).toContainText(
+    "You're offline, so your last changes haven't reached the server, and signing out needs the server too. " +
+      'You are signed out once the connection is back and they arrive.',
+  )
+  last.letGo()
+  await expect(asked).toContainText("A change wasn't saved: The server could not be reached; the change was not saved.")
+  await asked.getByRole('button', { name: 'Sign Out Anyway' }).click()
+  await expect(waiting).toHaveText(
+    /You're offline, and signing out needs the server\. You are signed out once the connection is back\.\s*Cancel\s*$/,
+  )
+  await page.context().setOffline(false)
+  await expect(signInHeading).toBeVisible({ timeout: 15_000 })
+  expect(await priority(), 'it never reached the server').toBe('high')
   expect(problems).toEqual([])
 })

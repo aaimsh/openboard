@@ -489,6 +489,7 @@ test('signing out or closing the tab right after typing saves what was typed fir
   const tess = await join(o, playwright, baseURL!, { name: 'Tess Tabclose', email: 'tess.tabclose@example.com' })
   const parting = await made(o, { title: 'Parting words', content: 'Parting.' })
   const closing = await made(o, { title: 'Closing words', content: 'Closing.' })
+  const away = await made(o, { title: 'Away words', content: 'Away.' })
 
   // Signing out: the text is saved, then the person is signed out.
   const first = await opened(browser, tess.email)
@@ -514,4 +515,25 @@ test('signing out or closing the tab right after typing saves what was typed fir
   await expect.poll(() => asked).toEqual(['beforeunload'])
   await expect.poll(async () => (await stored(o, closing.id)).content).toBe('Closing. Later.')
   expect(second.problems).toEqual([])
+
+  // Offline: signing out waits for the connection; once back, the text is saved, then the person is
+  // signed out.
+  const third = await opened(browser, tess.email)
+  await third.page.goto(`/w/acme/d/${away.id}`)
+  const saves = await heldSaves(third.page, away.id)
+  saves.hold()
+  await toEnd(third.page)
+  await third.page.keyboard.type(' Offline.')
+  await expect.poll(saves.seen).toBe(1)
+  // The save on its way when the connection goes doesn't arrive: the text waits for it.
+  await third.page.context().setOffline(true)
+  saves.letGo()
+  await third.page.getByRole('button', { name: 'Sign out', exact: true }).click()
+  const waiting = third.page.getByRole('dialog', { name: 'Waiting for the connection' })
+  await expect(waiting).toContainText("You're offline, so your last changes haven't reached the server")
+  expect((await stored(o, away.id)).content).toBe('Away.')
+  await third.page.context().setOffline(false)
+  await expect(third.page.getByRole('heading', { name: 'Sign in' })).toBeVisible({ timeout: 15_000 })
+  expect((await stored(o, away.id)).content).toBe('Away. Offline.')
+  expect(third.problems).toEqual([])
 })

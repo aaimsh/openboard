@@ -977,17 +977,14 @@ describe('pages in the live session', () => {
   it('says when everything is saved, after the answers to what is on its way', async () => {
     const save = later<Answer<unknown>>()
     const h = await live(MEMBER, { [SAVE]: () => save.promise }, docsWorld)
-    await h.session.settled()
+    expect(h.store.allSaved).toBe(true)
     h.session.startEditing(DOC)
     h.session.typeDoc(DOC, 'words')
     h.session.saveAllNow()
-    let settled = false
-    void h.session.settled().then(() => (settled = true))
     await h.settle()
-    expect([saves(h), settled]).toEqual([1, false])
+    expect([saves(h), h.store.allSaved], 'sent at once, not after the pause').toEqual([1, false])
     save.give({ data: {}, seq: 11 })
     await h.settle()
-    expect(settled).toBe(true)
     expect(h.store.allSaved).toBe(true)
   })
 
