@@ -599,3 +599,183 @@ test('a channel of 10,000 messages keeps the display’s frame rate, scrolled th
   }
   expect(problems).toEqual([])
 })
+
+/** A long page of at most `bytes` of UTF-8, as a big handbook has it: sections with a heading,
+ * paragraphs, lists, a checklist, quotes, tables and code, some in Arabic. */
+function longPage(bytes: number): string {
+  const size = (s: string) => new TextEncoder().encode(s).length
+  const sections: string[] = []
+  let total = 0
+  for (let n = 1; ; n++) {
+    const thing = THINGS[n % THINGS.length]!
+    const section = [
+      `## ${n}. ${VERBS[n % VERBS.length]} ${thing}`,
+      `Why ${thing} matter: people meet them every day, so **small** changes add up. See WEB-${n} and ` +
+        `https://example.com/notes/${n} for the _long_ story, and \`ob sync --since ${n}\` for the data.`,
+      n % 3 === 0
+        ? `${ARABIC[n % ARABIC.length]}: هذه الفقرة رقم ${n} تشرح ما تغيّر ولماذا، ومن يراجعه قبل الإصدار.`
+        : `What changed in step ${n}: the old way is gone, and the new one is written down below.`,
+      `- Ask who uses ${thing}\n- Write down what they need\n- Check it with WEB-${n + 1}`,
+      `- [x] Draft ${n}\n- [ ] Review ${n}`,
+      n % 4 === 0 ? `| Step | Owner |\n|---|---|\n| ${n} | Maya |\n| ${n + 1} | Omar |` : `> Keep it short.`,
+      n % 5 === 0 ? '```\nconst step = ' + n + '\nship(step)\n```' : '',
+    ]
+      .filter((part) => part !== '')
+      .join('\n\n')
+    if (total + size(section) + 2 > bytes) break
+    sections.push(section)
+    total += size(section) + 2
+  }
+  return sections.join('\n\n')
+}
+
+/** Starts noting the frames a page draws, and the tasks on its main thread longer than 50 ms. */
+async function frames(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as { frameTimes: number[]; longTasks: number[]; noting: () => void }
+    w.frameTimes = []
+    w.longTasks = []
+    let on = true
+    const observer = new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) w.longTasks.push(e.duration)
+    })
+    observer.observe({ type: 'longtask' })
+    const tick = (t: number) => {
+      w.frameTimes.push(t)
+      if (on) requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+    w.noting = () => {
+      on = false
+      observer.disconnect()
+    }
+  })
+  return async () => {
+    const { frameTimes, longTasks } = await page.evaluate(() => {
+      const w = window as unknown as { frameTimes: number[]; longTasks: number[]; noting: () => void }
+      w.noting()
+      return { frameTimes: w.frameTimes, longTasks: w.longTasks }
+    })
+    const gaps = frameTimes.slice(1).map((t, i) => t - frameTimes[i]!)
+    const interval = [...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 2)]!
+    return { gaps, interval, late: gaps.filter((g) => g > interval * 1.5), longTasks }
+  }
+}
+
+type Frames = Awaited<ReturnType<Awaited<ReturnType<typeof frames>>>>
+
+function framesSaid({ gaps, interval, late, longTasks }: Frames): string {
+  return (
+    `${gaps.length} frames, ${interval.toFixed(1)} ms apart, ${late.length} late` +
+    (late.length > 0 ? ` (${late.map((g) => g.toFixed(1)).join(', ')} ms)` : '') +
+    (longTasks.length > 0 ? `, tasks over 50 ms: ${longTasks.map((d) => d.toFixed(0)).join(', ')} ms` : '')
+  )
+}
+
+test('a page of 256 KB edits without dropped frames, and someone reading it sees the text as it is typed', async ({
+  browser,
+  playwright,
+  baseURL,
+}, info) => {
+  test.slow()
+  const o = await owner(playwright, baseURL!)
+  const reader = await join(o, playwright, baseURL!, { name: 'Lena Longread', email: 'lena.longread@example.com' })
+  const content = longPage(250_000)
+  const doc = await call<{ id: string }>(o, 'POST', `/workspaces/${o.ws}/docs`, { title: 'Long handbook', content })
+  note(info, `The page: ${new TextEncoder().encode(content).length} bytes, ${content.split('\n').length} lines`)
+
+  const { page, problems } = await live(browser)
+  // Timed in the page, from its address on, by looking for the editor and the text each frame (a
+  // locator would read the whole page, and hold it up).
+  await page.goto(`/w/acme/d/${doc.id}`)
+  const shown = await page.evaluate(
+    () =>
+      new Promise<number>((done) => {
+        const look = () => {
+          if (document.querySelector('main .cm-content') === null || document.querySelector('main .md h2') === null) {
+            requestAnimationFrame(look)
+          } else requestAnimationFrame(() => done(performance.now()))
+        }
+        look()
+      }),
+  )
+  note(info, `Opening it to edit, until the editor and the text are on screen: ${shown.toFixed(0)} ms`)
+  const editor = page.getByRole('textbox', { name: 'Page text' })
+  await expect(editor).toBeVisible()
+  const other = await (await browser.newContext()).newPage()
+  const otherProblems = await watch(other)
+  await other.goto('/')
+  await signIn(other, reader.email)
+  await other.goto(`/w/acme/d/${doc.id}`)
+  await expect(connection(other)).toContainText('Connected')
+  await expect(other.getByRole('textbox', { name: 'Page text' })).toBeVisible()
+
+  /** Types `keys` at the caret one a frame, as fast as anyone types and faster, noting the frames
+   * the page drew meanwhile, and those the reader's drew until it showed them in the `where` block
+   * of the text. (Only there: reading the whole text of the page would hold it up longer than any
+   * frame.) */
+  const typeAlong = async (keys: string, where: 'first' | 'last') => {
+    const mine = await frames(page)
+    const theirs = await frames(other)
+    for (const key of keys) {
+      await page.keyboard.type(key)
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(done)))
+    }
+    await other.evaluate(
+      ([typed, where]) =>
+        new Promise<void>((done) => {
+          const look = () => {
+            if (document.querySelector(`main .md > :${where}-child`)?.textContent?.includes(typed)) done()
+            else requestAnimationFrame(look)
+          }
+          look()
+        }),
+      [keys.trim(), where] as const,
+    )
+    return { mine: await mine(), theirs: await theirs() }
+  }
+
+  // Someone starting to edit: the reader's page leaves its editor, so the text, wider now, is laid
+  // out again, once.
+  await editor.click()
+  await page.keyboard.press('Control+End')
+  const starting = await frames(other)
+  await page.keyboard.type('\n')
+  await other.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        // Then half a second more, for the text laid out again.
+        let after = 30
+        const look = () => {
+          if (!document.querySelector('.lease')?.textContent?.includes('is editing.') || --after > 0) {
+            requestAnimationFrame(look)
+          } else done()
+        }
+        look()
+      }),
+  )
+  note(info, `Starting to edit: the reader's page: ${framesSaid(await starting())}`)
+
+  // Typing, at the end and at the top. The machine running the tests can show a frame late on its
+  // own (see the drag above), so a pass with a late frame is done again, up to three times.
+  for (const [where, words] of [
+    ['last', (pass: number) => `\n\nAnd a paragraph typed at the end, pass ${pass}.`],
+    ['first', (pass: number) => `Typed at the top, pass ${pass}. `],
+  ] as const) {
+    if (where === 'first') await page.keyboard.press('Control+Home')
+    const passes = [await typeAlong(words(1), where)]
+    const late = () => passes.at(-1)!.mine.late.length + passes.at(-1)!.theirs.late.length > 0
+    while (passes.length < 3 && late()) passes.push(await typeAlong(words(passes.length + 1), where))
+    note(
+      info,
+      `Typing at the ${where === 'last' ? 'end' : 'top'}: ` +
+        passes
+          .map(({ mine, theirs }) => `${framesSaid(mine)}; the reader's page: ${framesSaid(theirs)}`)
+          .join('; then '),
+    )
+    expect(passes.at(-1)!.mine.late, `frames late in every pass, typing at the ${where} block`).toEqual([])
+    expect(passes.at(-1)!.theirs.late, `the reader's frames late in every pass, at the ${where} block`).toEqual([])
+  }
+  expect(problems).toEqual([])
+  expect(otherProblems).toEqual([])
+})

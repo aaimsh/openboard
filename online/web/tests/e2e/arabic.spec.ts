@@ -6,15 +6,18 @@
 // harakat itself, in the app's own font.
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { ChannelRecord } from '../../src/lib/types/ChannelRecord.ts'
+import type { DocRecord } from '../../src/lib/types/DocRecord.ts'
 import type { PersonRecord } from '../../src/lib/types/PersonRecord.ts'
 import { call, owner } from './owner.ts'
 import { OWNER, PASSWORD, WORKSPACE } from './people.ts'
 import { lanes, project, task } from './projects.ts'
+import { client, stopSessions } from './sessions.ts'
 import { greeting, join, signedIn } from './team.ts'
 import { watch } from './watch.ts'
 
 // Wide enough for a project's four lanes side by side.
 test.use({ viewport: { width: 1600, height: 900 } })
+test.afterEach(stopSessions)
 
 const PROJECT = 'خطة الإطلاق'
 const MIXED = 'راجع WEB-12 اليوم'
@@ -27,6 +30,9 @@ const LAYLA = 'ليلى القحطاني'
 const HIND = 'هند العلي'
 const REEM = 'ريم الشمري'
 const KHALID = 'خالد الزهراني'
+const FATIMA = 'فاطمة الدوسري'
+const LIBRARY = 'مكتبة الفريق'
+const MINUTES = 'محضر الاجتماع الأسبوعي'
 /** Around a name in a sentence (FSI, PDI), so the words after it keep their place. */
 const FSI = '\u2068'
 const PDI = '\u2069'
@@ -682,6 +688,185 @@ test('chat with Arabic names, channels and messages: the sidebar, a channel, who
   expect(englishPlace.direction).toBe('ltr')
   oneColumn(arabicPlace.text.left, englishPlace.box.left)
   await leftToRight(mentioned.filter({ hasText: 'فريق-التصميم' }).locator('.cnt'), ['الزهراني', 'خالد', '·'])
+  expect(problems).toEqual([])
+})
+
+test('pages with Arabic titles, text and names: the sidebar, a project’s Docs tab, the page, who is editing, History, Move, Cmd-K, @ and Mentioned in', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  test.slow()
+  const o = await owner(playwright, baseURL!)
+  const fatima = await join(o, playwright, baseURL!, { name: FATIMA, email: 'fatima.pages@example.com' })
+  const p = await project(o, LIBRARY, 'RTLD')
+  const made = (body: { title: string; project_id?: string; parent_id?: string; content?: string }) =>
+    call<DocRecord>(o, 'POST', `/workspaces/${o.ws}/docs`, body)
+  const guide = await made({ title: 'دليل الانضمام' })
+  await made({ title: 'أسئلة شائعة', parent_id: guide.id })
+  const plan = await made({ title: 'خطة العمل', project_id: p.id })
+  const notes = await made({ title: 'Rtl release notes', project_id: p.id })
+  const mention = `@[Rtl release notes](doc:${notes.id})`
+  await made({ title: 'Rtl welcome letter', content: `Start with ${mention}.` })
+  const text = [
+    '## ملخص الأسبوع',
+    '',
+    `ناقشنا ${mention} مع الفريق اليوم.`,
+    '',
+    '- البند الأول: ١٢ مهمة',
+    '- [x] البند الثاني',
+    '',
+    '> قرار: نؤجل الموعد أسبوعاً.',
+    '',
+    'An English paragraph reads left to right.',
+  ].join('\n')
+  const minutes = await made({ title: MINUTES, project_id: p.id, parent_id: plan.id, content: text })
+  // Fatima saves a version of it.
+  const saved = `${text}\n\nأضافت فاطمة سطراً.`
+  await call(fatima, 'PUT', `/docs/${minutes.id}/content`, { base_version: 1, content: saved })
+  const page = await signedIn(browser, OWNER.email)
+  const problems = await watch(page)
+  const main = page.getByRole('main')
+  const titled = (within: Locator, title: string) => within.locator('a').filter({ hasText: title }).locator('.t')
+
+  // The sidebar's pages: Arabic and English titles from one column; a page under another starts
+  // further in, on the left, whatever its script.
+  const docs = sidebar(page).getByRole('list', { name: 'Docs' })
+  const arabicPage = await linesUp(titled(docs, 'دليل الانضمام'))
+  oneColumn((await fromTheLeft(titled(docs, 'Rtl welcome letter'))).text.left, arabicPage.text.left)
+  const under = await linesUp(titled(docs, 'أسئلة شائعة'))
+  oneColumn(under.text.left, arabicPage.text.left + 14, 'a page under another starts 14 px further in')
+
+  // Fatima edits the minutes; her session types on, so nothing is saved meanwhile.
+  const fatimas = await client(baseURL!, 'fatima.pages@example.com')
+  expect(fatimas.session.startEditing(minutes.id)).toBe(true)
+  let typed = `${saved}\n\nتكتب فاطمة الآن`
+  fatimas.session.typeDoc(minutes.id, typed)
+  const typing = setInterval(() => fatimas.session.typeDoc(minutes.id, (typed += '.')), 300)
+  const head = main.locator('.head')
+  const title = head.getByRole('heading', { level: 1 })
+  try {
+    // A project's Docs tab: titles from one column; who is editing a page, before what they do.
+    await page.goto('/w/acme/p/RTLD/docs')
+    const tab = main.getByRole('list', { name: 'Pages' })
+    const arabicRow = await linesUp(row(tab, 'خطة العمل'))
+    oneColumn((await fromTheLeft(row(tab, 'Rtl release notes'))).text.left, arabicRow.text.left)
+    const editing = tab.getByRole('listitem').filter({ hasText: MINUTES }).locator('.who')
+    await expect(editing).toHaveText(`${FATIMA} is editing`)
+    await leftToRight(editing, ['الدوسري', 'فاطمة', 'is', 'editing'])
+
+    // The page: where it is, each name in its own direction and in order from the project; its
+    // title; who is editing it, before what they do.
+    await row(tab, MINUTES).click()
+    await expect(title).toHaveText(MINUTES)
+    await leftToRight(head.locator('.place'), ['الفريق', 'مكتبة', 'العمل', 'خطة'])
+    expect((await drawn(title)).direction).toBe('rtl')
+    await leftToRight(title, ['الأسبوعي', 'الاجتماع', 'محضر'])
+    const banner = main.locator('.lease > :not(.av)')
+    await expect(banner).toContainText(`${FATIMA} is editing.`)
+    await leftToRight(banner, ['الدوسري', 'فاطمة', 'is', 'editing'])
+  } finally {
+    clearInterval(typing)
+  }
+
+  // She stops: her lease ends with her connection, and the page opens to edit for Maya. The title
+  // and each line of the text are typed in their own direction.
+  fatimas.session.stop()
+  const titleField = page.getByRole('textbox', { name: 'Page title' })
+  await expect(titleField).toHaveValue(MINUTES, { timeout: 40_000 })
+  expect(await typedDirection(titleField)).toBe('rtl start')
+  const line = (words: string) => page.locator('.cm-line').filter({ hasText: words })
+  await expect(line('ناقشنا')).toBeVisible()
+  await fromTheRight(line('ناقشنا'))
+  await fromTheLeft(line('An English paragraph'))
+  // A done item reads from the right too: the x in its box is no letter of the line's.
+  expect((await drawn(line('البند الثاني'))).direction).toBe('rtl')
+  await leftToRight(line('البند الثاني'), ['الثاني', 'البند', 'x'])
+
+  // The text as it reads, block by block: Arabic from the right, English from the left; the page it
+  // mentions keeps its place in the sentence; the quote's bar is on the right.
+  const formatted = main.locator('.md')
+  await fromTheRight(formatted.locator('h2'))
+  const discussed = formatted.locator('p').filter({ hasText: 'ناقشنا' })
+  await fromTheRight(discussed)
+  await leftToRight(discussed, ['اليوم', 'الفريق', 'مع', 'Rtl', 'notes', 'ناقشنا'])
+  await fromTheRight(formatted.locator('li').first())
+  await leftToRight(formatted.locator('li.task'), ['الثاني', 'البند', '☑'])
+  await fromTheRight(formatted.locator('blockquote p'))
+  const bar = await formatted
+    .locator('blockquote')
+    .evaluate((e) => [getComputedStyle(e).borderRightWidth, getComputedStyle(e).borderLeftWidth])
+  expect(bar, 'the quote’s bar is on the right').toEqual(['3px', '0px'])
+  await fromTheLeft(formatted.locator('p').filter({ hasText: 'An English paragraph' }))
+
+  // History: who saved each version, the name in its place in the sentence.
+  await head.getByRole('button', { name: 'History', exact: true }).click()
+  const history = page.getByRole('dialog', { name: `History of ${MINUTES}` })
+  await leftToRight(history.getByRole('heading'), ['History', 'of', 'الأسبوعي', 'الاجتماع', 'محضر'])
+  const versions = history.getByRole('list', { name: 'Versions' }).getByRole('listitem')
+  await expect(versions.filter({ hasText: `Created by ${OWNER.name}` })).toHaveCount(1)
+  const edited = versions.filter({ hasText: FATIMA }).first().locator('.t')
+  await fromTheLeft(edited)
+  await leftToRight(edited, ['Edited', 'by', 'الدوسري', 'فاطمة'])
+  await page.keyboard.press('Escape')
+  await expect(history).toHaveCount(0)
+
+  // Move: the project in its sentence, and the pages it can go under from one column.
+  await head.getByRole('button', { name: 'Move…' }).click()
+  const move = page.getByRole('dialog', { name: `Move ${MINUTES}` })
+  await leftToRight(move.getByRole('heading'), ['Move', 'الأسبوعي', 'الاجتماع', 'محضر'])
+  const places = move.getByRole('list', { name: 'Places' })
+  const top = places.getByRole('button', { name: `Top of ${LIBRARY}` }).locator('.t')
+  await leftToRight(top, ['Top', 'of', 'الفريق', 'مكتبة'])
+  const here = await linesUp(places.getByRole('button', { name: /^خطة العمل/ }).locator('.t'))
+  const english = places.getByRole('button', { name: 'Rtl release notes' }).locator('.t')
+  oneColumn((await fromTheLeft(english)).text.left, here.text.left)
+  await page.keyboard.press('Escape')
+  await expect(move).toHaveCount(0)
+
+  // Cmd-K: a command that names the project in its sentence; pages found by title or by what they
+  // say (without hamza or tanween), from one column whatever their script.
+  await page.keyboard.press('ControlOrMeta+k')
+  const k = page.getByRole('dialog', { name: 'Search' })
+  const field = k.getByRole('combobox', { name: 'Search' })
+  const found = (group: string) =>
+    k.getByRole('listbox', { name: 'Results' }).getByRole('group', { name: group, exact: true }).getByRole('option')
+  await field.fill('مكتبة')
+  expect(await typedDirection(field)).toBe('rtl start')
+  const command = found('Commands').filter({ hasText: 'New Page in' }).locator('.t')
+  await leftToRight(command, ['New', 'in', 'الفريق', 'مكتبة'])
+  await field.fill('اسبوعا')
+  await expect(found('Pages')).toHaveCount(1)
+  await expect(found('Pages')).toHaveAccessibleName(MINUTES)
+  const foundPage = await linesUp(found('Pages').locator('.t'))
+  await field.fill('Rtl release')
+  const foundEnglish = found('Pages').filter({ hasText: 'Rtl release notes' }).locator('.t')
+  oneColumn((await fromTheLeft(foundEnglish)).text.left, foundPage.text.left)
+  await page.keyboard.press('Escape')
+  await expect(k).toHaveCount(0)
+
+  // @ in the editor offers the project's pages first, their titles from one column whatever their
+  // script; an Arabic title is found as typed.
+  await line('An English paragraph').click()
+  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.type('\n@')
+  const mentions = page.getByRole('listbox', { name: 'Mentions' })
+  const offered = (title: string) => mentions.getByRole('option', { name: title }).locator('.t')
+  const arabicOffered = await linesUp(offered('خطة العمل'))
+  oneColumn((await fromTheLeft(offered('Rtl release notes'))).text.left, arabicOffered.text.left)
+  await page.keyboard.type('خطة')
+  await expect(mentions.getByRole('option')).toHaveCount(1)
+  await linesUp(offered('خطة العمل'))
+  await page.keyboard.press('Escape')
+  await expect(mentions).toHaveCount(0)
+  for (let i = 0; i < '\n@خطة'.length; i++) await page.keyboard.press('Backspace')
+
+  // Where a page is mentioned: the Arabic page and the English one, from one column.
+  await formatted.getByRole('link', { name: 'Rtl release notes' }).click()
+  await expect(title).toHaveAccessibleName('Rtl release notes')
+  const mentionedIn = main.getByRole('list', { name: /^Mentioned in/ })
+  const arabicPlace = await linesUp(titled(mentionedIn, MINUTES))
+  oneColumn((await fromTheLeft(titled(mentionedIn, 'Rtl welcome letter'))).text.left, arabicPlace.text.left)
   expect(problems).toEqual([])
 })
 

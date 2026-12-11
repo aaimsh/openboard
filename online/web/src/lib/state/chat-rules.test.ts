@@ -121,6 +121,13 @@ describe('chat rules', () => {
     const both = [namedPerson(sam1, 'Sam'), namedPerson(sam2, 'Sam Lee'), namedPerson(sam2, 'Sam')]
     expect(storable('@Sam Lee @Sam', both)).toBe(`${personMention(sam2, 'Sam Lee')} ${personMention(sam2, 'Sam')}`)
     expect(storable('@Maya Chen', []), 'a name typed, not picked, is text').toBe('@Maya Chen')
+    const work = [namedPerson(maya, 'Ana @Work'), namedPerson(sam1, 'Work')]
+    expect(storable('@Ana @Work', work), 'a mention is not read again for names inside it').toBe(
+      personMention(maya, 'Ana @Work'),
+    )
+    expect(storable('```\n@Maya Chen\n``` @Maya Chen\n@Maya Chen', named), 'code, its fences included').toBe(
+      `\`\`\`\n@Maya Chen\n\`\`\` @Maya Chen\n${personMention(maya, 'Maya Chen')}`,
+    )
   })
 
   it('typing after an at sign asks for suggestions until a space', () => {

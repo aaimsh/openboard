@@ -265,6 +265,9 @@ test('History lists who saved each version, and restores an earlier one as a new
     /^TT\s*Edited by Teo Tidewater\s*v2\s*just now\s*Restore$/,
     /^MC\s*Created by Maya Chen\s*v1\s*just now\s*Restore$/,
   ])
+  // The versions start where the heading does, as the prototype's rows: the list adds no indent.
+  const left = async (target: Locator) => (await target.boundingBox())!.x
+  expect(await left(rows.first())).toBeCloseTo(await left(dialog.getByRole('heading')), 1)
 
   // Restoring saves the old text as a new version: the page shows it at once, the toast says so once
   // the server took it, and History lists the restore.

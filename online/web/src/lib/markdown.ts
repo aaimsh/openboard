@@ -6,7 +6,7 @@
 // can see.
 //
 // markdown-it is large, so the screens load this module when they first show notes or messages.
-import MarkdownIt, { type StateCore, type Token } from 'markdown-it'
+import MarkdownIt, { type Env, type StateCore, type Token } from 'markdown-it'
 import { KIND_COLORS } from './colors'
 import { iconHtml } from './icons'
 import { parseUuid, startsWord } from './state/chat-rules'
@@ -53,6 +53,213 @@ md.normalizeLink = (url) => (MENTION_LINK.test(url) ? url : normalizeLink(url))
 /** Renders `text`, read by `reader`. */
 export function renderMarkdown(text: string, reader: Reader): string {
   return md.render(text, { reader })
+}
+
+// --- Long text a block at a time (a page): typing changes one block, so only that block's HTML is
+// made again, and only its part of the page drawn again. The text is cut only where markdown-it
+// starts a block afresh, so the blocks' HTML, one after another, is the text's. A block keeps its
+// HTML while its text stays, and the reader, and the link references the text defines, answer
+// what rendering it asked as before. ---
+
+/** A link reference, as markdown-it keeps one: `[label]: href "title"`. */
+interface Reference {
+  href: string
+  title: string
+}
+
+/** What markdown-it's blocks do in a part of the text that ends with a blank line, after which a
+ * line starts at the margin: fenced code still open carries on past it, to the line that closes its
+ * fence; blocks nested past markdown-it's limit carry all the rest of the text, which it no longer
+ * reads; nothing else does. Also the link references it defines (a label defined again keeps its
+ * first). */
+interface Shape {
+  carries: { fence: string } | 'all' | null
+  references: [string, Reference][]
+}
+
+const MAX_NESTING = md.options.maxNesting
+
+function shapeOf(source: string): Shape {
+  const env: Env = {}
+  const tokens: Token[] = []
+  md.block.parse(source, md, env, tokens)
+  let lines = 0
+  for (let at = source.indexOf('\n'); at !== -1; at = source.indexOf('\n', at + 1)) lines++
+  // Fenced code open to the end ran over the blank line the part ends with, where closed code
+  // can't end. (A fence is last only outside any other block, which closes after it.)
+  const last = tokens.at(-1)
+  const open = last?.type === 'fence' && last.map?.[1] === lines
+  const carries = tokens.some((t) => t.level >= MAX_NESTING - 1) ? 'all' : open ? { fence: last.markup } : null
+  return { carries, references: Object.entries(env.references ?? {}) }
+}
+
+/** Line ends and NULs as markdown-it reads them, first of all. */
+function normalized(text: string): string {
+  return text.replace(/\r\n?/g, '\n').replace(/\0/g, '\uFFFD')
+}
+
+const BLANK = /^[ \t]*$/
+const INDENTED = /^[ \t]/
+/** A line that may be a list item: a bullet or a number, then a space, a tab or the line's end. */
+const ITEM = /^(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]|$)/
+/** A line that closes fenced code at the margin, as markdown-it reads one: up to three spaces,
+ * three or more backticks or tildes, then only spaces and tabs. (A tab before them makes four
+ * columns, which no fence takes.) */
+const CLOSING = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
+
+/** Cuts `text` where a block starts after a blank line, unless what comes before carries on past
+ * it. A list carries on with an item or an indented line, and indented code with an indented line:
+ * the part since the last cut can end with either only if it has an item or an indented line (a
+ * list starts with an item, maybe indented up to three spaces; indented code with four). Fenced
+ * code and blocks nested too deep tell markdown-it (`shape`); fenced code still open is skipped to
+ * the line that closes its fence, as markdown-it closes one at the margin. */
+function cut(text: string, shape: (source: string) => Shape): string[] {
+  const blocks: string[] = []
+  let from = 0
+  let blank = false
+  let filled = false
+  // Whether the part since the last cut has a list item or an indented line.
+  let listy = false
+  let fence: string | null = null
+  for (let at = 0; at < text.length; ) {
+    let end = text.indexOf('\n', at)
+    if (end === -1) end = text.length
+    const line = text.slice(at, end)
+    const empty = BLANK.test(line)
+    const item = ITEM.test(line)
+    const indented = INDENTED.test(line)
+    if (fence === null && blank && filled && !empty && !(listy && (item || indented))) {
+      const { carries } = shape(text.slice(from, at))
+      if (carries === 'all') break
+      if (carries === null) {
+        blocks.push(text.slice(from, at))
+        from = at
+        listy = false
+      } else fence = carries.fence
+    }
+    if (fence !== null) {
+      const closing = CLOSING.exec(line)
+      if (closing !== null && closing[1]![0] === fence[0] && closing[1]!.length >= fence.length) fence = null
+      blank = false
+    } else if (empty) {
+      blank = true
+    } else {
+      blank = false
+      filled = true
+      listy ||= item || indented
+    }
+    at = end + 1
+  }
+  blocks.push(text.slice(from))
+  return blocks
+}
+
+/** The blocks `text` is cut into, one after another the text as markdown-it reads it. */
+export function splitBlocks(text: string): string[] {
+  return cut(normalized(text), shapeOf)
+}
+
+/** A block as the page shows it: its HTML, and a key that stays while the HTML does. */
+export interface Block {
+  key: string
+  html: string
+}
+
+/** What a block is rendered by: the reader, and the link references the whole text defines. */
+interface Context {
+  reader: Reader
+  references: Map<string, Reference>
+  /** The references as JSON, or '' when there are none. */
+  known: string
+}
+
+/** A block's HTML, and what rendering it asked, with the answers (as JSON). */
+interface Rendered {
+  id: number
+  html: string
+  asked: { ask: (context: Context) => unknown; answer: string }[]
+}
+
+const said = (answer: unknown) => JSON.stringify(answer) ?? 'undefined'
+
+/** Renders text a block at a time, keeping the HTML of the blocks still there. */
+export class BlockRenderer {
+  #shapes = new Map<string, Shape>()
+  #blocks = new Map<string, Rendered>()
+  #context: Context | null = null
+  #made = 0
+
+  render(text: string, reader: Reader): Block[] {
+    const shapes = new Map<string, Shape>()
+    const shape = (source: string): Shape => {
+      let known = shapes.get(source)
+      if (known === undefined) {
+        known = this.#shapes.get(source) ?? shapeOf(source)
+        shapes.set(source, known)
+      }
+      return known
+    }
+    const sources = cut(normalized(text), shape)
+    const references = new Map<string, Reference>()
+    for (const source of sources) {
+      for (const [label, reference] of shape(source).references) {
+        if (!references.has(label)) references.set(label, reference)
+      }
+    }
+    this.#shapes = shapes
+    const context: Context = { reader, references, known: references.size === 0 ? '' : said([...references]) }
+    const before = this.#context
+    if (before !== null && (before.reader !== reader || before.known !== context.known)) {
+      // A block whose answers changed is made again. Without references, markdown-it doesn't look
+      // for them at all, so all are made again when the text comes to have some, or to have none.
+      if ((before.known === '') !== (context.known === '')) this.#blocks.clear()
+      for (const [source, { asked }] of this.#blocks) {
+        if (asked.some(({ ask, answer }) => said(ask(context)) !== answer)) this.#blocks.delete(source)
+      }
+    }
+    this.#context = context
+    const next = new Map<string, Rendered>()
+    const seen = new Map<string, number>()
+    const blocks = sources.map((source): Block => {
+      const rendered = next.get(source) ?? this.#blocks.get(source) ?? this.#rendered(source, context)
+      next.set(source, rendered)
+      const n = seen.get(source) ?? 0
+      seen.set(source, n + 1)
+      return { key: `${rendered.id}.${n}`, html: rendered.html }
+    })
+    this.#blocks = next
+    return blocks
+  }
+
+  #rendered(source: string, context: Context): Rendered {
+    const asked: Rendered['asked'] = []
+    const asking = <T>(ask: (context: Context) => T): T => {
+      const answer = ask(context)
+      asked.push({ ask, answer: said(answer) })
+      return answer
+    }
+    const reader: Reader = {
+      get origin() {
+        return asking((c) => c.reader.origin)
+      },
+      taskLink: (ref) => asking((c) => c.reader.taskLink(ref)),
+      person: (id) => asking((c) => c.reader.person(id)),
+      task: (key, number) => asking((c) => c.reader.task(key, number)),
+      page: (id) => asking((c) => c.reader.page(id)),
+    }
+    const env: Env = { reader }
+    if (context.references.size > 0) {
+      // markdown-it reads `references[label]`, and writes only a label it can't find there.
+      env.references = new Proxy<Record<string, Reference>>(
+        {},
+        {
+          get: (_, label) => (typeof label === 'string' ? asking((c) => c.references.get(label)) : undefined),
+          set: () => true,
+        },
+      )
+    }
+    return { id: ++this.#made, html: md.render(source, env), asked }
+  }
 }
 
 function readerOf(state: StateCore): Reader {
@@ -203,12 +410,12 @@ function hiddenChip(what: string): string {
 // --- Links ---
 
 md.core.ruler.push('links', (state) => {
-  const { origin } = readerOf(state)
+  const reader = readerOf(state)
   for (const block of state.tokens) {
     for (const token of block.children ?? []) {
       if (token.type !== 'link_open') continue
       const href = token.attrGet('href')
-      const own = typeof href === 'string' && sameOrigin(href, origin)
+      const own = typeof href === 'string' && sameOrigin(href, reader.origin)
       if (!own && typeof href === 'string' && /^https?:/i.test(href)) {
         token.attrSet('target', '_blank')
         token.attrSet('rel', 'noopener noreferrer')

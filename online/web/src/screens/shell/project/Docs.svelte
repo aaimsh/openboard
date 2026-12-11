@@ -62,7 +62,7 @@
               href={workspacePath(slug, ...pathOf({ kind: 'doc', id: d.id }))}
             >
               <Icon name="doc" />
-              <span class="t" dir="auto">{d.title}</span>
+              <span class="t line" dir="auto">{d.title}</span>
               {#if d.archived_at !== null}<span class="cnt">archived</span>{/if}
               {#if who !== null}<span class="cnt who"><bdi>{who}</bdi> is editing</span>{/if}
               <span class="cnt">v{d.version}</span>

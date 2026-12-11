@@ -3,7 +3,7 @@
   import { action, type ActionId } from '../../lib/actions'
   import { ariaShortcuts, IS_MAC, shortcutText } from '../../lib/keys'
   import { Lazy } from '../../lib/lazy.svelte'
-  import { renderMarkdown } from '../../lib/markdown'
+  import { BlockRenderer } from '../../lib/markdown'
   import { MentionedIn } from '../../lib/mentioned-in'
   import { moved, pick, pickerFor, pickerKey, placeBy, type At, type Picker } from '../../lib/mention-picker'
   import { mentionsOf, pageNote, pagePeople, saveText, showsEditor, shownText, titleSave } from '../../lib/page'
@@ -305,8 +305,10 @@
   // here, else the page's. ---
   const text = $derived(shownText(doc, pages.liveText(doc.id), typed))
   const reader = $derived(readerOf(snap))
-  // Rendered by markdown-it with HTML off: only its own markup and escaped text.
-  const html = $derived(text.trim() === '' ? null : renderMarkdown(text, reader))
+  // Rendered by markdown-it with HTML off (only its own markup and escaped text), a block at a time:
+  // what is typed changes one block, and only that block is made and drawn again.
+  const renderer = new BlockRenderer()
+  const blocks = $derived(text.trim() === '' ? null : renderer.render(text, reader))
 
   // --- Where the page is mentioned, among the places this person can see: messages, read from the
   // server (again whenever messages change), then pages and work items. ---
@@ -434,10 +436,10 @@
     {/if}
     <div class="pv">
       <div class="column">
-        {#if html === null}
+        {#if blocks === null}
           {#if !inEditor}<p class="note">This page is empty.</p>{/if}
         {:else}
-          <div class="md">{@html html}</div>
+          <div class="md">{#each blocks as block (block.key)}{@html block.html}{/each}</div>
         {/if}
         {#if mentions.length > 0}
           <h3 id="{id}-mentioned">Mentioned in <span class="cnt">{mentions.length}</span></h3>

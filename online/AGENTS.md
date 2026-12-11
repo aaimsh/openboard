@@ -145,11 +145,12 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   `audit.ts` the audit log read a page at a time, and who each row names; `account.ts` Account's
   rules (the name Save sends, when a password can be sent, a session's last use);
   `clipboard.ts` copying a link, the older way where the page can't use the Clipboard API (a
-  plain-http server); `markdown.ts` notes and messages as HTML
+  plain-http server); `markdown.ts` notes, messages and pages as HTML
   (markdown-it with HTML off: each block's direction from its first letter, checklists, links that
   open outside, work item ids that open their sheet, mentions as chips: people by their names now,
-  work items and pages the reader can see, "Hidden work item" or "Hidden page" for the others),
-  loaded the first time notes or a channel show, by `notes.svelte.ts` and the channel page;
+  work items and pages the reader can see, "Hidden work item" or "Hidden page" for the others; a
+  page's text a block at a time, so a key makes only its block's HTML again), loaded the first time
+  notes, a channel or a page show, by `notes.svelte.ts`, the channel page and the page;
   `reader.ts` what the person can see, for Markdown; `icons.ts` the icons, for `parts/Icon.svelte`
   and HTML made in code; `lazy.svelte.ts` a screen's code loaded when first opened, tried again
   after a failed load; `channel.ts` the channel page's rules (the composer's words, which key
@@ -158,7 +159,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   someone writes (the composer, a work item's notes, a page's editor), which keys choose, what
   picking writes, and where the list goes by the caret; `page-editor.ts` a page's editor
   (CodeMirror 6, in a chunk of its own loaded when a page is first edited): a text box's keys with
-  Undo, each line in the direction of its first letter, and Backspace, Delete and Return of its own
+  Undo, each line in the direction of its first letter (a checklist item's after its box, as the
+  formatted text beside it), and Backspace, Delete and Return of its own
   (CodeMirror's bring in its support for code, a fifth more to download);
   `channel-forms.ts` chat's dialogs' rules (what a new channel or an edit sends, or which field is
   wrong; where a direct message opens, and where the page goes when a new one crossed the other
@@ -227,8 +229,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   ports must answer alike. `scripts/` compresses the build and checks its size budget. `tests/e2e/`
   the browser tests (Playwright), run against a real ob-server on a database of their own
   (`tests/e2e/server.mjs`); `speed.spec.ts` measures the plan's speed targets on the demo's
-  projects, a board of 1,000 work items and a channel of 10,000 messages, `arabic.spec.ts` every
-  screen in Arabic, chat's included, `guest.spec.ts` M3's exit check, a guest's whole path from
+  projects, a board of 1,000 work items, a channel of 10,000 messages and a page of 256 KB edited
+  while someone reads it, `arabic.spec.ts` every screen in Arabic, chat's and pages' included, `guest.spec.ts` M3's exit check, a guest's whole path from
   invite to reset link in two browsers, and M4's, a guest seeing and finding only their project's
   channel and their own conversations, in the page and from the server, `chat-session.spec.ts`
   people's chat sessions (`session.ts` and the store) run under Node against the server, without
@@ -247,7 +249,9 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   title, `@` by the caret, Arabic lines, Undo, a lease running out, crossed saves, text that can't
   be saved, offline, and signing out or closing the tab right after typing; `docs-manage.spec.ts`
   keeping pages in order: New page, History and Restore, Move, Archive and Restore, the Page menu's
-  keys, and pages in Cmd-K and after `@` in the composer and notes.
+  keys, and pages in Cmd-K and after `@` in the composer and notes; `docs-exit.spec.ts` M5's exit
+  check in two browsers (what one types shows in the other's page within 2 s, one editor at a
+  time, and a save that crossed another's after a dropped connection keeps both texts).
 
 ## Build and check
 
@@ -293,11 +297,12 @@ and leaves it behind; `scripts/pg-dev.sh clean` drops them.
 - The web app stays small and fast: at most 100 KB of scripts and 25 KB of styles, compressed,
   and 50 KB of preloaded fonts on first load (`web/scripts/budget.mjs`); code for the editor and
   chat loads when first used. A change from someone else shows within 50 ms of reaching the page,
-  a board of 1,000 work items draws within 150 ms, dragging on it misses no frame, and a channel
-  of 10,000 messages scrolls at the display's frame rate (`web/tests/e2e/speed.spec.ts`). On long
-  lists, work only on what is in sight: the browser skips cards out of sight
-  (`content-visibility`), a long lane draws in batches, a channel draws only the messages in sight
-  (virtua), and a change touches only the cards it changes.
+  a board of 1,000 work items draws within 150 ms, dragging on it misses no frame, a channel of
+  10,000 messages scrolls at the display's frame rate, and a page of 256 KB edits at it, for the
+  person typing and someone reading (`web/tests/e2e/speed.spec.ts`). On long lists, work only on
+  what is in sight or what changed: the browser skips cards out of sight (`content-visibility`), a
+  long lane draws in batches, a channel draws only the messages in sight (virtua), a change touches
+  only the cards it changes, and a page's text is drawn a block at a time.
 - No inline scripts and nothing from other sites: the Content-Security-Policy allows only the
   server's own files. Browsers sign in with an HttpOnly cookie, so the page never holds a token.
 - Pages and API answers come from the same address; the server refuses changes and live

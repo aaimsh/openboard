@@ -141,24 +141,24 @@ export function storable(text: string, named: readonly Named[]): string {
   // Longest first, so "@Sam Lee" isn't taken for "@Sam". (Rust sorts by bytes, here by UTF-16
   // units: only names of which one starts the other can both fit at a place, and those order
   // alike either way.)
+  // Typing a long page asks this at each key: without a name or an `@`, nothing changes.
+  if (named.length === 0 || !text.includes('@')) return text
   const order = [...named].reverse().sort((a, b) => b.shown.length - a.shown.length)
   let out = ''
   let at = 0
   for (const [start, piece] of outsideCode(text)) {
-    let i = 0
-    while (i < piece.length) {
-      if (piece[i] !== '@' || !startsWord(piece, i)) {
-        i++
-        continue
-      }
-      const hit = order.find((n) => piece.startsWith(n.shown, i) && !wordChar(charAt(piece, i + n.shown.length)))
+    let i = piece.indexOf('@')
+    while (i !== -1) {
+      const hit = startsWord(piece, i)
+        ? order.find((n) => piece.startsWith(n.shown, i) && !wordChar(charAt(piece, i + n.shown.length)))
+        : undefined
       if (hit === undefined) {
-        i++
+        i = piece.indexOf('@', i + 1)
         continue
       }
       out += text.slice(at, start + i) + hit.stored
-      i += hit.shown.length
-      at = start + i
+      at = start + i + hit.shown.length
+      i = piece.indexOf('@', i + hit.shown.length)
     }
   }
   return out + text.slice(at)
@@ -235,26 +235,26 @@ function linkText(text: string): string {
 function outsideCode(text: string): [number, string][] {
   const out: [number, string][] = []
   let inFence = false
-  let offset = 0
-  for (const line of text.split(/(?<=\n)/)) {
-    const start = offset
-    offset += line.length
+  // Each line with its `\n`; a long page has many, so they are found, not split off.
+  for (let start = 0; start < text.length; ) {
+    const end = text.indexOf('\n', start)
+    const offset = end === -1 ? text.length : end + 1
+    const line = text.slice(start, offset)
     if (trimStart(line).startsWith('```')) {
       inFence = !inFence
-      continue
+    } else if (!inFence) {
+      // Code spans: text between backticks on one line.
+      let rest = start
+      let inside = false
+      for (let i = line.indexOf('`'); i !== -1; i = line.indexOf('`', i + 1)) {
+        if (!inside && i > rest - start) out.push([rest, text.slice(rest, start + i)])
+        inside = !inside
+        rest = start + i + 1
+      }
+      // After the last backtick: text, whether it closed a span or (unclosed) is just a character.
+      if (rest < offset) out.push([rest, text.slice(rest, offset)])
     }
-    if (inFence) continue
-    // Code spans: text between backticks on one line.
-    let rest = start
-    let inside = false
-    for (let i = 0; i < line.length; i++) {
-      if (line[i] !== '`') continue
-      if (!inside && i > rest - start) out.push([rest, text.slice(rest, start + i)])
-      inside = !inside
-      rest = start + i + 1
-    }
-    // After the last backtick: text, whether it closed a span or (unclosed) is just a character.
-    if (rest < offset) out.push([rest, text.slice(rest, offset)])
+    start = offset
   }
   return out
 }

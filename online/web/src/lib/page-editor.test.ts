@@ -1,7 +1,8 @@
 import { EditorSelection, EditorState, Transaction, type StateCommand } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { describe, expect, test } from 'vitest'
-import { deleteLetter, difference, newLine } from './page-editor'
+import { renderMarkdown, type Reader } from './markdown'
+import { deleteLetter, difference, lineDirection, newLine } from './page-editor'
 
 /** Runs `command` on `text`, where `|` is the caret, or `[` and `]` are around the chosen text,
  * and says what it made of it, written the same way. */
@@ -93,5 +94,51 @@ describe('text replaced other than by typing', () => {
     expect(difference('', 'x')).toEqual({ from: 0, to: 0, insert: 'x' })
     expect(difference('x', '')).toEqual({ from: 0, to: 1, insert: '' })
     expect(difference('one two', 'one, two')).toEqual({ from: 3, to: 3, insert: ',' })
+  })
+})
+
+describe('the direction a line reads in', () => {
+  const reader: Reader = {
+    origin: 'https://board.example.com',
+    taskLink: () => null,
+    person: () => null,
+    task: () => null,
+    page: () => null,
+  }
+
+  test('a line’s first letter decides it, and a checklist item’s first letter after its box, as in the formatted text', () => {
+    // The browser reads the line itself (dir="auto").
+    for (const line of ['كتابة', 'Writing', '## ملخص', '> اقتباس', '- البند', '1. أولاً', '', '١٢']) {
+      expect(lineDirection(line), line).toBe('auto')
+    }
+    // A done item's x isn't a letter of the line's.
+    const items: [string, 'rtl' | 'ltr' | 'auto'][] = [
+      ['- [x] كتابة', 'rtl'],
+      ['- [X] كتابة', 'rtl'],
+      ['- [ ] كتابة', 'rtl'],
+      ['* [x] Writing', 'ltr'],
+      ['+ [x]\tكتابة', 'rtl'],
+      ['-\t[x] كتابة', 'rtl'],
+      ['  12) [x] كتابة', 'rtl'],
+      ['3. [x]   كتابة', 'rtl'],
+      ['> - [x] كتابة', 'rtl'],
+      ['>> * [x] **كتابة** done', 'rtl'],
+      ['- [x] `code` كتابة', 'ltr'],
+      // Nothing to read after the box: the browser reads the line.
+      ['- [x]', 'auto'],
+      ['- [x] ١٢', 'auto'],
+      // Not a box: the line's first letter, the x too.
+      ['- [x]كتابة', 'auto'],
+      ['[x] كتابة', 'auto'],
+      ['-[x] كتابة', 'auto'],
+      ['- [y] كتابة', 'auto'],
+    ]
+    for (const [line, dir] of items) expect(lineDirection(line), line).toBe(dir)
+    // The formatted text reads each box's item the same way.
+    for (const [line, dir] of items) {
+      if (dir === 'auto') continue
+      const html = renderMarkdown(line, reader)
+      expect(html, line).toContain(`<li class="task" dir="${dir}">`)
+    }
   })
 })

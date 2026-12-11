@@ -1,8 +1,9 @@
 // A page's editor (the prototype's textarea, M5's Markdown editor): CodeMirror 6, in a chunk of its
 // own that loads when editing first starts, so reading a page never loads it. Each line takes the
-// direction of its first letter, as the formatted text beside it does, and long lines wrap. The
-// keys work as in any text box, with Undo and Redo; Tab is left to the browser, so the keyboard can
-// leave the editor. What `@` offers takes the keys it uses before the editor does.
+// direction of its first letter (a checklist item's after its box), as the formatted text beside it
+// does, and long lines wrap. The keys work as in any text box, with Undo and Redo; Tab is left to
+// the browser, so the keyboard can leave the editor. What `@` offers takes the keys it uses before
+// the editor does.
 import {
   cursorCharLeft,
   cursorCharRight,
@@ -67,6 +68,7 @@ import {
   type KeyBinding,
   type ViewUpdate,
 } from '@codemirror/view'
+import { firstStrong } from './markdown'
 
 export interface EditorOptions {
   /** The text it starts with. */
@@ -207,8 +209,24 @@ const keys: KeyBinding[] = [
   { mac: 'Ctrl-v', run: cursorPageDown },
 ]
 
-/** Each line's direction from its first letter (`dir="auto"`), which the editor reads per line. */
-const autoLine = Decoration.line({ attributes: { dir: 'auto' } })
+/** A checklist item up to its box (`- [x]`), as markdown-it reads a list item and the formatted
+ * text a box (`markdown.ts`). */
+const CHECKLIST = /^[ \t]*(?:>[ \t]?)*[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+\[[ xX]\](?=[ \t]|$)/
+
+/** The direction a line reads in: that of its first letter, which the browser finds (`auto`); a
+ * checklist item's, that of its first letter after its box, as in the formatted text (the x of a
+ * done item is no letter of the line's). */
+export function lineDirection(text: string): 'rtl' | 'ltr' | 'auto' {
+  const box = CHECKLIST.exec(text)
+  return (box === null ? null : firstStrong(text.slice(box[0].length))) ?? 'auto'
+}
+
+/** Each line's direction, which the editor reads per line. */
+const LINES = {
+  rtl: Decoration.line({ attributes: { dir: 'rtl' } }),
+  ltr: Decoration.line({ attributes: { dir: 'ltr' } }),
+  auto: Decoration.line({ attributes: { dir: 'auto' } }),
+}
 
 function lineDirections(view: EditorView): DecorationSet {
   const lines = new RangeSetBuilder<Decoration>()
@@ -217,7 +235,7 @@ function lineDirections(view: EditorView): DecorationSet {
   for (const { from, to } of view.visibleRanges) {
     for (let at = from; at <= to; ) {
       const line = view.state.doc.lineAt(at)
-      if (line.from > last) lines.add(line.from, line.from, autoLine)
+      if (line.from > last) lines.add(line.from, line.from, LINES[lineDirection(line.text)])
       last = line.from
       at = line.to + 1
     }

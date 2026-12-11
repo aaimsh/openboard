@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { KIND_COLORS } from './colors'
 import { iconHtml } from './icons'
-import { renderMarkdown, type Reader } from './markdown'
+import { BlockRenderer, renderMarkdown, splitBlocks, type Reader } from './markdown'
 
 const ME = '3f2a0000-0000-4000-8000-00000000000a'
 const OMAR = '3f2a0000-0000-4000-8000-00000000000b'
@@ -180,5 +180,261 @@ describe('notes in Markdown', () => {
         '<tbody>\n<tr>\n<td dir="ltr">About</td>\n<td dir="ltr"><strong>Rami</strong></td>\n</tr>\n' +
         '<tr>\n<td dir="rtl">من نحن</td>\n<td>12</td>\n</tr>\n</tbody>\n</table>\n',
     )
+  })
+})
+
+describe('a page a block at a time', () => {
+  /** The text as markdown-it reads it: lines end with `\n`, and a NUL is U+FFFD. */
+  const read = (text: string) => text.replace(/\r\n?/g, '\n').replace(/\0/g, '�')
+  /** The blocks' HTML, one after another. */
+  const inBlocks = (text: string, by: Reader = reader) =>
+    new BlockRenderer()
+      .render(text, by)
+      .map((b) => b.html)
+      .join('')
+
+  it('cut where a block starts afresh, and render as the whole text does', () => {
+    const cases: [string, string[]][] = [
+      [
+        '# Plan\n\nWhy.\n\n- a\n- b\n\n> quoted\n\n---\n\nEnd',
+        ['# Plan\n\n', 'Why.\n\n', '- a\n- b\n\n', '> quoted\n\n', '---\n\n', 'End'],
+      ],
+      ['- a\n\n- b\n\nafter', ['- a\n\n- b\n\n', 'after']],
+      ['- a\n\npara\n\n- b\n\n    in b\n\nend', ['- a\n\n', 'para\n\n', '- b\n\n    in b\n\n', 'end']],
+      ['1) a\n\n2) b\n\n3. c\n\nafter', ['1) a\n\n2) b\n\n3. c\n\n', 'after']],
+      ['- a\n\n  more of a\n\n-\n\nafter', ['- a\n\n  more of a\n\n-\n\n', 'after']],
+      ['x\n\n-a and +b\n\n*c*', ['x\n\n', '-a and +b\n\n', '*c*']],
+      ['    code\n\n    more\n\n\tand more\n\nafter', ['    code\n\n    more\n\n\tand more\n\n', 'after']],
+      ['Title\n===\n\na\n  \t\nb', ['Title\n===\n\n', 'a\n  \t\n', 'b']],
+      ['\n\nfirst\n\nsecond\n\n', ['\n\nfirst\n\n', 'second\n\n']],
+      ['```\na\n\nb\n```\n\nafter', ['```\na\n\nb\n```\n\n', 'after']],
+      ['```\na\n\nb\n   ``` \t\n\nafter', ['```\na\n\nb\n   ``` \t\n\n', 'after']],
+      ['```\na\n\nb\n```\nafter\n\nend', ['```\na\n\nb\n```\nafter\n\n', 'end']],
+      ['~~~~ js\na\n\n~~~\n\nb\n~~~~~\n\nafter', ['~~~~ js\na\n\n~~~\n\nb\n~~~~~\n\n', 'after']],
+      ['```\na\n\nb\n````\n\nafter', ['```\na\n\nb\n````\n\n', 'after']],
+      ['```\na\n\n~~~\n\nb', ['```\na\n\n~~~\n\nb']],
+      ['```js`\n\nnot code', ['```js`\n\n', 'not code']],
+      ['- x\n\n  ```\n  a\n\nb\n\nc', ['- x\n\n  ```\n  a\n\n', 'b\n\n', 'c']],
+      [
+        '- a\n\n  ```\n  code\n     ```\n\nb\n\n```\ninside\n\nc\n```\n\nd',
+        ['- a\n\n  ```\n  code\n     ```\n\n', 'b\n\n', '```\ninside\n\nc\n```\n\n', 'd'],
+      ],
+      ['``` | a\n---|---\n\n```\n\npara\n\nmore', ['``` | a\n---|---\n\n', '```\n\npara\n\nmore']],
+      ['> a\n\n> b\nlazy\n\nc', ['> a\n\n', '> b\nlazy\n\n', 'c']],
+      ['| A | B |\n|---|---|\n| 1 | 2 |\n\nafter', ['| A | B |\n|---|---|\n| 1 | 2 |\n\n', 'after']],
+      ['a\r\n\r\nb\rc\r\rd\0', ['a\n\n', 'b\nc\n\n', 'd�']],
+    ]
+    for (const [text, blocks] of cases) {
+      expect(splitBlocks(text), JSON.stringify(text)).toEqual(blocks)
+      expect(inBlocks(text), JSON.stringify(text)).toBe(html(text))
+    }
+  })
+
+  it('use the link references the whole text defines, in every block', () => {
+    const text =
+      'See [the plan][p] and [q].\n\n[p]: https://example.com/plan\n[q]:\n  https://example.com/q "Q"\n\n' +
+      'And [p] again, and [p]: here.'
+    expect(splitBlocks(text)).toHaveLength(3)
+    expect(inBlocks(text)).toBe(html(text))
+    expect(inBlocks(text)).toContain('<a href="https://example.com/q" title="Q"')
+    const twice = '[a]: https://example.com/first\n\n[a].\n\n[A]: https://example.com/second'
+    expect(inBlocks(twice), 'a label defined again keeps its first').toBe(html(twice))
+    expect(inBlocks(twice)).toContain('https://example.com/first')
+  })
+
+  it('leave whole what nests past markdown-it’s limit, which then reads no further', () => {
+    let deep = ''
+    for (let i = 0; i < 60; i++) deep += `${' '.repeat(2 * i)}- x\n`
+    const text = `${deep}\nafter\n\n\`\`\`\n\nmore`
+    expect(splitBlocks(text)).toEqual([text])
+    expect(inBlocks(text)).toBe(html(text))
+    expect(inBlocks(text)).not.toContain('after')
+  })
+
+  it('render any text as markdown-it renders it whole', () => {
+    let seed = 7
+    const random = () => {
+      seed = (seed + 0x6d2b79f5) | 0
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+    }
+    const any = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!
+    const words = () =>
+      any([
+        'Plan the launch',
+        'راجع الخطة WEB-3',
+        `ask @[Maya](user:${ME}) about @WEB-3`,
+        'see [the plan][p] and [Q]',
+        '**bold** and `code` and _slanted_',
+        'https://example.com/a and https://board.test/w/acme',
+        `the @[Plan](doc:${PLAN}) page`,
+        '[x] done',
+        '[p]: https://example.com/inline',
+        '1. not first',
+        'a | b',
+      ])
+    const indent = () => any(['', '', '', ' ', '  ', '   ', '    ', '\t'])
+    const fence = () => any(['```', '```', '~~~', '````', '~~~~~'])
+    /** `inner` inside a quote or a list item, its lines carried on as markdown-it reads them, or
+     * lazily, or not at all. */
+    const nest = (inner: string): string => {
+      const lines = inner.split('\n')
+      const quote = random() < 0.5
+      const marker = any(['- ', '* ', '1. ', '10) ', '   - ', '-\t'])
+      const more = quote ? '> ' : ' '.repeat(marker.replace('\t', '  ').length)
+      return lines
+        .map((line, i) => {
+          if (i === 0) return (quote ? any(['> ', '>', '   > ']) : marker) + line
+          if (line === '') return quote ? any(['>', '> ', '']) : any(['', more])
+          return `${any([more, more, more, '', quote ? '>' : '  '])}${line}`
+        })
+        .join('\n')
+    }
+    const piece = (): string => {
+      switch (Math.floor(random() * 19)) {
+        case 16:
+          return nest(random() < 0.5 ? piece() : nest(piece()))
+        case 17:
+          return any([
+            '[ P ]: https://example.com/P',
+            '[q][]',
+            '[ p ] and [P][] and [p] [q]',
+            '* * *\n- a\n\n* * *',
+            '7. a\n8. b\n\n   9. c',
+            '\t- a\n\n\t- b',
+            ' \t```\n\n```',
+            '``````````\na\n\n```\n\n`````````` \t',
+            '`a\n\nb`',
+            '*\n\n1.\n\n-',
+            '> ```\n> a\n>\n> b\nlazy\n\n```',
+          ])
+        case 18: {
+          let deep = ''
+          for (let i = 0, levels = 2 + Math.floor(random() * 8); i < levels; i++) {
+            deep += `${' '.repeat(2 * i)}${any(['-', '1.'])} ${words()}\n${any(['', '\n'])}`
+          }
+          return deep.trimEnd()
+        }
+        case 0:
+          return `${'#'.repeat(1 + Math.floor(random() * 3))} ${words()}`
+        case 1:
+          return `${words()}\n${any(['===', '---', words()])}`
+        case 2:
+          return any(['---', '***', '- - -', '___', '* * *'])
+        case 3:
+        case 4: {
+          const marker = any(['-', '+', '*', '1.', '2)', '10.'])
+          const items = [`${marker} ${any(['', '[ ] ', '[x] '])}${words()}`]
+          for (let n = Math.floor(random() * 4); n > 0; n--) {
+            items.push(
+              any([
+                `${marker} ${words()}`,
+                `  ${words()}`,
+                `    ${words()}`,
+                `  - ${words()}`,
+                '',
+                marker,
+                `${any(['-', '1.'])} ${words()}`,
+                words(),
+              ]),
+            )
+          }
+          return items.join('\n')
+        }
+        case 5:
+          return [`> ${words()}`, any(['> ', '>', words(), `> > ${words()}`, `> ${words()}`])].join('\n')
+        case 6:
+        case 7: {
+          const open = `${indent()}${fence()}${any(['', 'js', ' ts', 'a`b', ' | x'])}`
+          const lines = [open]
+          for (let n = Math.floor(random() * 5); n > 0; n--) {
+            lines.push(any(['', 'code', '  code', '- item', '> quote', '```', '~~~', words(), `${indent()}${fence()}`]))
+          }
+          if (random() < 0.7) lines.push(`${indent()}${fence()}${any(['', '', ' ', '\t', 'x'])}`)
+          return lines.join('\n')
+        }
+        case 8:
+          return `${any(['    ', '\t'])}code\n${any(['', '    more'])}\n${any(['    ', '\t'])}end`
+        case 9:
+          return [
+            any(['| A | B |', '``` | a', 'A | B']),
+            any(['|---|---|', '---|---', '|-|']),
+            `| 1 | ${words()} |`,
+          ].join('\n')
+        case 10:
+          return any([
+            '[p]: https://example.com/p',
+            '[Q]: https://example.com/q "Q"',
+            '[q]:\n  https://example.com/q2',
+            '[p]: ftp://example.com/p',
+            '> [r]: https://example.com/r',
+          ])
+        case 11:
+          return `- item\n\n  ${fence()}\n  code\n\n${any(['  more', 'out', ''])}\n  ${fence()}`
+        case 12:
+          return `${indent()}${words()}`
+        default:
+          return words()
+      }
+    }
+    let blocks = 0
+    for (let n = 0; n < 2500; n++) {
+      const pieces: string[] = []
+      for (let count = 1 + Math.floor(random() * 10); count > 0; count--) pieces.push(piece())
+      let text = pieces[0]!
+      for (const p of pieces.slice(1)) text += any(['\n', '\n\n', '\n\n', '\n\n', '\n  \n', '\n\n\n', '\n\t\n']) + p
+      if (random() < 0.05) text = text.replace(/\n/g, () => any(['\n', '\r\n', '\r']))
+      if (random() < 0.02) text += '\0'
+      const cut = splitBlocks(text)
+      blocks += cut.length
+      expect(cut.join(''), JSON.stringify(text)).toBe(read(text))
+      expect(inBlocks(text), JSON.stringify(text)).toBe(html(text))
+    }
+    expect(blocks / 2500, 'blocks a text, on average').toBeGreaterThan(3)
+  })
+
+  it('keep the HTML of the blocks whose text and answers stay', () => {
+    const renderer = new BlockRenderer()
+    const keys = (text: string, by: Reader = reader) => renderer.render(text, by).map((b) => b.key)
+    const [a, b, c] = keys('a\n\nb\n\nc')
+    expect(new Set([a, b, c]).size).toBe(3)
+    const typed = keys('a\n\nbe\n\nc')
+    expect(typed[0]).toBe(a)
+    expect(typed[1]).not.toBe(b)
+    expect(typed[2]).toBe(c)
+    const same = keys('x\n\nx\n\nx')
+    expect(new Set(same).size, 'the same text three times is three blocks').toBe(3)
+
+    const text = `Hi @[Omar](user:${OMAR}).\n\nSee https://board.test/w/acme.\n\nPlain.`
+    const first = keys(text)
+    expect(keys(text, { ...reader }), 'another reader with the same answers').toEqual(first)
+    const renamed: Reader = { ...reader, person: (id) => (id === OMAR ? { name: 'Omar Haddad', me: false } : null) }
+    const now = renderer.render(text, renamed)
+    expect(now.map((b) => b.key)).toEqual([expect.not.stringMatching(`^${first[0]}$`), first[1], first[2]])
+    expect(now[0]!.html).toContain('@Omar Haddad')
+    const elsewhere = renderer.render(text, { ...renamed, origin: 'https://other.test' })
+    expect(elsewhere[0]!.key).toBe(now[0]!.key)
+    expect(elsewhere[1]!.key, 'a link to the app’s address opens elsewhere now').not.toBe(now[1]!.key)
+    expect(elsewhere[1]!.html).toContain('target="_blank"')
+    expect(elsewhere[2]!.key).toBe(now[2]!.key)
+  })
+
+  it('make again the blocks a changed link reference changes', () => {
+    const renderer = new BlockRenderer()
+    const render = (text: string) => renderer.render(text, reader)
+    expect(render('See [a].\n\nPlain.')[0]!.html).toBe('<p dir="ltr">See [a].</p>\n')
+    const first = render('[a]: https://example.com/one\n\nSee [a].\n\nPlain.')
+    expect(first[1]!.html, 'a reference defined now, after the block was made').toContain('https://example.com/one')
+    const changed = render('[a]: https://example.com/two\n\nSee [a].\n\nPlain.')
+    expect(changed[1]!.key).not.toBe(first[1]!.key)
+    expect(changed[1]!.html).toContain('https://example.com/two')
+    expect(changed[2]!.key).toBe(first[2]!.key)
+    const gone = render('[b]: https://example.com/two\n\nSee [a].\n\nPlain.')
+    expect(gone[1]!.html).toBe('<p dir="ltr">See [a].</p>\n')
+    const none = render('No references.\n\nSee [a].\n\nPlain.')
+    expect(none.map((b) => b.html).join('')).toBe(html('No references.\n\nSee [a].\n\nPlain.'))
+    const again = render('[a]: https://example.com/three\n\nSee [a].\n\nPlain.')
+    expect(again[1]!.html).toContain('https://example.com/three')
   })
 })
