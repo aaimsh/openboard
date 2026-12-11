@@ -237,6 +237,12 @@ test('an empty project’s Overview, and what it offers whoever can make labels 
   await expect(card(page, 'Labels')).toContainText('No labels yet.')
   await expect(card(page, 'Modules')).toContainText('No modules yet.')
   await expect(card(page, 'Modules').getByRole('link', { name: 'New Module…' })).toBeVisible()
+  // Links drawn as buttons look like buttons: not underlined, in the text's color.
+  const ink = await page.getByRole('main').evaluate((e) => getComputedStyle(e).color)
+  for (const name of ['New Module…', 'Add Labels…']) {
+    await expect(page.getByRole('link', { name }), name).toHaveCSS('text-decoration-line', 'none')
+    await expect(page.getByRole('link', { name }), name).toHaveCSS('color', ink)
+  }
   await card(page, 'Labels').getByRole('link', { name: 'Add Labels…' }).click()
   await expect(page).toHaveURL(/\/w\/acme\/p\/ESHD\/labels$/)
   expect(problems).toEqual([])

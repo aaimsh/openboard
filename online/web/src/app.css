@@ -18,7 +18,7 @@ button{cursor:pointer}
 .muted{color:var(--mute)}.faint{color:var(--faint)}
 svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #app{height:100%;display:flex;position:relative}
-a.it,a.li,a.card2{color:inherit;text-decoration:none}
+a.it,a.li,a.card2,a.btn{color:inherit;text-decoration:none}
 ul.plain,ol.plain{list-style:none;margin:0;padding:0}
 
 .side{width:248px;flex:none;background:var(--side);border-inline-end:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden;position:relative;z-index:1}

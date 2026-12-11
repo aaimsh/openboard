@@ -281,9 +281,11 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   the browser tests (Playwright), run against a real ob-server on a database of their own
   (`tests/e2e/server.mjs`); `speed.spec.ts` measures the plan's speed targets on the demo's
   projects, a board of 1,000 work items (as Kanban and as the List), a channel of 10,000 messages
-  and a page of 256 KB edited while someone reads it, `arabic.spec.ts` every screen in Arabic, chat's and pages' included, `guest.spec.ts` M3's exit check, a guest's whole path from
-  invite to reset link in two browsers, and M4's, a guest seeing and finding only their project's
-  channel and their own conversations, in the page and from the server, `chat-session.spec.ts`
+  and a page of 256 KB edited while someone reads it, `arabic.spec.ts` every screen in Arabic
+  (chat's, pages' and M6's included: names that mix Arabic and Latin letters keep their order in
+  sentences), `guest.spec.ts` M3's exit check, a guest's whole path from invite to reset link in two
+  browsers, and M4's, a guest seeing and finding only their project's channel and their own
+  conversations, in the page and from the server, `chat-session.spec.ts`
   people's chat sessions (`session.ts` and the store) run under Node against the server, without
   a page (`sessions.ts` runs them for pages), `docs-session.spec.ts` M5's exit check the same way,
   two people's sessions on one page

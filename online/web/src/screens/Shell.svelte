@@ -265,7 +265,7 @@
       return
     }
     if (ending) return
-    const { ImportJob, readExport, sizeRefusal } = reader
+    const { ImportJob, readExport, sizeRefusal, unreadable } = reader
     const refusal = sizeRefusal(file.name, file.size)
     if (refusal !== null) {
       toasts.show(refusal)
@@ -275,7 +275,7 @@
     try {
       text = await file.text()
     } catch {
-      if (!ending) toasts.show(`“${file.name}” couldn't be read.`)
+      if (!ending) toasts.show(unreadable(file.name))
       return
     }
     if (ending || snap === null) return

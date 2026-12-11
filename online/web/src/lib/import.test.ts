@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from './api'
-import { IMPORT_LIMIT, ImportJob, readExport, sizeRefusal, tooLarge } from './import.svelte'
+import { IMPORT_LIMIT, ImportJob, readExport, sizeRefusal, tooLarge, unreadable } from './import.svelte'
 import type { Call } from './state/calls'
 import type { ImportSummary } from './types/ImportSummary'
 import type { JsonValue } from './types/serde_json/JsonValue'
@@ -40,9 +40,14 @@ const settled = () => new Promise((done) => setTimeout(done, 0))
 describe('importing an export file', () => {
   it('takes a file that reads as an export, up to what the server takes', () => {
     expect(readExport('Export.json', '{"projects": [], "tasks": []}')).toEqual({ file: { projects: [], tasks: [] } })
+    // The file's name is isolated in the sentence (FSI, PDI), so an Arabic one keeps what follows it
+    // in place.
     for (const text of ['Buy milk', '', '[]', 'null', '12', '"text"', '{"projects": ']) {
-      expect(readExport('notes.txt', text), text).toEqual({ refusal: "“notes.txt” isn't an OpenBoard export file." })
+      expect(readExport('notes.txt', text), text).toEqual({
+        refusal: "“\u2068notes.txt\u2069” isn't an OpenBoard export file.",
+      })
     }
+    expect(unreadable('ملاحظات.json')).toBe("“\u2068ملاحظات.json\u2069” couldn't be read.")
     // What is sent is the file's JSON, which must be at most the server's limit, in bytes (é is two).
     expect(tooLarge({ a: 'é' }, 10)).toBe(false)
     expect(tooLarge({ a: 'éé' }, 10)).toBe(true)
@@ -50,13 +55,13 @@ describe('importing an export file', () => {
     const sized = (n: number) => `{"a": "${'x'.repeat(n - '{"a":""}'.length)}"}`
     expect(readExport('big.json', sized(IMPORT_LIMIT))).toHaveProperty('file')
     expect(readExport('big.json', sized(IMPORT_LIMIT + 1))).toEqual({
-      refusal: '“big.json” is too large to import: the server takes files of up to 20 MB.',
+      refusal: '“\u2068big.json\u2069” is too large to import: the server takes files of up to 20 MB.',
     })
     // A file can be larger than what is sent (spaces, line breaks), but not five times larger: it
     // isn't read then.
     expect(sizeRefusal('big.json', 5 * IMPORT_LIMIT)).toBeNull()
     expect(sizeRefusal('big.json', 5 * IMPORT_LIMIT + 1)).toBe(
-      '“big.json” is too large to import: the server takes files of up to 20 MB.',
+      '“\u2068big.json\u2069” is too large to import: the server takes files of up to 20 MB.',
     )
   })
 

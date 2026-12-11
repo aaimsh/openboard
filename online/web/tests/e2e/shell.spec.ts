@@ -173,6 +173,8 @@ test('a guest sees only the projects they were added to, and is told so', async 
     await expect(page).toHaveTitle('Not found · Acme')
   }
   await expect(page.getByText("This doesn't exist, or you don't have access.")).toBeVisible()
+  // A link drawn as a button looks like one: not underlined.
+  await expect(page.getByRole('link', { name: 'Go to Home' })).toHaveCSS('text-decoration-line', 'none')
   await page.getByRole('link', { name: 'Go to Home' }).click()
   await expect(page).toHaveURL('/w/acme')
   await expect(greeting(page)).toHaveText(/, Gus$/)

@@ -4,7 +4,7 @@
 // server's `import.done`). Its answer shows in its dialog, or as a toast once the dialog is closed.
 import { ApiError } from './api'
 import { importText, type Call, type ImportMode } from './state/calls'
-import { byteLength } from './state/text'
+import { byteLength, isolated } from './state/text'
 import type { ImportSummary } from './types/ImportSummary'
 import type { JsonValue } from './types/serde_json/JsonValue'
 import type { Visibility } from './types/Visibility'
@@ -17,8 +17,14 @@ export function tooLarge(file: JsonValue, limit = IMPORT_LIMIT): boolean {
   return byteLength(JSON.stringify(file)) > limit
 }
 
+// A file's name in a sentence is isolated (FSI, PDI), so an Arabic one keeps what follows it in place.
 function tooLargeText(name: string): string {
-  return `“${name}” is too large to import: the server takes files of up to ${IMPORT_LIMIT / 2 ** 20} MB.`
+  return `“${isolated(name)}” is too large to import: the server takes files of up to ${IMPORT_LIMIT / 2 ** 20} MB.`
+}
+
+/** Why a picked file wasn't imported when the browser couldn't read it. */
+export function unreadable(name: string): string {
+  return `“${isolated(name)}” couldn't be read.`
 }
 
 /** Why a picked file isn't even read, from its size alone (no export file's spaces and line breaks
@@ -37,7 +43,7 @@ export function readExport(name: string, text: string): { file: JsonValue } | { 
     file = null
   }
   if (typeof file !== 'object' || file === null || Array.isArray(file)) {
-    return { refusal: `“${name}” isn't an OpenBoard export file.` }
+    return { refusal: `“${isolated(name)}” isn't an OpenBoard export file.` }
   }
   if (tooLarge(file as JsonValue)) return { refusal: tooLargeText(name) }
   return { file: file as JsonValue }

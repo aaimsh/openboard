@@ -22,8 +22,4 @@
   h2 {
     margin: 0 0 6px;
   }
-  .btn {
-    color: inherit;
-    text-decoration: none;
-  }
 </style>

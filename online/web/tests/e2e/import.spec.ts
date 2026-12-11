@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { ImportSummary } from '../../src/lib/types/ImportSummary.ts'
+import { isolated } from '../../src/lib/state/text.ts'
 import type { ProjectRecord } from '../../src/lib/types/ProjectRecord.ts'
 import { call, owner } from './owner.ts'
 import { OWNER } from './people.ts'
@@ -257,7 +258,7 @@ test('File > Import… by its key: the server’s refusal shows in the dialog, R
 
   // What isn't an export file, or is more than the server takes, is refused before any dialog.
   await pick(page, importKey, { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Milk, eggs') })
-  await expect(toast(page, "“notes.txt” isn't an OpenBoard export file.")).toBeVisible()
+  await expect(toast(page, `“${isolated('notes.txt')}” isn't an OpenBoard export file.`)).toBeVisible()
   // (Large files are picked from disk: Chromium picks nothing from a path with the test's title in
   // it, which has letters beyond ASCII.)
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-import-'))
@@ -265,7 +266,8 @@ test('File > Import… by its key: the server’s refusal shows in the dialog, R
     const big = path.join(dir, 'big.json')
     fs.writeFileSync(big, JSON.stringify({ ...harbor(), padding: 'x'.repeat(20 * 2 ** 20) }))
     await pick(page, importKey, big)
-    const tooLarge = (name: string) => `“${name}” is too large to import: the server takes files of up to 20 MB.`
+    const tooLarge = (name: string) =>
+      `“${isolated(name)}” is too large to import: the server takes files of up to 20 MB.`
     await expect(toast(page, tooLarge('big.json'))).toBeVisible()
     // One five times that isn't even read (read, its zeros wouldn't be an export file either).
     const huge = path.join(dir, 'huge.json')

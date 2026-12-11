@@ -33,6 +33,9 @@ const KHALID = 'خالد الزهراني'
 const FATIMA = 'فاطمة الدوسري'
 const LIBRARY = 'مكتبة الفريق'
 const MINUTES = 'محضر الاجتماع الأسبوعي'
+/** An Arabic name with a Latin part: in a sentence, only an isolated name keeps its order. */
+const PLAN = 'خطة النشر v2'
+const AISHA = 'عائشة المالكي'
 /** Around a name in a sentence (FSI, PDI), so the words after it keep their place. */
 const FSI = '\u2068'
 const PDI = '\u2069'
@@ -868,6 +871,204 @@ test('pages with Arabic titles, text and names: the sidebar, a project’s Docs 
   const arabicPlace = await linesUp(titled(mentionedIn, MINUTES))
   oneColumn((await fromTheLeft(titled(mentionedIn, 'Rtl welcome letter'))).text.left, arabicPlace.text.left)
   expect(problems).toEqual([])
+})
+
+test('the List, the Overview, Project Settings, Pinned, Manage Projects, the delete question, Import and Cmd-K, with Arabic names', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  const workspace = 'استوديو Acme'
+  await call(o, 'PATCH', `/workspaces/${o.ws}`, { name: workspace })
+  try {
+    const p = await project(o, PLAN, 'RTLM')
+    await call(o, 'PATCH', `/projects/${p.id}`, { notes: 'خطة نشر الموقع الجديد قبل نهاية الشهر، مع مراجعة كل صفحة.' })
+    const ln = await lanes(o, p)
+    await call(o, 'PATCH', `/lanes/${ln.doing}`, { name: 'قيد العمل' })
+    const design = await call(o, 'POST', `/projects/${p.id}/labels`, { name: 'تصميم' })
+    const english = await call(o, 'POST', `/projects/${p.id}/labels`, { name: 'Design' })
+    const launch = await call(o, 'POST', `/projects/${p.id}/modules`, { name: 'الإطلاق v1' })
+    const aisha = await join(o, playwright, baseURL!, { name: AISHA, email: 'aisha.rtl@example.com', role: 'admin' })
+    const people = await call<PersonRecord[]>(o, 'GET', `/workspaces/${o.ws}/members`)
+    const maya = people.find((person) => person.email === OWNER.email)!
+    await task(o, p, {
+      title: MIXED,
+      label_ids: [design.id],
+      module_id: launch.id,
+      assignee_id: aisha.id,
+      lane_id: ln.todo,
+    })
+    await task(o, p, { title: ENGLISH, label_ids: [english.id], assignee_id: maya.id, lane_id: ln.todo })
+    const harakat = await task(o, p, { title: HARAKAT, lane_id: ln.doing })
+    const q = await project(o, 'Rtl English launch', 'RTLN')
+    const proofread = await task(o, q, { title: 'Proofread the launch copy', lane_id: (await lanes(o, q)).todo })
+    for (const item of [harakat, proofread]) {
+      await call(aisha, 'POST', `/workspaces/${o.ws}/pins`, { kind: 'task', item_id: item.id })
+    }
+    const page = await signedIn(browser, aisha.email)
+    const problems = await watch(page)
+    const main = page.getByRole('main')
+
+    // The List: a lane's name in its heading, and titles in one column, whatever their script.
+    await page.goto('/w/acme/p/RTLM')
+    await expect(main.getByRole('heading', { level: 1, name: PLAN })).toBeVisible()
+    await page.keyboard.press('Shift+L')
+    const doing = main.getByRole('region', { name: 'قيد العمل', exact: true })
+    const laneName = await drawn(doing.locator('h3 [id^="list-"]'))
+    expect(laneName.direction, 'reads right to left').toBe('rtl')
+    expect(laneName.first.left, 'its first letter on the right').toBeGreaterThan(laneName.last.left)
+    const todo = main.getByRole('region', { name: 'To Do', exact: true })
+    const listed = (within: Locator, title: string) =>
+      within.locator('li[data-task]').filter({ hasText: title }).locator('.t')
+    const mixed = await linesUp(listed(todo, MIXED))
+    await leftToRight(listed(todo, MIXED), ['اليوم', 'W', '2', 'راجع'])
+    oneColumn((await fromTheLeft(listed(todo, ENGLISH))).text.left, mixed.text.left)
+    oneColumn((await linesUp(listed(doing, HARAKAT))).text.left, mixed.text.left)
+    const chips = todo.locator('li[data-task]').filter({ hasText: MIXED }).locator('.chip bdi')
+    await expect(chips).toHaveText(['تصميم', 'الإطلاق v1'])
+    for (const chip of await chips.all()) {
+      expect((await drawn(chip)).direction, (await chip.textContent()) ?? '').toBe('rtl')
+    }
+
+    // The Overview: the description from the right edge; lanes, people, labels and modules each in
+    // one column.
+    await page.keyboard.press('2')
+    await expect(page).toHaveURL(/\/w\/acme\/p\/RTLM\/overview$/)
+    await fromTheRight(main.locator('p.about'))
+    const perLane = main.getByRole('region', { name: 'Per lane' })
+    const lane = await linesUp(perLane.locator('.t', { hasText: 'قيد العمل' }))
+    oneColumn((await fromTheLeft(perLane.locator('.t', { hasText: 'To Do' }))).text.left, lane.text.left)
+    const perPerson = main.getByRole('region', { name: 'Open work per person' })
+    const her = await linesUp(perPerson.locator('.t', { hasText: AISHA }))
+    oneColumn((await fromTheLeft(perPerson.locator('.t', { hasText: OWNER.name }))).text.left, her.text.left)
+    const labels = main.getByRole('region', { name: 'Labels' })
+    const label = await linesUp(labels.locator('.t', { hasText: 'تصميم' }))
+    oneColumn((await fromTheLeft(labels.locator('.t', { hasText: 'Design' }))).text.left, label.text.left)
+    const modules = main.getByRole('region', { name: 'Modules' })
+    await linesUp(modules.locator('.t', { hasText: 'الإطلاق v1' }))
+    await modules.getByRole('button', { name: 'Pin الإطلاق v1', exact: true }).click()
+    await expect(modules.getByRole('button', { name: 'Unpin الإطلاق v1', exact: true })).toBeEnabled()
+
+    // Project Settings: the name and notes take the direction of what is typed; the key reads left
+    // to right.
+    await page.keyboard.press('Shift+S')
+    const settings = page.getByRole('dialog', { name: 'Project Settings' })
+    expect(await typedDirection(settings.getByRole('textbox', { name: 'Name', exact: true }))).toBe('rtl start')
+    expect(await typedDirection(settings.getByRole('textbox', { name: 'Notes', exact: true }))).toBe('rtl start')
+    expect(await typedDirection(settings.getByRole('textbox', { name: 'Key', exact: true }))).toBe('ltr start')
+    await page.keyboard.press('Escape')
+    await expect(settings).toHaveCount(0)
+
+    // Cmd-K: the project's commands name it in their sentences.
+    await page.keyboard.press('ControlOrMeta+k')
+    const search = page.getByRole('combobox', { name: 'Search' })
+    const results = page.getByRole('listbox', { name: 'Results' })
+    await search.fill('Archive')
+    await leftToRight(results.getByRole('option', { name: `Archive ${PLAN}` }).locator('.t'), [
+      'Archive',
+      'النشر',
+      'خطة',
+    ])
+    await search.fill('Delete')
+    await leftToRight(results.getByRole('option', { name: `Delete ${PLAN}…` }).locator('.t'), [
+      'Delete',
+      'النشر',
+      'خطة',
+      '…',
+    ])
+    await page.keyboard.press('Escape')
+
+    // Pinned: each project's name over its pins, in one column whatever its script; a module's name
+    // in its sentence; the row lifted to drag reads right to left.
+    await sidebar(page)
+      .getByRole('link', { name: /^Pinned/ })
+      .click()
+    const group = await linesUp(main.locator('.pgroup h2 .t', { hasText: PLAN }))
+    oneColumn(
+      (await fromTheLeft(main.locator('.pgroup h2 .t', { hasText: 'Rtl English launch' }))).text.left,
+      group.text.left,
+    )
+    const pinned = await linesUp(row(main, HARAKAT))
+    oneColumn((await fromTheLeft(row(main, 'Proofread the launch copy'))).text.left, pinned.text.left)
+    const moduleRow = main.locator('a.li').filter({ hasText: 'Module:' })
+    await leftToRight(moduleRow.locator('.t'), ['Module', 'v1', 'الإطلاق'])
+    const from = (await row(main, HARAKAT).boundingBox())!
+    const to = (await moduleRow.boundingBox())!
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 4 })
+    const lifted = page.locator('.lifted .t')
+    await expect(lifted).toHaveText(HARAKAT)
+    const copy = await drawn(lifted)
+    expect(copy.direction, 'reads right to left').toBe('rtl')
+    expect(copy.first.left, 'its first letter on the right').toBeGreaterThan(copy.last.left)
+    await page.keyboard.press('Escape')
+    await expect(lifted).toHaveCount(0)
+    await page.mouse.up()
+    await expect(page).toHaveURL('/w/acme/pinned')
+
+    // Manage Projects: names in one column, and the row lifted to drag reads right to left; the
+    // question before deleting names the project in its sentence, and going back keeps the list.
+    await page.keyboard.press('Shift+P')
+    const manage = page.getByRole('dialog', { name: 'Manage Projects' })
+    const named = await linesUp(manage.locator('.names .t', { hasText: PLAN }))
+    oneColumn(
+      (await fromTheLeft(manage.locator('.names .t', { hasText: 'Rtl English launch' }))).text.left,
+      named.text.left,
+    )
+    const ours = manage.locator('li[data-row]').filter({ hasText: PLAN })
+    await ours.scrollIntoViewIfNeeded()
+    const at = (await ours.boundingBox())!
+    await page.mouse.move(at.x + 60, at.y + at.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(at.x + 60, at.y + at.height / 2 + 20, { steps: 4 })
+    await expect(lifted).toHaveText(PLAN)
+    const moving = await drawn(lifted)
+    expect(moving.direction, 'reads right to left').toBe('rtl')
+    expect(moving.first.left, 'its first letter on the right').toBeGreaterThan(moving.last.left)
+    await page.keyboard.press('Escape')
+    await expect(lifted).toHaveCount(0)
+    await page.mouse.up()
+    await expect(manage).toBeVisible()
+    await manage.getByRole('button', { name: `Delete ${PLAN}…`, exact: true }).click()
+    const question = page.getByRole('dialog', { name: `Delete “${PLAN}”?` })
+    await leftToRight(question.getByRole('heading'), ['Delete', 'v2', 'النشر', 'خطة', '?'])
+    await question.getByRole('button', { name: 'Cancel' }).click()
+    await expect(manage).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+
+    // Import: the file's name and the workspace's in their sentences, as in a toast; the server is
+    // never asked.
+    const asked: string[] = []
+    await page.route(/\/api\/v1\/workspaces\/[^/]+\/import\?/, (route) => {
+      asked.push(route.request().url())
+      return route.abort()
+    })
+    const pick = async (name: string, text: string) => {
+      const chooser = page.waitForEvent('filechooser')
+      await page.keyboard.press('Alt+Shift+O')
+      await (await chooser).setFiles({ name, mimeType: 'application/json', buffer: Buffer.from(text) })
+    }
+    await pick('نسخة الفريق.json', '{}')
+    const importing = page.getByRole('dialog', { name: 'Import “نسخة الفريق.json”?' })
+    await leftToRight(importing.getByRole('heading'), ['Import', 'json', 'الفريق', 'نسخة', '?'])
+    await importing.getByRole('button', { name: 'Replace All…' }).click()
+    const replace = page.getByRole('dialog', { name: `Replace every project in ${workspace}?` })
+    await leftToRight(replace.getByRole('heading'), ['in', 'Acme', 'استوديو', '?'])
+    await replace.getByRole('button', { name: 'Go Back' }).click()
+    await importing.getByRole('button', { name: 'Cancel' }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await pick('ملاحظات الفريق.txt', 'ملاحظات')
+    const refused = page.locator('#toasts .toast').filter({ hasText: 'export file' })
+    await expect(refused).toHaveText(`“${FSI}ملاحظات الفريق.txt${PDI}” isn't an OpenBoard export file.`)
+    await leftToRight(refused, ['“', 'txt', 'الفريق', 'ملاحظات', '”', 'isn'])
+    expect(asked).toEqual([])
+    expect(problems).toEqual([])
+  } finally {
+    await call(o, 'PATCH', `/workspaces/${o.ws}`, { name: WORKSPACE })
+  }
 })
 
 test('the app’s font draws Arabic with its harakat, in titles, notes and code: no other font fills in', async ({
