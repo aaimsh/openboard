@@ -548,6 +548,8 @@ interface Written {
   type: NodeType
   marker: string | null
   source: Source | null
+  /** It follows the block it followed as read. */
+  follows: boolean
 }
 
 function write(doc: Node, kept: boolean): string {
@@ -575,7 +577,7 @@ function write(doc: Node, kept: boolean): string {
       source = page.sources[next]!
       sources.set(node, source)
     }
-    const follows =
+    const follows: boolean =
       source !== null &&
       (last === null ? source.index === 0 : last.source?.page === source.page && last.source.index + 1 === source.index)
     // As read only where it reads as itself: fenced code left open only last; a block that starts
@@ -624,12 +626,19 @@ function write(doc: Node, kept: boolean): string {
     out += text
     if (source !== null) next = source.index + 1
     else next += 1
-    last = { type: node.type, marker, source }
+    last = { type: node.type, marker, source, follows }
   }
   if (last?.source != null && last.source.index === last.source.page.sources.length - 1) {
     out += last.source.after
-  } else if (page?.newline === true && out !== '' && !/[\r\n]$/.test(out)) {
-    out += eol
+  } else {
+    // A block moved to the end, written as read, leaves behind the blank lines it had before the
+    // block after it (markdown-it counts them in a list's last item), unless they are code's (left
+    // open in the item); its last line keeps its end (markdown-it drops a last line of spaces
+    // without one, which code left open in a quote would lose).
+    if (last?.source != null && !last.follows && last.source.ending === null) {
+      out = out.replace(/(\r\n|\r|\n)[ \t\r\n]*$/, '$1')
+    }
+    if (page?.newline === true && out !== '' && !/[\r\n]$/.test(out)) out += eol
   }
   return out
 }

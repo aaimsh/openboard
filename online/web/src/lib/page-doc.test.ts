@@ -290,6 +290,25 @@ describe('a page as a document', () => {
     expect(writePage(typed(read, at(2) + 6, 'd'))).toBe('Intro\n\n\n- a\n- b\n\n> quoted\n')
   })
 
+  it('ends the page as it did, after a block that wasn’t last moves to the end', () => {
+    // Its last line with its end, as read: markdown-it drops a last line of spaces without one (in
+    // code left open in a quote, a line of `>` and spaces too), so it keeps it even where the page
+    // had none.
+    const read = readPage('* x\n\nSome *em*')
+    expect(writePage(doc(read.child(1), read.child(0)))).toBe('Some *em*\n\n* x\n')
+    const open = readPage('>- item\n>\n>  ~~~~~\n>  code\n>\n> \n  ```')
+    expect(writePage(doc(open.child(1), open.child(0)))).toBe('```\n```\n\n>- item\n>\n>  ~~~~~\n>  code\n>\n> \n')
+    const back = canonical(readPage(writePage(doc(open.child(1), open.child(0)))))
+    const quote = canonical(doc(open.child(0))).child(0)
+    expect(back.child(1).toJSON(), 'its code as read').toEqual(quote.toJSON())
+    const ended = readPage('* x\n\n\nSome *em*\n')
+    expect(writePage(doc(ended.child(1), ended.child(0)))).toBe('Some *em*\n\n* x\n')
+    // Where it was, what was after it taken out: its text as read, to the letter.
+    expect(writePage(doc(ended.child(0)))).toBe('* x\n\n\n')
+    const crlf = readPage('* x\r\n\r\nSome *em*\r\n')
+    expect(writePage(doc(crlf.child(1), crlf.child(0)))).toBe('Some *em*\r\n\r\n* x\r\n')
+  })
+
   it('writes a block changed and changed back (Undo) as it was', () => {
     const page = 'One   \n\n* two'
     const read = readPage(page)
@@ -332,9 +351,9 @@ describe('a page as a document', () => {
     const listThenTable = doc(table.child(0), table.child(2))
     expect(writePage(listThenTable)).toBe('* a\n\n| \\* A | B |\n| --- | --- |\n')
     expect(json(readPage(writePage(listThenTable)))).toEqual(json(canonical(listThenTable)))
-    // A list of that bullet after a table that starts with one is a list of its own (as read, with
-    // the blank line markdown-it counts in its last item).
-    expect(writePage(doc(table.child(2), table.child(0)))).toBe('* A | B\n  ---|---\n\n* a\n\n')
+    // A list of that bullet after a table that starts with one is a list of its own (as read; last
+    // now, without the blank line markdown-it counts in its last item).
+    expect(writePage(doc(table.child(2), table.child(0)))).toBe('* A | B\n  ---|---\n\n* a\n')
   })
 
   it('writes afresh a page whose links point to definitions elsewhere, each link with its address', () => {
@@ -830,6 +849,22 @@ describe('any page and any document', () => {
       if (k > 0 && !(k === spans.length - 1 && /^ {0,3}(```|~~~)/.test(page.slice(spans[k - 1]![0])))) {
         expect(text.startsWith(page.slice(0, spans[k - 1]![1])), label).toBe(true)
       }
+    }
+  }, 60_000)
+
+  it('reads back a page whose blocks were moved, or copied, as each moved block reads', () => {
+    for (let n = 0; n < 1500; n++) {
+      const page = randomPage()
+      if (/^ {0,3}\[[^\]]+\]:/m.test(page)) continue
+      const read = readPage(page)
+      if (read.childCount < 2) continue
+      const blocks = [...read.content.content]
+      const [moved] = blocks.splice(count(blocks.length - 1), 1)
+      blocks.splice(count(blocks.length), 0, moved!)
+      if (random() < 0.3) blocks.splice(count(blocks.length), 0, moved!)
+      const edited = read.type.create(null, blocks)
+      const text = writePage(edited)
+      expect(json(canonical(readPage(text))), JSON.stringify([page, text])).toEqual(json(canonical(edited)))
     }
   }, 60_000)
 })

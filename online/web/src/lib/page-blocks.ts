@@ -194,15 +194,17 @@ function hidden(): HTMLElement {
   return span
 }
 
-/** A checklist item's box, before its text, as the formatted page draws it. */
+/** A checklist item's box, before its text, as the formatted page draws it: a box to tick here (a
+ * click, or Cmd-Return in its text, `page-commands.ts`). */
 function box(pos: number, done: boolean): Decoration {
   return Decoration.widget(
     pos,
     () => {
       const mark = document.createElement('span')
       mark.className = 'check'
-      mark.setAttribute('role', 'img')
-      mark.setAttribute('aria-label', done ? 'Done' : 'Not done')
+      mark.setAttribute('role', 'checkbox')
+      mark.setAttribute('aria-checked', String(done))
+      mark.setAttribute('aria-label', 'Done')
       mark.textContent = done ? '☑' : '☐'
       return mark
     },

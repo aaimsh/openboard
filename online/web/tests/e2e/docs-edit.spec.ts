@@ -210,11 +210,11 @@ test('Markdown typed is formatted as it is typed, Backspace at a block’s start
   for (const [tag, word] of Object.entries(marked)) await expect(words.locator(tag)).toHaveText(word)
   await expect(blocks(page).nth(2).getByRole('listitem')).toHaveText(['ink', 'pens'])
   await expect(blocks(page).nth(3).getByRole('listitem')).toHaveText(['buy', 'pay'])
-  // A checklist's item, with its box as the formatted page draws it.
+  // A checklist's item, with its box as the formatted page draws it, a box to tick here.
   const post = blocks(page).nth(4).getByRole('listitem')
   await expect(post).toHaveText('☐post')
   await expect(post).toHaveAttribute('data-checked', 'false')
-  await expect(post.getByRole('img', { name: 'Not done' })).toHaveCount(1)
+  await expect(post.getByRole('checkbox', { name: 'Done' })).not.toBeChecked()
   await expect(blocks(page).nth(6)).toHaveText('let ink = 1')
   const written =
     '## Plan\n\nSome **bold**, *slanted* and `coded` words.\n\n- ink\n- pens\n\n1. buy\n2. pay\n\n- [ ] post\n\n' +

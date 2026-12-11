@@ -55,8 +55,12 @@ export function placeBy(
   return { x: Math.round(x), y: Math.round((up ? caret.top : caret.bottom) - box.top + (up ? -4 : 4)), up }
 }
 
-/** The next suggestion down (`1`) or up (`-1`), round from the last to the first. */
-export function moved(picker: Picker, by: 1 | -1): Picker {
+/** The next suggestion down (`1`) or up (`-1`), round from the last to the first (in `/`'s menu
+ * too). */
+export function moved<T extends { readonly items: readonly unknown[]; readonly selected: number }>(
+  picker: T,
+  by: 1 | -1,
+): T {
   const n = picker.items.length
   return { ...picker, selected: (picker.selected + by + n) % n }
 }

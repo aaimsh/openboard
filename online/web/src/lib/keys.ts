@@ -6,9 +6,9 @@
 // keys, pressed while the keyboard isn't writing in a field, and Cmd-K (Ctrl-K off a Mac), which
 // opens search from anywhere.
 //
-// The notation: a key (`c`, `/`, `1`, `escape`) after the modifiers held (`shift+c`, `mod+k`,
-// `alt+shift+q`), where `mod` is Cmd on a Mac and Ctrl elsewhere; or two presses one after the
-// other (`g h`).
+// The notation: a key (`c`, `/`, `1`, `escape`; `up`, `down` and `enter`, which only a page's
+// editor uses) after the modifiers held (`shift+c`, `mod+k`, `alt+shift+q`), where `mod` is Cmd on
+// a Mac and Ctrl elsewhere; or two presses one after the other (`g h`).
 
 /** One press: a key and the modifiers held with it. */
 export interface Chord {
@@ -20,7 +20,7 @@ export interface Chord {
 
 type Modifier = 'mod' | 'alt' | 'shift'
 const MODIFIERS: readonly string[] = ['mod', 'alt', 'shift']
-const KEY = /^(?:[a-z0-9/]|escape)$/
+const KEY = /^(?:[a-z0-9/]|escape|up|down|enter)$/
 
 /** The presses a shortcut is made of: one, or two in a row. */
 export function parseShortcut(text: string): Chord[] {
@@ -42,16 +42,24 @@ export function parseShortcut(text: string): Chord[] {
 /** Cmd, Option and the rest are a Mac's; Ctrl and Alt everyone else's. */
 export const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform)
 
-function keyText(key: string): string {
-  return key === 'escape' ? 'Esc' : key.toUpperCase()
+/** Keys that aren't a letter, digit or `/`: as people read them, and as ARIA names them. */
+const NAMED: Readonly<Record<string, readonly [mac: string, other: string, aria: string]>> = {
+  escape: ['Esc', 'Esc', 'Escape'],
+  up: ['↑', '↑', 'ArrowUp'],
+  down: ['↓', '↓', 'ArrowDown'],
+  enter: ['↩', 'Enter', 'Enter'],
+}
+
+function keyText(key: string, mac: boolean): string {
+  return Object.hasOwn(NAMED, key) ? NAMED[key]![mac ? 0 : 1] : key.toUpperCase()
 }
 
 /** Each press as people read it: `⌘K` on a Mac, `Ctrl+K` elsewhere; `G`, `H` for two in a row. */
 export function shortcutText(text: string, mac: boolean): string[] {
   return parseShortcut(text).map((c) =>
     mac
-      ? `${c.alt ? '⌥' : ''}${c.shift ? '⇧' : ''}${c.mod ? '⌘' : ''}${keyText(c.key)}`
-      : [c.mod && 'Ctrl', c.alt && 'Alt', c.shift && 'Shift', keyText(c.key)].filter(Boolean).join('+'),
+      ? `${c.alt ? '⌥' : ''}${c.shift ? '⇧' : ''}${c.mod ? '⌘' : ''}${keyText(c.key, mac)}`
+      : [c.mod && 'Ctrl', c.alt && 'Alt', c.shift && 'Shift', keyText(c.key, mac)].filter(Boolean).join('+'),
   )
 }
 
@@ -62,7 +70,7 @@ export function ariaShortcuts(texts: readonly string[], mac: boolean): string | 
     .map(parseShortcut)
     .filter((chords) => chords.length === 1)
     .map(([c]) => {
-      const key = c!.key === 'escape' ? 'Escape' : c!.key.toUpperCase()
+      const key = Object.hasOwn(NAMED, c!.key) ? NAMED[c!.key]![2] : c!.key.toUpperCase()
       return [c!.mod && (mac ? 'Meta' : 'Control'), c!.alt && 'Alt', c!.shift && 'Shift', key].filter(Boolean).join('+')
     })
   return named.length === 0 ? undefined : named.join(' ')

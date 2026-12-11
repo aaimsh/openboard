@@ -37,3 +37,17 @@ img.ProseMirror-separator{display:inline!important;border:none!important;margin:
 .pm .ref-title{text-decoration:none;padding-inline-end:5px;border-start-end-radius:4px;border-end-end-radius:4px}
 .pm .ref.hid,.pm .ref-title.hid{background:var(--side);color:var(--mute)}
 .pm .ref-link{color:var(--acc-ink)}
+/* The handle beside each block (page-handles.ts): + adds a block after it, the grip drags it or
+   opens its menu. It shows by the block the mouse is over, on the side the block reads from; not
+   where nothing hovers (a phone). The block whose menu is open shows as chosen. */
+.handle{position:absolute;z-index:5;display:flex;gap:1px;opacity:0;pointer-events:none;transition:opacity .12s;user-select:none}
+.handle.show{opacity:1;pointer-events:auto}.handle.rtl{flex-direction:row-reverse}
+.handle button{display:grid;place-items:center;width:22px;height:24px;padding:0;border:0;border-radius:5px;background:none;color:var(--faint)}
+.handle button:hover{background:var(--hover);color:var(--ink)}
+.handle .grip{width:18px;cursor:grab}.handle .grip:active{cursor:grabbing}.handle .grip svg.i{stroke-width:3}
+@media (hover:none){.handle{display:none}}
+.pm .picked{background:var(--sel);border-radius:4px;box-shadow:0 0 0 3px var(--sel)}
+/* A checklist item's box ticks with a click. */
+.pm[contenteditable=true] .check{cursor:pointer}
+.drop-line{position:absolute;z-index:6;height:2px;border-radius:1px;background:var(--acc);pointer-events:none;display:none}
+.drop-line.show{display:block}

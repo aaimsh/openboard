@@ -32,7 +32,9 @@ describe('shortcuts', () => {
     expect(parseShortcut('/')).toEqual([chord('/')])
     expect(parseShortcut('1')).toEqual([chord('1')])
     expect(parseShortcut('escape')).toEqual([chord('escape')])
-    for (const wrong of ['', 'C', 'ctrl+k', 'cmd+k', 'shift+', 'g h j', 'mod+mod+k', 'f1', 'g  h', ' c', '+c']) {
+    expect(parseShortcut('shift+mod+up')).toEqual([chord('up', { shift: true, mod: true })])
+    expect(parseShortcut('mod+enter')).toEqual([chord('enter', { mod: true })])
+    for (const wrong of ['', 'C', 'ctrl+k', 'cmd+k', 'shift+', 'g h j', 'mod+mod+k', 'f1', 'g  h', ' c', '+c', 'left']) {
       expect(() => parseShortcut(wrong), wrong).toThrow()
     }
   })
@@ -51,6 +53,10 @@ describe('shortcuts', () => {
     expect(shortcutText('/', false)).toEqual(['/'])
     expect(shortcutText('2', false)).toEqual(['2'])
     expect(shortcutText('escape', true)).toEqual(['Esc'])
+    expect(shortcutText('shift+mod+up', true)).toEqual(['⇧⌘↑'])
+    expect(shortcutText('shift+mod+down', false)).toEqual(['Ctrl+Shift+↓'])
+    expect(shortcutText('mod+enter', true)).toEqual(['⌘↩'])
+    expect(shortcutText('mod+enter', false)).toEqual(['Ctrl+Enter'])
   })
 
   it("names them for screen readers, all but two presses in a row, which ARIA can't say", () => {
@@ -60,6 +66,8 @@ describe('shortcuts', () => {
     expect(ariaShortcuts(['shift+c'], true)).toBe('Shift+C')
     expect(ariaShortcuts(['c'], false)).toBe('C')
     expect(ariaShortcuts(['escape'], false)).toBe('Escape')
+    expect(ariaShortcuts(['shift+mod+up', 'shift+mod+down'], true)).toBe('Meta+Shift+ArrowUp Meta+Shift+ArrowDown')
+    expect(ariaShortcuts(['mod+enter'], false)).toBe('Control+Enter')
     expect(ariaShortcuts(['g h'], false)).toBeUndefined()
   })
 

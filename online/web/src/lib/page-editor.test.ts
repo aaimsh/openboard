@@ -2,7 +2,18 @@ import type { Node } from 'prosemirror-model'
 import { EditorState, NodeSelection, TextSelection } from 'prosemirror-state'
 import { describe, expect, test } from 'vitest'
 import { canonical, freshPage, readPage, schema, writePage } from './page-doc'
-import { copiedText, markdownPasted, mentionWritten, moves, pastedSlice, replacing, typingAt } from './page-editor'
+import {
+  acted,
+  blockInfo,
+  caretInto,
+  copiedText,
+  markdownPasted,
+  mentionWritten,
+  moves,
+  pastedSlice,
+  replacing,
+  typingAt,
+} from './page-editor'
 
 const N = schema.nodes
 const M = schema.marks
@@ -173,11 +184,17 @@ describe('text replaced other than by typing', () => {
 
 describe('what @ is offered', () => {
   test('the text of the caret’s block up to it, a mention and a line break one place each', () => {
-    expect(typingAt(editing('Ask @ma‸'))).toEqual({ text: 'Ask @ma', start: 1 })
-    expect(typingAt(editing(`@[Maya Chen](user:${MAYA}) and @o‸`))).toEqual({ text: '￼ and @o', start: 1 })
-    expect(typingAt(editing('Line one\\\nAsk @o‸'))).toEqual({ text: 'Line one\nAsk @o', start: 1 })
-    expect(typingAt(editing('- item @x‸'))).toEqual({ text: 'item @x', start: 3 })
-    expect(typingAt(editing('First\n\nSecond @‸ line'))).toEqual({ text: 'Second @', start: 8 })
+    const text = (text: string, start: number) => ({ text, start, cell: false })
+    expect(typingAt(editing('Ask @ma‸'))).toEqual(text('Ask @ma', 1))
+    expect(typingAt(editing(`@[Maya Chen](user:${MAYA}) and @o‸`))).toEqual(text('￼ and @o', 1))
+    expect(typingAt(editing('Line one\\\nAsk @o‸'))).toEqual(text('Line one\nAsk @o', 1))
+    expect(typingAt(editing('- item @x‸'))).toEqual(text('item @x', 3))
+    expect(typingAt(editing('First\n\nSecond @‸ line'))).toEqual(text('Second @', 8))
+    expect(typingAt(editing('| A |\n|---|\n| b @x‸ |')), 'in a table’s cell').toEqual({
+      text: 'b @x',
+      start: 11,
+      cell: true,
+    })
   })
 
   test('nothing in code, nor while text is chosen', () => {
@@ -213,5 +230,47 @@ describe('what @ is offered', () => {
     expect(mentionWritten(state, 20, { text: '@WEB-1' }), 'after the caret').toBeNull()
     const chosen = editing('Ask ‸@ma‸')
     expect(mentionWritten(chosen, 5, { text: '@WEB-1' }), 'text chosen').toBeNull()
+  })
+})
+
+describe('a block’s menu', () => {
+  test('says what kind the block is, whether it has lines to turn, and where it is', () => {
+    const state = editing('# Plan\n\n- [ ] ink\n- [x] paper\n\n---\n\n> Note\n\n| A |\n|---|\n| b |')
+    const info = (pos: number) => blockInfo(state, pos)
+    expect(info(0)).toEqual({ kind: 'h1', turnable: true, first: true, last: false })
+    expect(info(6), 'a list is its items: none starts there').toBeNull()
+    expect(info(7)).toEqual({ kind: 'checklist', turnable: true, first: true, last: false })
+    expect(info(8), 'its text').toBeNull()
+    expect(info(14)).toEqual({ kind: 'checklist', turnable: true, first: false, last: true })
+    expect(info(24)).toEqual({ kind: null, turnable: false, first: false, last: false })
+    expect(info(25)).toEqual({ kind: 'quote', turnable: true, first: false, last: false })
+    expect(info(33)).toEqual({ kind: null, turnable: false, first: false, last: true })
+  })
+
+  test('does what it was asked to the block, from the caret put in it', () => {
+    const page = 'A‸\n\n- one\n- two\n\nB'
+    const doing = (what: Parameters<typeof acted>[2], pos: number) => {
+      let state = editing(page)
+      const into = caretInto(state, pos)
+      if (into !== null) state = state.apply(into)
+      const tr = acted(state, pos, what)
+      return tr === null ? null : shown(state.apply(tr))
+    }
+    expect(doing('duplicate', 4)).toBe('A\n\n- one\n- ‸one\n- two\n\nB')
+    expect(doing('down', 4)).toBe('A\n\n- two\n- one‸\n\nB')
+    expect(doing('up', 4), 'the first of its list').toBeNull()
+    expect(doing('delete', 11)).toBe('A\n\n- one\n\n‸B')
+    expect(doing('h2', 4)).toBe('A\n\n## one‸\n\n- two\n\nB')
+    expect(doing('text', 0), 'what it is already').toBeNull()
+    expect(doing('quote', 19)).toBe('A\n\n- one\n- two\n\n> B‸')
+  })
+
+  test('puts the caret in the block when it is elsewhere: its first line’s end, or the block chosen', () => {
+    const state = editing('A‸\n\n> one\n> two\n\n---')
+    expect(caretInto(state, 0), 'already there').toBeNull()
+    expect(shown(state.apply(caretInto(state, 3)!))).toBe('A\n\n> one\n> two‸\n\n---')
+    const rule = state.apply(caretInto(state, 3 + state.doc.child(1).nodeSize)!)
+    expect(rule.selection).toBeInstanceOf(NodeSelection)
+    expect((rule.selection as NodeSelection).node.type).toBe(N.horizontal_rule)
   })
 })

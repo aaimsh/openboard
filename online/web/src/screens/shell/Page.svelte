@@ -7,7 +7,8 @@
   import { MentionedIn } from '../../lib/mentioned-in'
   import { moved, picked, pickerFor, pickerKey, placeBy, type At, type Picker } from '../../lib/mention-picker'
   import { mentionsOf, pageNote, pagePeople, saveText, showsEditor, shownText, titleSave } from '../../lib/page'
-  import type { PageEditor } from '../../lib/page-editor'
+  import type { BlockAction, BlockInfo, Box, ChosenText, PageEditor } from '../../lib/page-editor'
+  import { placeOver, slashFor, slashQuery, type KindId, type Slash } from '../../lib/page-menus'
   import { readerOf } from '../../lib/reader'
   import { workspacePath } from '../../lib/route'
   import { ago, fullTime } from '../../lib/sheet'
@@ -23,8 +24,11 @@
   import type { Snapshot } from '../../lib/types/Snapshot'
   import { itemHref, pathOf } from '../../lib/view'
   import Avatar from '../../parts/Avatar.svelte'
+  import BlockKinds from '../../parts/BlockKinds.svelte'
+  import BlockMenu from '../../parts/BlockMenu.svelte'
   import Icon from '../../parts/Icon.svelte'
   import Suggestions from '../../parts/Suggestions.svelte'
+  import TextBar from '../../parts/TextBar.svelte'
 
   interface Props {
     snap: Snapshot
@@ -127,9 +131,15 @@
         onchange: typedText,
         oncaret: caretMoved,
         onkey: key,
+        onfocus: () => queueMicrotask(showBar),
         // After the event: the editor also loses the keyboard while the page takes it away (the
         // browser says so as its node goes), when the page's state can't change.
-        onblur: () => queueMicrotask(() => (picker = null)),
+        onblur: () => queueMicrotask(left),
+        onmenu: openMenu,
+        onlink: () => {
+          showBar()
+          if (bar !== null) linking = true
+        },
       })
       textBox = made
       // Return in the title before the editor was here: the keyboard goes on to the text now, unless
@@ -142,7 +152,7 @@
         made.destroy()
         textBox = null
         shownKey = null
-        picker = null
+        closeAll()
       }
     })
   })
@@ -156,15 +166,19 @@
       const e = pages.editing(doc.id)
       if (e === undefined) return
       shownKey = key
-      picker = null
+      closeAll()
       textBox.set(e.text)
     })
   })
 
-  // Offline, the editor stays, and nothing can be typed in it until the connection is back.
+  // Offline, the editor stays, and nothing can be typed in it until the connection is back (nor
+  // changed from its menus).
   $effect(() => {
     const on = live
-    untrack(() => textBox?.setEditable(on))
+    untrack(() => {
+      textBox?.setEditable(on)
+      if (!on) closeAll()
+    })
   })
 
   // Its mentions show people and pages as this person sees them now.
@@ -173,21 +187,49 @@
     untrack(() => textBox?.setReader(now))
   })
 
-  /** The person changed the text: it goes to the page's editing, as stored; `@` offers mentions. */
+  /** The person changed the text: it goes to the page's editing, as stored; `@` offers mentions, and
+   * `/` kinds of block. */
   function typedText(text: string) {
     pages.type(doc.id, text)
     suggest()
+    showBar()
   }
 
   function caretMoved() {
-    if (picker !== null) suggest()
+    if (picker !== null || slash !== null) suggest()
+    showBar()
+  }
+
+  /** The keyboard left the editor: what it offered goes, and the bar, unless the bar has it. */
+  function left() {
+    picker = null
+    slash = null
+    showBar()
+  }
+
+  /** Every menu the editor shows closes (its text replaced, it went, or offline). */
+  function closeAll() {
+    picker = null
+    slash = null
+    bar = null
+    linking = false
+    if (blockMenu !== null) {
+      blockMenu = null
+      textBox?.closeMenu(false)
+    }
   }
 
   // --- What `@` offers: the people who can read the page, the work items this person can see, its
-  // project's first, and pages. It follows the text as it is written, and the caret while it shows.
+  // project's first, and pages; and what `/` offers: the kinds of block the words after it find.
+  // They follow the text as it is written, and the caret while they show.
   let picker = $state<Picker | null>(null)
   let pickerAt = $state<At | null>(null)
   const listId = `${id}-mentions`
+  let slash = $state<Slash | null>(null)
+  let slashAt = $state<At | null>(null)
+  const kindsId = `${id}-blocks`
+  /** Where the `/` is whose list Escape closed: it doesn't open again for it. */
+  let dismissed: number | null = null
 
   function suggest() {
     const typing = textBox?.typing() ?? null
@@ -195,23 +237,135 @@
       typing === null
         ? null
         : pickerFor(snap, pagePeople(snap, doc), doc.project_id, typing.text, typing.text.length)
-    const at = picker === null ? null : (textBox?.caretBox() ?? null)
+    // Not in a table's cell: its lines can't be another kind of block.
+    const slashed = typing === null || picker !== null || typing.cell ? null : slashQuery(typing.text)
+    if (slashed === null) dismissed = null
+    slash = slashed === null ? null : slashFor(typing!.text, dismissed === null ? null : dismissed - typing!.start)
+    const at = picker === null && slash === null ? null : (textBox?.caretBox() ?? null)
     // Under the caret's line, or above it when it is low in what is in sight.
-    pickerAt =
+    const place = (width: number) =>
       at === null || frame === null || scroller === null
         ? null
-        : placeBy(at, frame.getBoundingClientRect(), 380, 8, scroller.getBoundingClientRect())
+        : placeBy(at, frame.getBoundingClientRect(), width, 8, scroller.getBoundingClientRect())
+    pickerAt = picker === null ? null : place(380)
+    slashAt = slash === null ? null : place(300)
   }
 
-  /** The keys the list uses while it shows: up and down choose, Return and Tab pick, Escape closes
+  /** The keys a list uses while it shows: up and down choose, Return and Tab pick, Escape closes
    * it. */
   function key(e: KeyboardEvent): boolean {
-    const used = picker === null ? null : pickerKey(e)
-    if (picker === null || used === null) return false
-    if (used === 'pick') choose(picker.selected)
-    else if (used === 'close') picker = null
-    else picker = moved(picker, used === 'down' ? 1 : -1)
-    return true
+    if (picker !== null) {
+      const used = pickerKey(e)
+      if (used === null) return false
+      if (used === 'pick') choose(picker.selected)
+      else if (used === 'close') picker = null
+      else picker = moved(picker, used === 'down' ? 1 : -1)
+      return true
+    }
+    if (slash !== null) {
+      const used = pickerKey(e)
+      if (used === null) return false
+      if (used === 'pick') {
+        pickKind(slash.selected)
+      } else if (used === 'close') {
+        const typing = textBox?.typing() ?? null
+        dismissed = typing === null ? null : typing.start + slash.at
+        slash = null
+      } else {
+        slash = moved(slash, used === 'down' ? 1 : -1)
+      }
+      return true
+    }
+    return false
+  }
+
+  /** Picks kind `index` from what `/` offers: the `/` and the words after it go, and the line turns
+   * into it (or a divider or `@` goes in, which offers mentions). */
+  function pickKind(index: number) {
+    const typing = textBox?.typing() ?? null
+    const kind = slash?.items[index]
+    if (slash === null || textBox === null || typing === null || kind === undefined) return
+    const from = typing.start + slash.at
+    slash = null
+    textBox.slash(from, kind.id)
+    textBox.focus()
+  }
+
+  // --- A block's menu: its grip clicked, or Cmd-/ in it. ---
+  let blockMenu = $state<{ info: BlockInfo; at: Box } | null>(null)
+
+  function openMenu(pos: number, at: Box) {
+    const info = textBox?.block(pos) ?? null
+    if (info === null) {
+      textBox?.closeMenu(false)
+      return
+    }
+    picker = null
+    slash = null
+    bar = null
+    linking = false
+    blockMenu = { info, at }
+  }
+
+  function menuPicked(what: KindId | BlockAction) {
+    blockMenu = null
+    textBox?.act(what)
+  }
+
+  function menuClosed(back: boolean) {
+    if (blockMenu === null) return
+    blockMenu = null
+    textBox?.closeMenu(back)
+    showBar()
+  }
+
+  // --- The bar over chosen text: while the editor has the keyboard (or the bar's field has it),
+  // nothing else shows over the text, and the mouse isn't still choosing it. ---
+  let bar = $state<(ChosenText & { frame: DOMRect; sight: DOMRect }) | null>(null)
+  let linking = $state(false)
+  let barWidth = $state(0)
+  let barHeight = $state(0)
+  /** The mouse is down in the editor: the text it chooses isn't chosen yet. */
+  let choosing = false
+  const barAt = $derived(
+    bar === null ? null : placeOver(bar.box, bar.frame, { width: barWidth, height: barHeight }, bar.sight),
+  )
+
+  // The mouse down in the text: the bar waits until it is up, as the text it chooses isn't chosen yet.
+  $effect(() => {
+    const parent = host
+    if (parent === null) return
+    const down = (e: PointerEvent) => {
+      if (e.button !== 0 || !(e.target instanceof Element) || e.target.closest('.handle') !== null) return
+      choosing = true
+      bar = null
+    }
+    parent.addEventListener('pointerdown', down)
+    return () => parent.removeEventListener('pointerdown', down)
+  })
+
+  function showBar() {
+    const open = picker !== null || slash !== null || blockMenu !== null || !live
+    const chosen =
+      open || choosing || textBox === null || (!textBox.hasFocus() && !linking) ? null : textBox.chosen()
+    if (chosen === null || frame === null || scroller === null) {
+      bar = null
+      linking = false
+      return
+    }
+    bar = { ...chosen, frame: frame.getBoundingClientRect(), sight: scroller.getBoundingClientRect() }
+  }
+
+  function linked(href: string | null) {
+    linking = false
+    textBox?.link(href)
+    textBox?.focus()
+  }
+
+  function linkClosed(back: boolean) {
+    linking = false
+    if (back) textBox?.focus()
+    else showBar()
   }
 
   /** Writes suggestion `index` over the `@` and what was typed after it: a person or a page as a
@@ -227,12 +381,14 @@
     textBox.focus()
   }
 
+  // The list that shows, and its chosen option, are the editor's.
   $effect(() => {
-    const p = picker
+    const shown =
+      picker !== null ? { id: listId, at: picker.selected } : slash !== null ? { id: kindsId, at: slash.selected } : null
     untrack(() =>
       textBox?.attributes({
-        'aria-controls': p === null ? null : listId,
-        'aria-activedescendant': p === null ? null : `${listId}-${p.selected}`,
+        'aria-controls': shown === null ? null : shown.id,
+        'aria-activedescendant': shown === null ? null : `${shown.id}-${shown.at}`,
       }),
     )
   })
@@ -335,7 +491,15 @@
   const href = (to: Parameters<typeof pathOf>[0]) => workspacePath(slug, ...pathOf(to))
 </script>
 
-<svelte:window onbeforeunload={closing} onpagehide={() => inEditor && saveTitle()} />
+<svelte:window
+  onbeforeunload={closing}
+  onpagehide={() => inEditor && saveTitle()}
+  onpointerup={() => {
+    if (!choosing) return
+    choosing = false
+    showBar()
+  }}
+/>
 
 <!-- The prototype's page: where it is and its title (a field while editing), how its text stands,
      Edit and View; who is editing it or why it can only be read; its text, formatted and edited in
@@ -438,9 +602,28 @@
         <!-- The editor, which looks as the formatted text does: that shows until its code is here. -->
         <div class="ed" bind:this={frame}>
           {#if runs !== null}{@render formatted(runs)}{/if}
-          <div bind:this={host}></div>
+          <!-- Reaching into the margins, where the handle beside each block shows. -->
+          <div class="host" bind:this={host}></div>
           {#if picker !== null}
             <Suggestions {snap} {picker} id={listId} at={pickerAt} onpick={choose} />
+          {:else if slash !== null}
+            <BlockKinds {slash} id={kindsId} at={slashAt} onpick={pickKind} />
+          {/if}
+          {#if bar !== null && barAt !== null}
+            <TextBar
+              marks={bar.marks}
+              at={barAt}
+              {linking}
+              bind:width={barWidth}
+              bind:height={barHeight}
+              ontoggle={(name) => textBox?.toggle(name)}
+              onlinking={() => (linking = true)}
+              onlink={linked}
+              oncancel={linkClosed}
+            />
+          {/if}
+          {#if blockMenu !== null}
+            <BlockMenu info={blockMenu.info} at={blockMenu.at} onpick={menuPicked} onclose={menuClosed} />
           {/if}
         </div>
       {:else if runs === null}
@@ -530,13 +713,31 @@
     height: 100%;
     overflow: auto;
   }
+  /* Room in the margins for the handle beside each block, where a mouse can show it. */
   .column {
-    padding: 20px 28px;
-    max-width: 780px;
+    padding: 20px 56px;
+    max-width: 836px;
   }
-  /* What `@` offers is placed in the editor's box. */
+  @media (hover: none) {
+    .column {
+      padding: 20px 28px;
+      max-width: 780px;
+    }
+  }
+  /* What `@` and `/` offer, the bar over chosen text and the handles are placed in the editor's box;
+     the mouse over the margins beside the text shows the handle too. */
   .ed {
     position: relative;
+  }
+  .host {
+    margin-inline: -56px;
+    padding-inline: 56px;
+  }
+  @media (hover: none) {
+    .host {
+      margin-inline: 0;
+      padding-inline: 0;
+    }
   }
   h3 {
     margin: 18px 0 6px;

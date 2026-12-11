@@ -303,6 +303,9 @@ describe('the keys of a text box', () => {
     expect(pressing(`a ${CARET}bc${CARET} d`, 'Mod-b')).toBe(`a ${CARET}**bc${CARET}** d`)
     expect(pressing(`a ${CARET}bc${CARET} d`, 'Mod-i')).toBe(`a ${CARET}*bc${CARET}* d`)
     expect(pressing(`a ${CARET}bc${CARET} d`, 'Mod-u')).toBe(`a ${CARET}bc${CARET} d`)
+    // Bold where some was: all of it, then none (as Notion's).
+    expect(pressing(`a ${CARET}**b**c${CARET} d`, 'Mod-b')).toBe(`a ${CARET}**bc${CARET}** d`)
+    expect(pressing(`a ${CARET}**b**c${CARET} d`, 'Mod-b', 'Mod-b')).toBe(`a ${CARET}bc${CARET} d`)
   })
 
   test('Undo takes back what was typed, Redo brings it back', () => {
@@ -316,5 +319,31 @@ describe('the keys of a text box', () => {
     pressed(page, 'Shift-Mod-z')
     expect(shown(page.state)).toBe(`abc${CARET}`)
     expect(pageKeys(true)['Mod-y']).toBeUndefined()
+  })
+})
+
+describe('Notion’s keys', () => {
+  test('strike the chosen text through, or make it code', () => {
+    expect(pressing(`a ${CARET}bc${CARET} d`, 'Shift-Mod-s')).toBe(`a ${CARET}~~bc${CARET}~~ d`)
+    expect(pressing(`a ${CARET}bc${CARET} d`, 'Mod-e')).toBe(`a ${CARET}\`bc${CARET}\` d`)
+    expect(pressing('```\nx' + CARET + '\n```', 'Mod-e'), 'not in code').toBeNull()
+  })
+
+  test('tick a checklist’s box with Cmd-Return', () => {
+    expect(pressing(`- [ ] a${CARET}`, 'Mod-Enter')).toBe(`- [x] a${CARET}`)
+    expect(pressing(`- [x] a${CARET}`, 'Mod-Enter')).toBe(`- [ ] a${CARET}`)
+    expect(pressing(`- a${CARET}`, 'Mod-Enter'), 'no box').toBeNull()
+  })
+
+  test('move the block the caret is in up and down, and stay at the start and end', () => {
+    expect(pressing(`A\n\nB${CARET}`, 'Shift-Mod-ArrowUp')).toBe(`B${CARET}\n\nA`)
+    expect(pressing(`- a\n- b${CARET}\n- c`, 'Shift-Mod-ArrowDown')).toBe(`- a\n- c\n- b${CARET}`)
+    expect(pressing(`A${CARET}\n\nB`, 'Shift-Mod-ArrowUp'), 'the first').toBe(`A${CARET}\n\nB`)
+    expect(pressing(`- a\n- b${CARET}`, 'Shift-Mod-ArrowDown'), 'a list’s last').toBe(`- a\n- b${CARET}`)
+  })
+
+  test('duplicate the block the caret is in with Cmd-D, the caret at the copy’s start', () => {
+    expect(pressing(`A\n\nB${CARET} *em*\n\nC`, 'Mod-d')).toBe(`A\n\nB *em*\n\n${CARET}B *em*\n\nC`)
+    expect(pressing(`- [x] a${CARET}\n- [ ] b`, 'Mod-d')).toBe(`- [x] a\n- [x] ${CARET}a\n- [ ] b`)
   })
 })

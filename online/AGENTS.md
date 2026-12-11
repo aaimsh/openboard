@@ -205,9 +205,20 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   the page formatted as it reads, edited in place with a text box's keys and Undo, on the page's
   Markdown (each change written back, as `page-doc.ts` writes it), people and pages mentioned as
   their chips, pasted Markdown read as Markdown (a code editor's plain text too), copied text
-  written as Markdown; `page-rules.ts` what typing does there beyond letters (Markdown typed at a
-  block's start or around words makes what it stands for, Backspace right after takes it back,
-  Backspace at a block's start makes it text again, Return and Tab in lists, Return after ```);
+  written as Markdown, a checklist's box ticked with a click; `page-rules.ts` what typing does
+  there beyond letters (Markdown typed at a block's start or around words makes what it stands
+  for, Backspace right after takes it back, Backspace at a block's start makes it text again,
+  Return and Tab in lists, Return after ```, Notion's keys: Cmd-B, Cmd-I, Shift-Cmd-S and Cmd-E
+  mark text, Cmd-Return ticks a box, Cmd-D duplicates a block, Shift-Cmd-Up and Down move it);
+  `page-menus.ts` the editor's menus as rules without the editor (what `/` offers, found by
+  English or Arabic words, which no long word after a `/` slows; where the bar over chosen text
+  goes; the address a link typed there goes to), which the page uses before the editor's code is
+  there; `page-commands.ts` what the menus do to the document: a line turned into another kind
+  of block (lists parted or joined around it), a divider or `@` put in, a block added, duplicated,
+  moved, deleted or dragged beside a block of its level (a list's item among items), a box ticked,
+  the chosen text marked or linked (never a mention's); `page-handles.ts` the handle beside each
+  block (`+` and the grip: by the block the mouse is over, on the side it reads from; the grip
+  drags it, with a line where it would go, and opens its menu, the block shown as chosen);
   `page-blocks.ts` what the editor draws on blocks beyond their text, as the formatted page draws
   it: each block's direction (the block's own, worked out again only when it changes), a checklist
   item's box, the work items its text names (a mention as a chip around its id, which stays text
@@ -302,7 +313,10 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   `ProjectGlyph.svelte` a project's icon on its colors, `Menu.svelte` a menu of the table's
   actions, as the workspace's name and the work item's ⋯ show them, `Suggestions.svelte` the list
   `@` offers above the text it writes into, under a work item's notes, or by the caret in a page's
-  editor, `CardFace.svelte` what a card shows, `TaskChips.svelte` a work item's chips as Settings
+  editor, `BlockKinds.svelte` what `/` offers by the caret in a page's editor, `BlockMenu.svelte` a
+  block's menu there (turn into, duplicate, move, delete), `TextBar.svelte` the bar over chosen
+  text there (bold, italic, strikethrough, code, and a link's field), `CardFace.svelte` what a card
+  shows, `TaskChips.svelte` a work item's chips as Settings
   show them, on cards and List rows, `Choices.svelte` one of a few choices as radio buttons, in a
   row or a column), `src/fonts/` IBM Plex
   Sans Arabic and IBM Plex Mono (OFL), served by the server itself. `public/` files sent as they
@@ -338,7 +352,10 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   Markdown formatted as it is typed, Backspace making a block text again, pasted and copied
   Markdown, one editor at a time, View and Edit, the title, `@` by the caret (a work item drawn as
   its chip), Arabic paragraphs, Undo, a lease running out, crossed saves, text that can't be
-  saved, offline, and signing out or closing the tab right after typing; `docs-manage.spec.ts`
+  saved, offline, and signing out or closing the tab right after typing; `docs-blocks.spec.ts`
+  a page's blocks as in Notion: `/` in English and Arabic, the handle beside each block (adding,
+  dragging, its menu and Cmd-/), a box ticked with a click, and the bar over chosen text (marks, a
+  link, Cmd-K); `docs-manage.spec.ts`
   keeping pages in order: New page, History and Restore, Move, Archive and Restore, the Page menu's
   keys, and pages in Cmd-K and after `@` in the composer and notes; `docs-exit.spec.ts` M5's exit
   check in two browsers (what one types shows in the other's page within 2 s, one editor at a

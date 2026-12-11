@@ -102,10 +102,12 @@ test('the sidebar and a project’s Docs tab list pages as trees, and a page say
   // The owner can edit it, so it opens to edit (docs-edit.spec.ts); View shows it to read.
   await view(page)
   await expect(page.getByRole('main').getByText('This page is empty.')).toBeVisible()
-  // The text is on the page itself, at a line length that reads (the prototype's .pv), not in a
-  // box.
+  // The text is on the page itself, at a line length that reads (the prototype's .pv: 780 px less
+  // 28 px each side, so 724 px), not in a box; the margins are wider, room for each block's handle.
   const column = page.getByRole('main').locator('.pv > div')
-  await expect(column).toHaveCSS('max-width', '780px')
+  await expect(column).toHaveCSS('max-width', '836px')
+  await expect(column).toHaveCSS('padding-left', '56px')
+  await expect(column).toHaveCSS('padding-right', '56px')
   await expect(column).toHaveCSS('border-top-style', 'none')
   await expect(row('Reading list')).toHaveAttribute('aria-current', 'page')
   expect(pageCode()).toHaveLength(1)

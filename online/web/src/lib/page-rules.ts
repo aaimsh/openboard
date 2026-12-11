@@ -4,7 +4,10 @@
 // italic, struck-through text and code; Backspace right after takes it back. Backspace at a block's
 // start makes it text again; Return goes on with a list (a checklist's new item unticked) and
 // leaves it from an empty item; Shift-Return breaks the line, and leaves code; Tab and Shift-Tab
-// move a list's item in and out. The rest are the keys of any text box, with Undo and Redo.
+// move a list's item in and out. Cmd-B, Cmd-I, Shift-Cmd-S and Cmd-E mark text bold, italic,
+// struck through and code (Notion's keys), Cmd-Return ticks a checklist's box, Cmd-D duplicates
+// the block the caret is in, and Shift-Cmd-Up and Down move it (`page-commands.ts`). The rest are
+// the keys of any text box, with Undo and Redo.
 import {
   baseKeymap,
   chainCommands,
@@ -13,7 +16,6 @@ import {
   joinBackward,
   selectNodeBackward,
   setBlockType,
-  toggleMark,
 } from 'prosemirror-commands'
 import { redo, undo } from 'prosemirror-history'
 import { InputRule, inputRules, textblockTypeInputRule, undoInputRule, wrappingInputRule } from 'prosemirror-inputrules'
@@ -22,6 +24,7 @@ import { Fragment, type MarkType, type Node } from 'prosemirror-model'
 import { liftListItem, sinkListItem, splitListItem } from 'prosemirror-schema-list'
 import { TextSelection, type Command, type EditorState, type Plugin, type Transaction } from 'prosemirror-state'
 import { canJoin, findWrapping, liftTarget } from 'prosemirror-transform'
+import { chosenBlock, duplicate, markKey, movedBlock, tick } from './page-commands'
 import { schema } from './page-doc'
 
 const N = schema.nodes
@@ -269,15 +272,33 @@ export const outdent: Command = (state, dispatch) => {
 
 const ENTER = baseKeymap['Enter']!
 
+/** Shift-Cmd-Up and Down: the block the caret is in moved up or down (staying put at the start or
+ * end, rather than choosing text, as the keys would). */
+function moveKey(by: -1 | 1): Command {
+  return (state, dispatch) => {
+    const block = chosenBlock(state)
+    if (block === null) return false
+    const tr = movedBlock(state, block.pos, by)
+    if (tr !== null && dispatch) dispatch(tr)
+    return true
+  }
+}
+
 /** The page's own keys, before those of any text box (`baseKeymap`). */
 export function pageKeys(mac: boolean): Record<string, Command> {
   const keys: Record<string, Command> = {
     'Mod-z': undo,
     'Shift-Mod-z': redo,
-    'Mod-b': toggleMark(M.strong),
-    'Mod-i': toggleMark(M.em),
+    'Mod-b': markKey('strong'),
+    'Mod-i': markKey('em'),
+    'Shift-Mod-s': markKey('strike'),
+    'Mod-e': markKey('code'),
     // Markdown has no underline: the browser's own would come and go.
     'Mod-u': () => true,
+    'Mod-Enter': tick,
+    'Mod-d': duplicate,
+    'Shift-Mod-ArrowUp': moveKey(-1),
+    'Shift-Mod-ArrowDown': moveKey(1),
     Enter: chainCommands(newItem, codeFence, ENTER),
     'Shift-Enter': chainCommands(exitCode, lineBreak, newItem, ENTER),
     Backspace: chainCommands(undoInputRule, deleteSelection, toText, joinBackward, selectNodeBackward),

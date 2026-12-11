@@ -2,22 +2,45 @@
 // of its own (with its styles) that loads when editing first starts, so reading a page never loads
 // it. The page stays Markdown: the editor shows what its text reads as (`page-doc.ts`), and each
 // change is written back, the blocks it didn't touch as they were written. What typing does is in
-// `page-rules.ts`; each block's direction and a checklist item's box in `page-blocks.ts`. Mentions
-// show as the formatted page shows them. Pasted Markdown is read as Markdown, and what is copied
-// goes as Markdown. What `@` offers takes the keys it uses before the editor does.
+// `page-rules.ts`; each block's direction and a checklist item's box (a click ticks it) in
+// `page-blocks.ts`; the handle beside each block in `page-handles.ts`; what the menus do in
+// `page-commands.ts`. Mentions show as the formatted page shows them. Pasted Markdown is read as
+// Markdown, and what is copied goes as Markdown. The menus are the page's (`/`'s, `@`'s, a block's,
+// the bar over chosen text): what they show takes the keys it uses before the editor does.
 import './page-editor.css'
 import { dropCursor } from 'prosemirror-dropcursor'
 import { gapCursor } from 'prosemirror-gapcursor'
 import { history } from 'prosemirror-history'
 import { Fragment, Node, Slice, type Mark } from 'prosemirror-model'
-import { EditorState, Plugin, TextSelection, type Transaction } from 'prosemirror-state'
+import { keymap } from 'prosemirror-keymap'
+import { EditorState, NodeSelection, Plugin, TextSelection, type Transaction } from 'prosemirror-state'
 import { tableEditing } from 'prosemirror-tables'
 import { StepMap } from 'prosemirror-transform'
 import { EditorView, type EditorProps, type NodeView } from 'prosemirror-view'
 import { mentionChip, type Reader } from './markdown'
 import type { Picked } from './mention-picker'
 import { blocks, directed, placeholder, readAgain } from './page-blocks'
+import {
+  blockAt,
+  chosenBlock,
+  chosenMarks,
+  deletedBlock,
+  duplicated,
+  inCell,
+  kindOf,
+  linesOf,
+  linked,
+  movedBlock,
+  slashed,
+  ticked,
+  toggled,
+  turnedInto,
+  type Chosen,
+  type MarkName,
+} from './page-commands'
 import { readPage, schema, writePage } from './page-doc'
+import { gripBox, handles, pickedAt, picking } from './page-handles'
+import type { KindId } from './page-menus'
 import { keys, shortcuts } from './page-rules'
 
 const N = schema.nodes
@@ -42,16 +65,52 @@ export interface EditorOptions {
   oncaret(): void
   /** A key, before the editor takes it: true when it was used. */
   onkey(e: KeyboardEvent): boolean
+  /** The keyboard came to the editor. */
+  onfocus(): void
   /** The keyboard left the editor. */
   onblur(): void
+  /** The menu of the block at `pos` asked for (its grip clicked, or Cmd-/ in it), by the place
+   * drawn at `at` (the grip, else the caret); the block shows as chosen until it closes. */
+  onmenu(pos: number, at: Box): void
+  /** Cmd-K with text chosen: the bar over it, to link it. */
+  onlink(): void
 }
 
-/** What is being written at the caret, for what `@` offers: its block's text up to the caret (a
- * mention as U+FFFC, a line break as `\n`, so each takes one place, as in the page), and where in
- * the page that text starts. */
+/** A place drawn on the page, as the page measures it. */
+export interface Box {
+  left: number
+  right: number
+  top: number
+  bottom: number
+}
+
+/** What is being written at the caret, for what `@` and `/` offer: its block's text up to the
+ * caret (a mention as U+FFFC, a line break as `\n`, so each takes one place, as in the page), where
+ * in the page that text starts, and whether it is a table's cell (where `/` offers nothing). */
 export interface Typing {
   text: string
   start: number
+  cell: boolean
+}
+
+/** What a block's menu does to it, other than turn it into another kind. */
+export type BlockAction = 'duplicate' | 'up' | 'down' | 'delete'
+
+/** A block, as its menu shows it: what kind it is (null for a divider or a table), whether it can be
+ * turned into another (it has lines), whether it is the first or last of its list or of the page,
+ * and whether it reads from the right (its menu opens that way). */
+export interface BlockInfo {
+  kind: KindId | null
+  turnable: boolean
+  first: boolean
+  last: boolean
+  rtl: boolean
+}
+
+/** The bar over chosen text: which marks are on all of it, and its link; where the text is drawn. */
+export interface ChosenText {
+  marks: Chosen
+  box: Box
 }
 
 export interface PageEditor {
@@ -65,6 +124,24 @@ export interface PageEditor {
   /** Writes what `@` picked over `from` up to the caret (the `@` and what was typed after it), and a
    * space after it, as the person's own change; the caret after them. */
   mention(from: number, what: Picked): void
+  /** Picks `kind` from what `/` offers: the `/` at `from` and what was typed after it go, and the
+   * caret's line turns into it (or a divider or an `@` goes in). */
+  slash(from: number, kind: KindId): void
+  /** The block that starts at `pos`, for its menu; null if none does. */
+  block(pos: number): BlockInfo | null
+  /** Turns the block whose menu is open into `kind`, or does `action` to it; the menu closes. */
+  act(what: KindId | BlockAction): void
+  /** The block's menu closed: the block no longer shows as chosen. With `back`, the keyboard comes
+   * back to the editor (the caret in the block, if it was elsewhere). */
+  closeMenu(back: boolean): void
+  /** The text chosen, for the bar over it; null when none is (or code is). */
+  chosen(): ChosenText | null
+  /** Marks the chosen text `name`, or no longer, where all of it is. */
+  toggle(name: MarkName): void
+  /** Links the chosen text to `href` (an address the page can show), or unlinks it (null). */
+  link(href: string | null): void
+  /** Whether the keyboard is in the editor. */
+  hasFocus(): boolean
   /** Who and what mentions name now: their chips show it. */
   setReader(reader: Reader): void
   /** Whether it can be typed in. */
@@ -264,7 +341,64 @@ export function typingAt(state: EditorState): Typing | null {
   const text = block.textBetween(0, $at.parentOffset, undefined, (leaf) =>
     leaf.type === N.hard_break ? '\n' : '\ufffc',
   )
-  return { text, start: $at.start() }
+  return { text, start: $at.start(), cell: inCell($at) }
+}
+
+/** The block that starts at `pos`, as its menu shows it (`block`), but for its direction. */
+export function blockInfo(state: EditorState, pos: number): Omit<BlockInfo, 'rtl'> | null {
+  const block = blockAt(state.doc, pos)
+  if (block === null) return null
+  const $pos = state.doc.resolve(pos)
+  return {
+    kind: kindOf(state.doc, block),
+    turnable: linesOf(block) !== null,
+    first: $pos.index() === 0,
+    last: $pos.index() === $pos.parent.childCount - 1,
+  }
+}
+
+/** What a block's menu does (`act`), to the block at `pos`; null where it changes nothing. */
+export function acted(state: EditorState, pos: number, what: KindId | BlockAction): Transaction | null {
+  switch (what) {
+    case 'duplicate':
+      return duplicated(state, pos)
+    case 'up':
+      return movedBlock(state, pos, -1)
+    case 'down':
+      return movedBlock(state, pos, 1)
+    case 'delete':
+      return deletedBlock(state, pos)
+    default:
+      return turnedInto(state, pos, what)
+  }
+}
+
+/** The caret put in the block at `pos` when it isn't there: at the end of its first line, or the
+ * block chosen when it has none (a divider, a table). Null when it is there, or no block starts
+ * there. */
+export function caretInto(state: EditorState, pos: number): Transaction | null {
+  const block = blockAt(state.doc, pos)
+  const { from, to } = state.selection
+  if (block === null || (from >= pos && to <= pos + block.node.nodeSize)) return null
+  const lines = linesOf(block)
+  const selection = lines === null ? NodeSelection.create(state.doc, pos) : TextSelection.create(state.doc, lines.to)
+  return state.tr.setSelection(selection)
+}
+
+/** The chosen text's place, for the bar over it: the line it is on (from its start to its end), or
+ * the lines it takes, all of the editor's width. */
+function chosenBox(view: EditorView): Box {
+  const { from, to } = view.state.selection
+  const start = view.coordsAtPos(from, 1)
+  const end = view.coordsAtPos(to, -1)
+  const top = Math.min(start.top, end.top)
+  const bottom = Math.max(start.bottom, end.bottom)
+  // On one line when each end is within the other's height.
+  if (start.top < end.bottom && end.top < start.bottom) {
+    return { left: Math.min(start.left, end.left), right: Math.max(start.right, end.right), top, bottom }
+  }
+  const all = view.dom.getBoundingClientRect()
+  return { left: all.left, right: all.right, top, bottom }
 }
 
 /** What `@` picked written over `from` up to the caret, and a space (`mention`): with the marks
@@ -291,15 +425,55 @@ export function mentionWritten(state: EditorState, from: number, what: Picked): 
   return tr.setSelection(TextSelection.create(tr.doc, from + Fragment.from(written).size)).scrollIntoView()
 }
 
+/** A checklist item's box clicked (`page-blocks.ts` draws it): the item's box ticked, or unticked. */
+function tickedAt(view: EditorView, box: Element): Transaction | null {
+  const $at = view.state.doc.resolve(view.posAtDOM(box, 0))
+  for (let d = $at.depth; d > 0; d--) {
+    if ($at.node(d).type === N.list_item) return ticked(view.state, $at.before(d))
+  }
+  return null
+}
+
 export function createEditor(parent: HTMLElement, options: EditorOptions): PageEditor {
   const chips = new Chips(options.reader)
   let editable = options.editable
+
+  /** The menu of the block at `pos`: shown as chosen, the handle beside it, the menu by its grip. */
+  function menuFor(pos: number) {
+    view.dispatch(picking(view.state.tr, pos))
+    let at: Box | null = gripBox(view)
+    if (at === null) {
+      try {
+        at = view.coordsAtPos(view.state.selection.head)
+      } catch {
+        return
+      }
+    }
+    options.onmenu(pos, { left: at.left, right: at.right, top: at.top, bottom: at.bottom })
+  }
+
+  /** The menus' keys: Cmd-/ opens the menu of the block the caret is in, Cmd-K the bar's link
+   * field while text is chosen (else the app's search, as everywhere). */
+  const menuKeys = keymap({
+    'Mod-/': (state) => {
+      const block = chosenBlock(state)
+      if (block === null) return false
+      menuFor(block.pos)
+      return true
+    },
+    'Mod-k': (state) => {
+      if (chosenMarks(state) === null) return false
+      options.onlink()
+      return true
+    },
+  })
 
   const view: EditorView = new EditorView(parent, {
     state: EditorState.create({
       doc: readPage(options.text),
       plugins: [
         shortcuts(),
+        menuKeys,
         ...keys(options.mac),
         history(),
         blocks(() => chips.reader),
@@ -307,6 +481,7 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): PageE
         dropCursor({ color: 'var(--acc)', width: 2 }),
         gapCursor(),
         new Plugin({ props: clipboard }),
+        handles({ mac: options.mac, onmenu: menuFor, text: copiedText }),
         // Last, as its guide says: it takes keys and the mouse in tables broadly.
         tableEditing(),
       ],
@@ -325,9 +500,22 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): PageE
     }),
     handleKeyDown: (_view, e) => options.onkey(e),
     handleDOMEvents: {
+      focus: () => {
+        options.onfocus()
+        return false
+      },
       blur: () => {
         options.onblur()
         return false
+      },
+      // A checklist item's box ticks with a click, and the caret stays where it was.
+      mousedown: (_view, e) => {
+        const box = e.target instanceof Element ? e.target.closest('.check') : null
+        if (box === null || e.button !== 0 || !editable) return false
+        e.preventDefault()
+        const tr = tickedAt(view, box)
+        if (tr !== null) view.dispatch(tr)
+        return true
       },
       // A link in the text is text to edit there, not a way to leave the page (a mention's chip is).
       click: (_view, e) => {
@@ -357,6 +545,51 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): PageE
     mention(from, what) {
       const tr = mentionWritten(view.state, from, what)
       if (tr !== null) view.dispatch(tr)
+    },
+    slash(from, kind) {
+      const tr = slashed(view.state, from, kind)
+      if (tr !== null) view.dispatch(tr)
+    },
+    block(pos) {
+      const info = blockInfo(view.state, pos)
+      if (info === null) return null
+      const dom = view.nodeDOM(pos)
+      return { ...info, rtl: dom instanceof HTMLElement && getComputedStyle(dom).direction === 'rtl' }
+    },
+    act(what) {
+      const pos = pickedAt(view.state)
+      if (pos === null) return
+      // From the block, so what it does goes on from there.
+      const into = caretInto(view.state, pos)
+      if (into !== null) view.dispatch(into)
+      view.dispatch(picking(acted(view.state, pos, what) ?? view.state.tr, null))
+      view.focus()
+    },
+    closeMenu(back) {
+      const pos = pickedAt(view.state)
+      const into = back && pos !== null ? caretInto(view.state, pos) : null
+      view.dispatch(picking(into ?? view.state.tr, null))
+      if (back) view.focus()
+    },
+    chosen() {
+      const marks = chosenMarks(view.state)
+      if (marks === null) return null
+      try {
+        return { marks, box: chosenBox(view) }
+      } catch {
+        return null
+      }
+    },
+    toggle(name) {
+      const tr = toggled(view.state, name)
+      if (tr !== null) view.dispatch(tr)
+    },
+    link(href) {
+      const tr = linked(view.state, href)
+      if (tr !== null) view.dispatch(tr)
+    },
+    hasFocus() {
+      return view.hasFocus()
     },
     setReader(reader) {
       if (reader === chips.reader) return
