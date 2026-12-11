@@ -431,6 +431,23 @@ test('a page’s text comes in runs the browser skips out of sight, spaced as on
     .locator('.table-wrap')
     .evaluate((e) => e.scrollLeft)
   expect(scrolled).toBeGreaterThan(0)
+  // Its words stay whole: a column is as wide as its longest word, and the table scrolls instead.
+  const broken = await text(page)
+    .locator('.table-wrap table')
+    .evaluate((table) => {
+      const split: string[] = []
+      const walker = document.createTreeWalker(table, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode() as Text | null; node !== null; node = walker.nextNode() as Text | null) {
+        for (const word of node.data.matchAll(/\S+/g)) {
+          const range = document.createRange()
+          range.setStart(node, word.index)
+          range.setEnd(node, word.index + word[0].length)
+          if (range.getClientRects().length > 1) split.push(word[0])
+        }
+      }
+      return split
+    })
+  expect(broken, 'words cut across lines').toEqual([])
   // Skipping runs out of sight changes nothing: drawn whole, they are where they were.
   await runs.evaluateAll((all) => all.forEach((r) => ((r as HTMLElement).style.contentVisibility = 'visible')))
   expect((await measured()).blocks).toEqual(placed)

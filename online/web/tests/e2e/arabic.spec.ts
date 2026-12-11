@@ -36,6 +36,10 @@ const MINUTES = 'محضر الاجتماع الأسبوعي'
 /** An Arabic name with a Latin part: in a sentence, only an isolated name keeps its order. */
 const PLAN = 'خطة النشر v2'
 const AISHA = 'عائشة المالكي'
+// W6's: API tokens.
+const NOUF = 'نوف السبيعي'
+const REPORTS = 'وكيل التقارير v2'
+const HELPER = 'مساعد Claude الليلي'
 /** Around a name in a sentence (FSI, PDI), so the words after it keep their place. */
 const FSI = '\u2068'
 const PDI = '\u2069'
@@ -1069,6 +1073,59 @@ test('the List, the Overview, Project Settings, Pinned, Manage Projects, the del
   } finally {
     await call(o, 'PATCH', `/workspaces/${o.ws}`, { name: WORKSPACE })
   }
+})
+
+test('API tokens with Arabic names: Account’s list, New API Token, the token shown once and Revoke', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  const nouf = await join(o, playwright, baseURL!, { name: NOUF, email: 'nouf.rtl@example.com' })
+  const tokens = `/workspaces/${o.ws}/api-tokens`
+  await call(nouf, 'POST', tokens, { name: 'Nightly report agent', scope: 'read', expires_in_days: 30 })
+  await call(nouf, 'POST', tokens, { name: REPORTS, scope: 'write', expires_in_days: null })
+  const page = await signedIn(browser, nouf.email)
+  const problems = await watch(page)
+  await page.goto('/w/acme/account')
+  const table = page.getByRole('table', { name: 'API Tokens' })
+  const name = (token: string) => table.locator('tbody > tr').filter({ hasText: token }).locator('.name')
+
+  // The list: an Arabic name reads right to left from the column's left edge, where an English
+  // one starts, its Latin part where the Arabic puts it.
+  const english = await fromTheLeft(name('Nightly report agent'))
+  const arabic = await drawn(name(REPORTS))
+  const own = await drawn(name(REPORTS).locator('bdi'))
+  expect(own.direction, 'reads right to left').toBe('rtl')
+  expect(own.first.left, 'its first letter on the right').toBeGreaterThan(own.last.left)
+  oneColumn(own.text.left, arabic.box.left, 'starts at the column’s left edge')
+  oneColumn(own.text.left, english.text.left)
+  await leftToRight(name(REPORTS), ['v2', 'التقارير', 'وكيل'])
+
+  // New API Token: the name takes the direction it is typed in; the token shown once names it in
+  // its title as it reads, and the secret and the lines to run read left to right.
+  await page.getByRole('button', { name: 'New API Token…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New API Token' })
+  const field = dialog.getByLabel('Name', { exact: true })
+  await field.fill(HELPER)
+  expect(await typedDirection(field)).toBe('rtl start')
+  await dialog.getByRole('button', { name: 'Create Token' }).click()
+  const ready = page.getByRole('dialog', { name: `“${HELPER}” is ready` })
+  await expect(ready).toBeVisible()
+  await leftToRight(ready.getByRole('heading'), ['“', 'الليلي', 'Claude', 'مساعد', '” is ready'])
+  await fromTheLeft(ready.locator('.secret'))
+  await fromTheLeft(ready.locator('.lines'))
+  await ready.getByRole('button', { name: 'Done', exact: true }).click()
+  await expect(table.locator('tbody > tr .name')).toHaveText([HELPER, REPORTS, 'Nightly report agent'])
+  oneColumn((await drawn(name(HELPER).locator('bdi'))).text.left, english.text.left)
+
+  // Revoke asks with the name in its place in the question.
+  await table.getByRole('button', { name: `Revoke ${REPORTS}`, exact: true }).click()
+  const ask = page.getByRole('dialog', { name: `Revoke “${REPORTS}”?` })
+  await leftToRight(ask.getByRole('heading'), ['Revoke', 'v2', 'التقارير', 'وكيل', '”?'])
+  await ask.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(ask).toBeHidden()
+  expect(problems).toEqual([])
 })
 
 test('the app’s font draws Arabic with its harakat, in titles, notes and code: no other font fills in', async ({

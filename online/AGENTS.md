@@ -304,10 +304,10 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   `speed.spec.ts` measures the plan's speed targets on the demo's
   projects, a board of 1,000 work items (as Kanban and as the List), a channel of 10,000 messages
   and a page of 256 KB edited while someone reads it, `arabic.spec.ts` every screen in Arabic
-  (chat's, pages' and M6's included: names that mix Arabic and Latin letters keep their order in
-  sentences), `guest.spec.ts` M3's exit check, a guest's whole path from invite to reset link in two
-  browsers, and M4's, a guest seeing and finding only their project's channel and their own
-  conversations, in the page and from the server, `chat-session.spec.ts`
+  (chat's, pages', M6's and API tokens' included: names that mix Arabic and Latin letters keep
+  their order in sentences), `guest.spec.ts` M3's exit check, a guest's whole path from invite to
+  reset link in two browsers, and M4's, a guest seeing and finding only their project's channel
+  and their own conversations, in the page and from the server, `chat-session.spec.ts`
   people's chat sessions (`session.ts` and the store) run under Node against the server, without
   a page (`sessions.ts` runs them for pages), `docs-session.spec.ts` M5's exit check the same way,
   two people's sessions on one page
@@ -320,7 +320,7 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   work item's "Mentioned in", and `@` in its notes; `docs.spec.ts` the sidebar's Docs and a
   project's Docs tab, a page's header, someone else's text as they type it with who they are and
   for how long, where a page is mentioned, who can see which page, and a page's text in runs
-  (spaced as one text, nothing cut off at their edges, a wide table scrolling);
+  (spaced as one text, nothing cut off at their edges, a wide table scrolling, its words whole);
   `docs-edit.spec.ts` editing a page: typing seen by others and saved after a pause, one editor at
   a time, View and Edit, the title, `@` by the caret, Arabic lines, Undo, a lease running out,
   crossed saves, text that can't be saved, offline, and signing out or closing the tab right after
@@ -396,7 +396,7 @@ and leaves it behind; `scripts/pg-dev.sh clean` drops them.
   long lane (or a List section) draws in batches, a channel draws only the messages in sight
   (virtua), a change touches only the cards it changes, and a page's text is drawn a block at a
   time, in runs of blocks the browser skips out of sight (a run reaches .5em past the text, as it
-  shows nothing past its edges, and a table scrolls in a box of its own).
+  shows nothing past its edges, and a table scrolls in a box of its own, its words kept whole).
 - No inline scripts and nothing from other sites: the Content-Security-Policy allows only the
   server's own files. Browsers sign in with an HttpOnly cookie, so the page never holds a token.
 - Pages and API answers come from the same address; the server refuses changes and live

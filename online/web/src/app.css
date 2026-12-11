@@ -303,7 +303,9 @@ textarea.in{resize:vertical;min-height:80px;line-height:1.6;unicode-bidi:plainte
 .md li.task .check{display:inline-block;width:1.2em;margin-inline-start:-1.2em}
 .md a{color:var(--acc-ink)}
 .md table{border-collapse:collapse;font-size:13px}
-.md th,.md td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:start}
+/* A table's words stay whole (text elsewhere breaks a long word anywhere): a column is as wide as its
+   longest word, and a table too wide for the page scrolls in its box. */
+.md th,.md td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:start;overflow-wrap:normal}
 .md th{font-size:12px;color:var(--mute);font-weight:600}
 .md hr{border:0;border-top:1px solid var(--line)}
 /* Mentions, in notes and messages: people, and chips of work items and pages. */
