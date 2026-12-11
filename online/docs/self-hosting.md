@@ -5,10 +5,6 @@ Everyone opens that server's address in a web browser and signs in; agents and s
 use `ob` with an API token. This guide sets the server up with Docker Compose: Postgres 16, the
 server, nightly backups, and HTTPS through Caddy if you want it.
 
-> The web app is being rebuilt for browsers (milestones W0 to W6 in [web-plan.md](web-plan.md)).
-> Until W1, it only signs people in; the screens this guide names come with the milestones.
-> The server, `ob`, Docker Compose, backups and HTTPS work as described.
-
 ## What you need
 
 - A machine that stays on: a small Linux server or VM is plenty for a team (1 CPU, 1 GB of memory,
@@ -78,14 +74,20 @@ Use the address everyone else will use: invite links are made from it.
 
 There is no email: you hand out links yourself.
 
-- **Invite** people with File > Invite People…, or + Invite people under Members in the sidebar.
-  Each invite is a link; the person opens it in a browser. A guest sees only the projects they are added to, in each project's Members &
-  access tab.
+- **Invite** people with Invite People… (in the workspace menu, on the workspace's name at the top
+  of the sidebar), or + Invite people on Members. Each invite is a link; the person opens it in a
+  browser. A guest sees only the projects they are added to, on each project's Members & access
+  tab.
 - **Forgotten password**: an owner or admin opens Members and clicks **Reset link** beside the
   person, then passes that one-time link on the same way.
 - **Agents**: each person makes their own API tokens (Account > API Tokens) and runs
   `ob login <server>` on the computer the agent uses (`ob help` says the rest). `ob` for macOS,
   Windows and Linux comes with each release.
+- **An app of its own**: anyone can install OpenBoard Online from the browser, so it opens in a
+  window of its own with its icon in the Dock or taskbar: the Install button at the right of the
+  address bar in Chrome and Edge, File > Add to Dock in Safari on a Mac (macOS Sonoma or newer),
+  Share > Add to Home Screen on an iPhone or iPad, and the web app button in the address bar in
+  Firefox on Windows (143 or newer). Chrome and Edge offer it only over HTTPS.
 
 ## Backups
 

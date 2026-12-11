@@ -219,6 +219,7 @@ jobs:
           [ "$(docker run --rm --entrypoint ob "$IMAGE:$VERSION-${{ matrix.arch }}" --version)" = "ob $VERSION" ]
           [ "$(docker run --rm --entrypoint id "$IMAGE:$VERSION-${{ matrix.arch }}" -u)" != 0 ]
           docker run --rm --entrypoint sh "$IMAGE:$VERSION-${{ matrix.arch }}" -c 'grep -q "<div id=\"app\">" "$OB_WEB_DIR/index.html"'
+          docker run --rm --entrypoint sh "$IMAGE:$VERSION-${{ matrix.arch }}" -c 'test -s "$OB_WEB_DIR/manifest.webmanifest" && test -s "$OB_WEB_DIR/icons/icon-512.png"'
           if docker run --rm "$IMAGE:$VERSION-${{ matrix.arch }}" 2> no-database.log; then exit 1; fi
           grep -q "DATABASE_URL is not set" no-database.log
       - name: Push

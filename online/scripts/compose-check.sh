@@ -76,7 +76,7 @@ SETUP="$(sed -n 's/.*give this setup token: \([A-Za-z0-9_-]*\).*/\1/p' <<<"$LOG"
 [ "$(docker compose exec -T server id -u)" != 0 ] || fail "the server runs as root"
 docker compose exec -T server ob-server check || fail "the health check says not ready"
 
-say "The web app: pages checked each time, its files kept for good and sent compressed"
+say "The web app: pages checked each time, its files kept for good and sent compressed, and installable"
 headers="$(curl -fsS -o "$WORK/page.html" -D - "$BASE/w/acme/projects")" || fail "no page at /w/acme/projects"
 grep -q '<div id="app">' "$WORK/page.html" || fail "the page isn't the web app"
 grep -qi '^cache-control: no-cache' <<<"$headers" || fail "browsers may keep an old page"
@@ -89,6 +89,15 @@ grep -qi '^content-encoding: br' <<<"$headers" || fail "$script isn't sent compr
 grep -qi '^cache-control: public, max-age=31536000, immutable' <<<"$headers" || fail "$script isn't kept for good"
 code="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/assets/missing.js")"
 [ "$code" = 404 ] || fail "a missing script answered $code"
+# What installing the page as an app takes: the manifest, as one, and the icons it names.
+headers="$(curl -fsS -o "$WORK/manifest.json" -D - "$BASE/manifest.webmanifest")" || fail "no manifest.webmanifest"
+grep -qi '^content-type: application/manifest+json' <<<"$headers" || fail "the manifest isn't sent as one"
+icons="$(jq -r '.icons[].src' "$WORK/manifest.json")" || fail "the manifest isn't JSON"
+[ -n "$icons" ] || fail "the manifest names no icons"
+for icon in $icons; do
+  headers="$(curl -fsS -o /dev/null -D - "$BASE$icon")" || fail "no $icon"
+  grep -qi '^content-type: image/png' <<<"$headers" || fail "$icon isn't sent as a PNG"
+done
 
 say "Setup through the API, and work added"
 signed="$(curl -fsS -X POST "$API/setup" -H 'content-type: application/json' --data "$(jq -n --arg t "$SETUP" \
