@@ -189,6 +189,25 @@ with cases the Rust code writes (`web/tests/spec/docs.json`).
 | 4.5 | History with Restore; New page, Move, Archive and Restore; the page menu, its keys and Cmd-K (pages found by title and text, the page commands); `@` offers pages in messages and notes | browser tests, and planted faults they must catch |
 | 4.6 | M5's exit check in two browsers (typing seen within 2 s; a forced conflict keeps both texts); a long page edits without dropped frames; Arabic on the new screens; screenshots; the W4 report | browser tests and the hand run |
 
+### W5 steps
+
+The screens of M6 on the web: the prototype's where it draws them (the Overview's per lane and per
+person cards, the project header's tint, Pinned), and M6's elsewhere (the Mac app's screens as M6
+built them: Settings, the Display menu, the List layout, the Overview's numbers, Project
+Settings, the icon picker, the theme editor, Manage Projects, Import). The rules are ported from
+`crates/ob-client`, with its tests (`src/tests/m6_tests.rs`) as the spec; W1 already ported most
+of them (the done window, where new work items go, moving projects and pins, deleting a project,
+a project's look and icon).
+
+| Step | What | Checked by |
+|---|---|---|
+| 5.1 | The rest of M6 in the client state: the Overview's numbers; who may import, the import call and its summary; this browser's settings, kept in the browser (a missing or unknown value takes its default) | the Rust tests, ported to Vitest; unit tests for the settings |
+| 5.2 | Settings, a page: open at launch, where new work items go, Light, Dark or System, the accent, density, how far a project's theme reaches, the board's display defaults; the board's Display menu (Kanban or List, what cards show, the backlog column, density, how much of a Done lane shows, and how many older items it hides); the List layout, a section per lane | unit tests for the settings' rules; browser tests, and planted faults they must catch |
+| 5.3 | The Overview tab: Open, In progress, Overdue and Done, progress by status, Due soon, Recently completed, per lane, open work per person, each label's and module's done of total; modules pinned from it and from Labels and modules | browser tests, and planted faults they must catch |
+| 5.4 | Project icons and themes: icons drawn (Lucide's drawings for the Mac app's symbols, and emoji), the project's glyph and header tint, and its theme on the sidebar and the window; Project Settings (name, key, notes, icon, theme), the icon picker with emoji search, the theme editor (shown live, saved when it closes); the Project menu, its keys and Cmd-K; icons and the emoji list load when first used | unit tests for the look's rules (colors, contrast over a theme); browser tests, and planted faults they must catch |
+| 5.5 | Pinned by project, a pin dragged among its project's pins, Unpin; Manage Projects: the workspace's order by dragging, archive and restore, delete (asked first); Import for the owner and admins: an export file, Merge or Replace All (asked twice), new projects open or private, the summary, and every browser of the workspace reloads | browser tests in two browsers, and planted faults they must catch |
+| 5.6 | Arabic on the new screens; the speed targets and the first load's budget still met; screenshots; the W5 report | browser tests and the hand run |
+
 ## Risks
 
 - The screens are rebuilt from M2 to M7. The server, the rules and their tests don't change, so

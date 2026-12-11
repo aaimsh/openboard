@@ -1,14 +1,17 @@
 // Requests whose answer the page needs, not only "accepted" (ob_client::calls): a new invite or
 // reset link (shown once: the server keeps only its hash), the audit log, the person's sessions,
-// a new password, messages found or mentioning a work item or a page, a page's history. Nothing is
+// a new password, messages found or mentioning a work item or a page, a page's history, an import
+// and what it brought. Nothing is
 // shown before the answer, so they don't go through the store's changes shown at once; the live
 // session sends them in the same queue as the changes, so an invite naming a project made a moment
 // ago arrives after that project, and a search finds the message just sent.
 import type { AuditEntry } from '../types/AuditEntry'
+import type { ImportSummary } from '../types/ImportSummary'
 import type { InviteProjectRecord } from '../types/InviteProjectRecord'
 import type { MessageRecord } from '../types/MessageRecord'
 import type { JsonValue } from '../types/serde_json/JsonValue'
 import type { Snapshot } from '../types/Snapshot'
+import type { Visibility } from '../types/Visibility'
 import type { WorkspaceRole } from '../types/WorkspaceRole'
 import { isolated } from './text'
 
@@ -33,6 +36,13 @@ export type Call =
   | { type: 'DocRevisions'; doc: string }
   /** The messages that mention a page, in channels this person can see (its "Mentioned in"). */
   | { type: 'DocMentions'; doc: string }
+  /** An OpenBoard export file into the workspace (the owner and admins): merged with its projects,
+   * or replacing them all; new projects open to every member or private. The answer is an
+   * `ImportSummary`, and every page of the workspace reloads. */
+  | { type: 'Import'; mode: ImportMode; visibility: Visibility; file: JsonValue }
+
+/** What an import does with the workspace's projects. */
+export type ImportMode = 'merge' | 'replace'
 
 /** A request, relative to `/api/v1`. */
 export interface CallRequest {
@@ -76,6 +86,12 @@ export function callRequest(call: Call, ws: string): CallRequest {
       return { method: 'GET', path: `/docs/${call.doc}/revisions` }
     case 'DocMentions':
       return { method: 'GET', path: `/docs/${call.doc}/mentions` }
+    case 'Import':
+      return {
+        method: 'POST',
+        path: `/workspaces/${ws}/import?mode=${call.mode}&visibility=${call.visibility}`,
+        body: call.file,
+      }
   }
 }
 
@@ -111,6 +127,21 @@ function find<T>(table: Record<string, T>, id: string): T | undefined {
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
+}
+
+/** An import's answer in words: what came in, and what was left out. */
+export function importText(s: ImportSummary): string {
+  const were = (n: number) => `${n} ${n === 1 ? 'was' : 'were'}`
+  let text = `Imported ${plural(s.projects, 'project', 'projects')} and ${plural(s.tasks, 'work item', 'work items')}.`
+  if (s.skipped_cycles > 0) text += ` Cycles aren't part of OpenBoard Online: ${were(s.skipped_cycles)} left out.`
+  if (s.skipped_pins > 0) {
+    text += ` ${plural(s.skipped_pins, 'pin', 'pins')} ${s.skipped_pins === 1 ? 'was' : 'were'} left out.`
+  }
+  if (s.renumbered > 0) {
+    const numbers = s.renumbered === 1 ? 'a new number: its was' : 'new numbers: theirs were'
+    text += ` ${plural(s.renumbered, 'work item', 'work items')} got ${numbers} taken.`
+  }
+  return text
 }
 
 /** An audit row in words, with names as they are now (a deleted project by its name then). */

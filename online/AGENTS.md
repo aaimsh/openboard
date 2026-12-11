@@ -122,7 +122,9 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   (`closeItem` closes a work item's sheet: Back when the app opened it, else the address without
   it); `view.ts` a workspace's screens and their addresses, and `?item=WEB-12`, the work item open
   over any of them; `auth.ts` what the sign-in screens ask the server; `shell.ts` the shell's words
-  (and the dialogs that keep the person from signing out), `toasts.ts` the toasts;
+  (and the dialogs that keep the person from signing out), `toasts.ts` the toasts; `settings.ts`
+  this browser's settings (Settings and the board's Display menu), kept in its storage: a value
+  that is missing or not understood takes its default, and another tab's changes are read again;
   `board.ts` the board's rules: where a dropped card goes and what the server is told, the slot,
   scrolling near edges and with the wheel, the filters' choices, a new work item, how many cards a
   long lane draws each frame; `drag.svelte.ts` dragging cards with the pointer, as the Mac app's

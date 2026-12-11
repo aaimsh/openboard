@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { TaskRecord } from '../types/TaskRecord'
 import { Level } from './access'
 import {
+  BACKLOG,
   DONE,
   label,
   lane,
@@ -14,6 +15,7 @@ import {
   T0,
   t0,
   task,
+  TODO,
   today,
   uid,
   VIEWER,
@@ -29,6 +31,7 @@ import {
   initials,
   isOverdue,
   level,
+  overview,
   pinned,
   pinnedByProject,
   projects,
@@ -210,5 +213,125 @@ describe('what the screens show', () => {
     const first = groups[0]!.pins[0]!
     expect(first.kind === 'module' && first.module.name).toBe('Launch')
     expect(pinned(s).length).toBe(3)
+  })
+})
+
+describe('a project’s Overview', () => {
+  const now = T0 + 60 * 86_400_000
+  const daysAgo = (n: number) => new Date(now - n * 86_400_000).toISOString()
+  const done = (n: number, number: number, title: string, position: string, completed: string | null): TaskRecord => ({
+    ...task(n, DONE, number, title, position),
+    completed_at: completed,
+  })
+
+  /** WEB with work in every lane: due dates around today, finished work of different ages, an
+   * archived item (never counted), two labels and two modules, people assigned. */
+  function busy() {
+    const s = world(OWNER)
+    s.labels[uid(501)] = label(501, WEB, 'Bug', 'a')
+    s.labels[uid(502)] = label(502, WEB, 'Design', 'b')
+    s.modules[uid(601)] = module(601, WEB, 'Launch', 'a')
+    s.modules[uid(602)] = module(602, WEB, 'Later', 'b')
+    const more = [
+      task(31, BACKLOG, 5, 'Idea', 'a'),
+      done(32, 6, 'Shipped last week', 'b', daysAgo(6)),
+      done(33, 7, 'Shipped long ago', 'c', daysAgo(40)),
+      { ...task(34, TODO, 8, 'Archived and due', 'z'), archived_at: t0, due_date: addDays(today, -3) },
+    ]
+    for (const t of more) s.tasks[t.id] = t
+    const change = (n: number, to: Partial<TaskRecord>) => (s.tasks[uid(n)] = { ...s.tasks[uid(n)]!, ...to })
+    // Header: overdue, Bug, Launch, Omar. Footer: due in 7 days, Design, Omar. The Arabic item
+    // (doing): due in 8 days, Bug, the owner. Logo (done long ago, no time): Bug, Launch.
+    change(11, { due_date: addDays(today, -2), label_ids: [uid(501)], module_id: uid(601), assignee_id: uid(MEMBER) })
+    change(12, { due_date: addDays(today, 7), label_ids: [uid(502)], assignee_id: uid(MEMBER) })
+    change(13, { due_date: addDays(today, 8), label_ids: [uid(501)], assignee_id: uid(OWNER) })
+    change(14, { label_ids: [uid(501)], module_id: uid(601), due_date: addDays(today, -30) })
+    change(32, { module_id: uid(601), assignee_id: uid(MEMBER) })
+    return s
+  }
+
+  it('counts like the Mac app', () => {
+    const o = overview(busy(), uid(WEB), today)
+    // 7 items that are not archived: Idea, Header, Footer, the Arabic one, Logo, and two shipped.
+    expect(o.total).toBe(7)
+    expect([o.open, o.inProgress, o.overdue, o.done], 'a done item is never overdue').toEqual([4, 1, 1, 3])
+    expect(o.byStatus).toEqual([
+      ['done', 3],
+      ['doing', 1],
+      ['todo', 2],
+      ['backlog', 1],
+    ])
+    expect(o.percentDone, '3 of 7, rounded').toBe(43)
+    // Due within 7 days, overdue ones too, soonest first; not done ones, not archived ones.
+    expect(numbers(o.dueSoon)).toEqual([1, 2])
+    // Last completed first; one with no completion time last.
+    expect(numbers(o.recentlyCompleted)).toEqual([6, 7, 4])
+    expect(o.perLane.map(([l, n]) => [l.name, n])).toEqual([
+      ['Backlog', 1],
+      ['To Do', 2],
+      ['In Progress', 1],
+      ['Done', 3],
+    ])
+    // The people who can be assigned (they can edit), by name, with their open work.
+    expect(o.perPerson.map(([p, n]) => [p.name, n])).toEqual([
+      ['Gus Guest', 0],
+      ['Maya Owner', 1],
+      ['Omar Member', 2],
+    ])
+    expect(o.labels.map(([l, d, n]) => [l.name, d, n])).toEqual([
+      ['Bug', 1, 3],
+      ['Design', 0, 1],
+    ])
+    expect(o.modules.map(([m, d, n]) => [m.name, d, n])).toEqual([
+      ['Launch', 2, 3],
+      ['Later', 0, 0],
+    ])
+  })
+
+  it('lists at most eight, and an empty project is 0 % done', () => {
+    const s = world(OWNER)
+    for (let n = 0; n < 10; n++) {
+      const due = { ...task(700 + n, TODO, 100 + n, 'Due', `x${n}`), due_date: addDays(today, 1) }
+      s.tasks[due.id] = due
+      const finished = done(800 + n, 200 + n, 'Done', `y${n}`, daysAgo(n))
+      s.tasks[finished.id] = finished
+    }
+    const o = overview(s, uid(WEB), today)
+    expect([o.dueSoon.length, o.recentlyCompleted.length]).toEqual([8, 8])
+    expect(o.recentlyCompleted[0]!.number, 'the latest first').toBe(200)
+    const secret = overview(s, uid(SECRET), today)
+    expect([secret.total, secret.percentDone]).toEqual([1, 0])
+    for (const t of Object.values(s.tasks)) if (t.project_id === uid(SECRET)) delete s.tasks[t.id]
+    expect(overview(s, uid(SECRET), today).percentDone, 'no work items: 0 %, not a division by zero').toBe(0)
+  })
+
+  it('rounds the share done half up, as the Mac app does', () => {
+    const s = world(OWNER)
+    // Of 8: 1 done is 12.5 %, shown 13; 3 done is 37.5 %, shown 38.
+    for (let n = 0; n < 4; n++) {
+      const t = task(700 + n, TODO, 100 + n, 'More', `x${n}`)
+      s.tasks[t.id] = t
+    }
+    expect(overview(s, uid(WEB), today).percentDone).toBe(13)
+    for (const n of [11, 12]) s.tasks[uid(n)] = { ...s.tasks[uid(n)]!, lane_id: uid(DONE) }
+    expect(overview(s, uid(WEB), today).percentDone).toBe(38)
+  })
+
+  it('orders work due on one day by when it was made, then its number, and finished work by when', () => {
+    const s = world(OWNER)
+    // Made half a second after Header: the times compare as times, not as text.
+    const later = { ...task(31, TODO, 8, 'Made later', 'c'), due_date: today, created_at: '2026-12-05T10:00:00Z' }
+    const sooner = { ...task(32, TODO, 9, 'Made sooner', 'd'), due_date: today, created_at: '2026-12-05T09:00:00.5Z' }
+    const twin = { ...task(33, TODO, 7, 'Made with Header', 'e'), due_date: today }
+    for (const t of [later, sooner, twin]) s.tasks[t.id] = t
+    s.tasks[uid(11)] = { ...s.tasks[uid(11)]!, due_date: today }
+    const o = overview(s, uid(WEB), today)
+    expect(numbers(o.dueSoon)).toEqual([1, 7, 9, 8])
+    expect(o.overdue, 'due today is not overdue yet').toBe(0)
+    // Finished half a second apart: the times compare as times, not as text.
+    s.tasks[uid(41)] = done(41, 41, 'On the second', 'b', '2026-12-05T09:00:00Z')
+    s.tasks[uid(42)] = done(42, 42, 'Half a second later', 'c', '2026-12-05T09:00:00.5Z')
+    s.tasks[uid(43)] = done(43, 43, 'With the first', 'd', '2026-12-05T09:00:00Z')
+    expect(numbers(overview(s, uid(WEB), today).recentlyCompleted)).toEqual([42, 43, 41, 4])
   })
 })

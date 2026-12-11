@@ -208,6 +208,85 @@ export function board(snap: Snapshot, project: string, filter: Filter, since: st
   return views
 }
 
+/** A project's Overview: the Mac app's numbers, with the prototype's per lane and per person. */
+export interface Overview {
+  /** Work items that are not archived. */
+  total: number
+  open: number
+  inProgress: number
+  overdue: number
+  done: number
+  /** Done, in progress, to do, backlog: the progress bar's parts. */
+  byStatus: [TaskStatus, number][]
+  /** Done out of all, rounded half up to a whole percent (the Mac app's). */
+  percentDone: number
+  /** Open work due within 7 days, overdue work too, soonest first; at most `OVERVIEW_LIST`. */
+  dueSoon: TaskRecord[]
+  /** Finished work, last finished first; at most `OVERVIEW_LIST`. */
+  recentlyCompleted: TaskRecord[]
+  /** Each lane with its work items. */
+  perLane: [LaneRecord, number][]
+  /** Each person who can be assigned, with their open work. */
+  perPerson: [PersonRecord, number][]
+  /** Each label: done, all. */
+  labels: [LabelRecord, number, number][]
+  /** Each module: done, all. */
+  modules: [ModuleRecord, number, number][]
+}
+
+/** How many work items the Overview's lists show. */
+export const OVERVIEW_LIST = 8
+
+export function overview(snap: Snapshot, project: string, today: string): Overview {
+  const tasks = Object.values(snap.tasks).filter((t) => t.project_id === project && t.archived_at === null)
+  const isDone = (t: TaskRecord) => status(snap, t) === 'done'
+  const open = tasks.filter((t) => !isDone(t))
+  const count = (s: TaskStatus) => tasks.filter((t) => status(snap, t) === s).length
+  const done = tasks.length - open.length
+  const horizon = addDays(today, 7)
+  const dueSoon = open
+    .filter((t) => t.due_date !== null && t.due_date <= horizon)
+    .sort(
+      (a, b) =>
+        compareAscii(a.due_date!, b.due_date!) ||
+        compareTimes(a.created_at, b.created_at) ||
+        a.number - b.number ||
+        compareAscii(a.id, b.id),
+    )
+    .slice(0, OVERVIEW_LIST)
+  const recentlyCompleted = tasks
+    .filter(isDone)
+    .sort(
+      (a, b) => compareMaybeTimes(b.completed_at, a.completed_at) || b.number - a.number || compareAscii(a.id, b.id),
+    )
+    .slice(0, OVERVIEW_LIST)
+  const progress = (of: (t: TaskRecord) => boolean) => {
+    const all = tasks.filter(of)
+    return [all.filter(isDone).length, all.length] as const
+  }
+  return {
+    total: tasks.length,
+    open: open.length,
+    inProgress: count('doing'),
+    overdue: open.filter((t) => t.due_date !== null && t.due_date < today).length,
+    done,
+    byStatus: (['done', 'doing', 'todo', 'backlog'] as const).map((s) => [s, count(s)]),
+    percentDone: tasks.length === 0 ? 0 : Math.floor((done * 200 + tasks.length) / (tasks.length * 2)),
+    dueSoon,
+    recentlyCompleted,
+    perLane: lanes(snap, project).map((l) => [l, tasks.filter((t) => t.lane_id === l.id).length]),
+    perPerson: assignable(snap, project).map((p) => [p, open.filter((t) => t.assignee_id === p.id).length]),
+    labels: labels(snap, project).map((l) => [l, ...progress((t) => t.label_ids.includes(l.id))]),
+    modules: modules(snap, project).map((m) => [m, ...progress((t) => t.module_id === m.id)]),
+  }
+}
+
+/** The owner and admins import an OpenBoard file into the workspace. */
+export function canImport(snap: Snapshot): boolean {
+  const role = myRole(snap)
+  return role === 'owner' || role === 'admin'
+}
+
 /** A project's archived work items, most recently archived first. */
 export function archivedTasks(snap: Snapshot, project: string): TaskRecord[] {
   return Object.values(snap.tasks)
