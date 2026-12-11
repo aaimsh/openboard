@@ -12,16 +12,22 @@
     task: TaskRecord
     /** Where this browser is, for what is overdue. */
     today: string
+    /** The row is dragged to a new place (Pinned): the link isn't dragged out of the page. */
+    held?: boolean
   }
 
-  let { snap, task, today }: Props = $props()
+  let { snap, task, today, held = false }: Props = $props()
   const project = $derived(snap.projects[task.project_id])
   const assignee = $derived(task.assignee_id === null ? undefined : snap.people[task.assignee_id])
 </script>
 
 <!-- One work item as a row (the prototype's taskRow): type, id, title, project, due date, assignee.
      It opens the item over the screen it is on, once the server has numbered it. -->
-<a class="li" href={task.number > 0 ? itemHref(taskRef(snap, task)) : undefined}>
+<a
+  class="li"
+  href={task.number > 0 ? itemHref(taskRef(snap, task)) : undefined}
+  draggable={held ? 'false' : undefined}
+>
   <KindIcon kind={task.kind} />
   <span class="mono faint">{taskRef(snap, task)}</span>
   <span class="t line" dir="auto">{task.title}</span>

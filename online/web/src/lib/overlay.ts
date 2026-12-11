@@ -1,6 +1,7 @@
 // What can be open over the page. One thing at a time: opening one closes the other, and the
 // page under it can't be used until it closes. (A work item's sheet has an address of its own,
 // `?item=WEB-12`, and shows when nothing else is open.)
+import type { ImportJob } from './import.svelte'
 
 /** Someone saved a work item's notes while this person's save was on its way. */
 export interface NotesConflict {
@@ -60,3 +61,11 @@ export type Overlay =
   | { kind: 'project-settings'; project: string }
   | { kind: 'change-icon'; project: string }
   | { kind: 'theme'; project: string }
+  /** Every project the person can see: the workspace's order by dragging, and for their managers
+   * Archive or Restore and Delete. `back` names the project whose Delete question it came back
+   * from. */
+  | { kind: 'manage-projects'; back?: string }
+  /** Deleting a project asks first; from Manage Projects, closing goes back there. */
+  | { kind: 'delete-project'; project: string; fromManage: boolean }
+  /** An export file picked to import: Merge or Replace All, then what came in. */
+  | { kind: 'import'; job: ImportJob }

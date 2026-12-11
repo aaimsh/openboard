@@ -72,6 +72,7 @@ describe('Cmd-K', () => {
       'Commands: New Channel…',
       'Commands: New Direct Message…',
       'Commands: Invite People…',
+      'Commands: Import…',
       'Commands: Go to Home',
       'Commands: Show Work Assigned to Me',
       'Commands: Show Pinned',
@@ -88,6 +89,9 @@ describe('Cmd-K', () => {
       'Commands: Project Settings for Website…',
       'Commands: Change Icon of Website…',
       'Commands: Edit Theme of Website…',
+      'Commands: Manage Projects…',
+      'Commands: Archive Website',
+      'Commands: Delete Website…',
       'Commands: Settings…',
       'Commands: Account…',
       'Commands: Sign Out',
@@ -100,6 +104,7 @@ describe('Cmd-K', () => {
       'Commands: New Channel…',
       'Commands: New Direct Message…',
       'Commands: Invite People…',
+      'Commands: Import…',
       'Commands: Go to Home',
       'Commands: Show Work Assigned to Me',
       'Commands: Show Pinned',
@@ -116,6 +121,9 @@ describe('Cmd-K', () => {
       'Commands: Project Settings for Website…',
       'Commands: Change Icon of Website…',
       'Commands: Edit Theme of Website…',
+      'Commands: Manage Projects…',
+      'Commands: Archive Website',
+      'Commands: Delete Website…',
       'Commands: Pin WEB-1',
       'Commands: Archive WEB-1',
       'Commands: Settings…',
@@ -156,6 +164,8 @@ describe('Cmd-K', () => {
       'Commands: Project Settings for Website…',
       'Commands: Change Icon of Website…',
       'Commands: Edit Theme of Website…',
+      'Commands: Archive Website',
+      'Commands: Delete Website…',
       'Projects: Website',
     ])
     expect(shown(paletteItems(at(OWNER), 'header'))).toEqual(['Work items: WEB-1 Header'])
@@ -168,7 +178,7 @@ describe('Cmd-K', () => {
     const c = at(OWNER)
     const over = { ...c, task: c.snap.tasks[uid(11)] }
     expect(shown(paletteItems(over, 'unpin'))).toEqual(['Commands: Pin WEB-1'])
-    expect(shown(paletteItems(over, 'restore'))).toEqual(['Commands: Archive WEB-1'])
+    expect(shown(paletteItems(over, 'restore'))).toEqual(['Commands: Archive Website', 'Commands: Archive WEB-1'])
     expect(shown(paletteItems(c, 'kanban'))).toEqual(['Commands: Show as List'])
   })
 

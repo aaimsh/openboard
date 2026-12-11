@@ -187,6 +187,32 @@ input[type=radio],input[type=checkbox]{accent-color:var(--acc)}
 .rows .props{display:flex;gap:4px;flex:none;align-items:center}
 .list li.flash{animation:flash 1.6s}
 
+/* Not the prototype's: M6's Pinned, by project, and Manage Projects, whose rows move to a new place
+   when dragged (a line shows where one would land, and a copy of it follows the pointer, as the
+   board's lifted card does) or with Alt+Up and Alt+Down; a footer's note before its buttons. */
+.pgroup{margin-top:10px}.pgroup:first-child{margin-top:0}
+.pgroup h2{margin:0;font-size:13px;font-weight:600}
+.pgroup h2 .note{margin:0;font-weight:400}
+.pgroup .mlist{padding-inline-start:18px}
+.mlist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.mlist>li{position:relative;display:flex;align-items:center;gap:6px;border-radius:6px}
+.mlist>li>.li{flex:1;min-width:0}
+.mlist>li[data-drag]{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.mlist>li.away{opacity:.4}
+.dropline{position:absolute;inset-inline:4px;height:2px;border-radius:1px;background:var(--acc);pointer-events:none}
+.dropline.above{top:-2px}.dropline.below{bottom:-2px}
+.lifted .lrow{display:flex;align-items:center;padding:6px 10px;font-size:13px;background:var(--bg);border:1px solid var(--acc);border-radius:8px;box-shadow:var(--shadow)}
+.lrow .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.manage h3{margin:14px 0 4px;font-size:12px;font-weight:600;color:var(--mute)}.manage h3:first-child{margin-top:0}
+.manage .mlist>li{gap:8px;padding:4px 8px;min-height:40px}
+.manage .mlist>li[data-drag]{cursor:grab}.manage .mlist>li[data-drag]:hover{background:var(--hover)}
+.manage .mlist>li.gone>.who{opacity:.6}
+.manage .who{flex:1;min-width:0;display:flex;align-items:center;gap:8px}
+.manage .names{flex:1;min-width:0;display:flex;flex-direction:column;font-size:13px}
+.manage .names .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:plaintext}
+.x.del{color:var(--red)}.x:disabled{opacity:.45;cursor:not-allowed}.x:disabled:hover{background:none}
+.sf>.note{flex:1;margin:0;align-self:center}
+
 /* Overlays: one at a time */
 .scrim{position:absolute;inset:0;background:rgb(0 0 0/.25);display:flex;z-index:20}
 .sheet{background:var(--bg);box-shadow:var(--shadow);border-radius:14px;margin:auto;width:min(560px,94%);max-height:88%;display:flex;flex-direction:column;overflow:hidden}

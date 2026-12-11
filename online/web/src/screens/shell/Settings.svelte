@@ -23,6 +23,12 @@
   import { DONE_WINDOW_TITLES, DONE_WINDOWS } from '../../lib/state/query'
   import Choices from '../../parts/Choices.svelte'
 
+  interface Props {
+    /** Import… (Data), for the workspace's owner and admins only: it reaches everyone. */
+    onimport?: () => void
+  }
+
+  let { onimport }: Props = $props()
   const id = $props.id()
   const s = $derived(prefs.now)
 
@@ -33,7 +39,7 @@
 
 <!-- Settings (the Mac app's, M6): how the app looks and works in this browser, in its groups
      General, Appearance and Board. Each change shows at once, here and in the browser's other
-     tabs, and is kept in the browser. -->
+     tabs, and is kept in the browser. The owner and admins have Data too: Import, for everyone. -->
 <div class="head"><h1>Settings</h1><span class="note">In this browser only.</span></div>
 <div class="body">
   <div class="pad settings">
@@ -180,6 +186,22 @@
         <p class="note">Older finished work items stay in the workspace; they are only hidden from the board.</p>
       </div>
     </div>
+
+    {#if onimport}
+      <!-- The Mac app's Data tab: what reaches the whole workspace. -->
+      <h2>Data</h2>
+      <div class="set">
+        <span class="n">Import</span>
+        <div class="c">
+          <!-- In a row of its own, so the button keeps its own width. -->
+          <div><button type="button" class="btn" onclick={onimport}>Import…</button></div>
+          <p class="note">
+            An export file from OpenBoard for Mac or another workspace: merged into this workspace, or replacing every
+            project in it, for everyone.
+          </p>
+        </div>
+      </div>
+    {/if}
   </div>
 </div>
 

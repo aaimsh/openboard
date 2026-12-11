@@ -179,7 +179,7 @@ test('a guest sees only the projects they were added to, and is told so', async 
   expect(problems).toEqual([])
 })
 
-test('Pinned lists the person’s own pins, and a module’s pin leads to its project’s modules', async ({
+test('Pinned lists the person’s own pins by project, and a module’s pin opens its board filtered by it', async ({
   browser,
   playwright,
   baseURL,
@@ -199,17 +199,18 @@ test('Pinned lists the person’s own pins, and a module’s pin leads to its pr
   const pinned = sidebar(page).getByRole('link', { name: /^Pinned/ })
   await expect(pinned).toHaveText(/2$/)
   await pinned.click()
+  // Under its project's name, which opens its board.
   const rows = page.getByRole('main').getByRole('link')
-  await expect(rows).toHaveText([/PINB-1\s*Pinned poster/, /Module: Launch kit/])
+  await expect(rows).toHaveText([/^\s*Pin board\s*$/, /PINB-1\s*Pinned poster/, /Module: Launch kit/])
   await rows.filter({ hasText: 'Module: Launch kit' }).click()
-  await expect(page).toHaveURL('/w/acme/p/PINB/labels')
-  await expect(page.getByRole('navigation', { name: 'Project' }).getByRole('link', { name: 'Labels and modules' }))
-    .toHaveAttribute('aria-current', 'page')
+  await expect(page).toHaveURL('/w/acme/p/PINB')
+  await expect(page.getByRole('combobox', { name: 'Module' })).toHaveValue(kit.id)
+  await expect(page.getByRole('main').getByText('Pinned poster')).toHaveCount(0)
 
   // Unpinned elsewhere, it goes here too.
   await page.goBack()
   await call(pia, 'DELETE', `/pins/${pin.id}`)
-  await expect(rows).toHaveText([/Pinned poster/])
+  await expect(rows).toHaveText([/Pin board/, /Pinned poster/])
   await expect(pinned).toHaveText(/1$/)
   expect(problems).toEqual([])
 })

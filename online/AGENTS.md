@@ -156,7 +156,17 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   dial); `drawings.ts` the symbols' drawings (Lucide's, ISC) and `emoji-list.ts` the emoji and
   their names (unicode-emoji-json's, MIT), made by `scripts/drawings.mjs` and `scripts/emoji.mjs`
   (tests check they are up to date): the drawings load the first time an icon needs one, the emoji
-  with the picker; `people.ts` the owner's and
+  with the picker; `pinned.ts` Pinned's rules (what a pin's row is called, and which pins move: not
+  one the server hasn't made yet); `reorder.ts` moving a row of a list to a new place (a project's
+  pins on Pinned, the active projects in Manage Projects): where a row dropped on another lands, a
+  step with Alt and an arrow, and where the line shows meanwhile; `reorder.svelte.ts` dragging those
+  rows with the pointer, as the desktop app did (the row stays, a copy of it follows the pointer, a
+  line shows where it would land); `manage-projects.ts` Manage Projects' and deleting a project's
+  rules (who reorders, archives and deletes, and which of these dialogs stay open as the workspace
+  changes under them, Import's too); `import.svelte.ts` Import: a picked file read as an export
+  (one that isn't, or is more than the server takes, is refused before any dialog), the dialog's
+  steps (Merge, or Replace All asked twice) and the answer, in the dialog or as a toast once it is
+  closed; `people.ts` the owner's and
   admins' screens' rules: who sees them, and Members' rows (who can be changed there, to which
   roles, which projects each person sees); `invite.ts` the invite dialog's rules (a guest invite
   names a project, a guest is never a manager, a role picked for a project picks it) and Invites'
@@ -216,8 +226,10 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   or wait while changes are on their way, the
   screens in `screens/shell/` (`Members.svelte` the owner's and admins' list of people,
   `Invites.svelte` the links that still work, `Audit.svelte` the audit log, `Account.svelte` the
-  person's name, password and sessions, `Settings.svelte` this browser's settings, loaded the first
-  time it opens, `Channel.svelte` a channel or direct message: its header
+  person's name, password and sessions, `Settings.svelte` this browser's settings (and Data's
+  Import… for the owner and admins), loaded the first time it opens, `Pinned.svelte` the person's
+  pins by project, each dragged or moved with Alt and the arrows among its project's pins, and
+  Unpin, loaded the first time it opens, `Channel.svelte` a channel or direct message: its header
   (a private channel's members, Edit),
   its messages drawn a screen at a time (virtua) with older pages coming in as it is scrolled up,
   the New line, the composer with what `@` suggests, editing and deleting one's own messages, who
@@ -250,7 +262,12 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   (`project-dialogs.ts`): `ProjectSettings.svelte` its name, key, notes and icon, saved together,
   and `ChangeIcon.svelte` the picker under its icon in its header, each pick saved at once, both
   with `IconPicker.svelte`; and `ThemeEditor.svelte`, a chunk of its own: beside the sidebar,
-  shown live, saved when it closes), `src/parts/` pieces they
+  shown live, saved when it closes; the workspace's, a chunk of their own too
+  (`manage-dialogs.ts`, which also reads a picked file to import): `ManageProjects.svelte` every
+  project the person can see, the active ones dragged into the workspace's order, archived,
+  restored and deleted by their managers, `DeleteProject.svelte` the question before a project goes
+  with everything in it, `Import.svelte` an export file merged into the workspace or replacing every
+  project in it), `src/parts/` pieces they
   share (`Popover.svelte` a panel over a page that isn't dimmed, which a click beside it closes,
   `ProjectGlyph.svelte` a project's icon on its colors, `Menu.svelte` a menu of the table's
   actions, as the workspace's name and the work item's ⋯ show them, `Suggestions.svelte` the list
@@ -291,7 +308,14 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   (its numbers following changes, the board filtered from it, modules pinned there and in Labels
   and Modules, an empty project, and what a viewer sees); `look.spec.ts` a project's look:
   Project Settings (what Save sends, refusals, the address following a new key), Change Icon, the
-  theme editor shown live and saved once, who may change them, and Settings' Project themes.
+  theme editor shown live and saved once, who may change them, and Settings' Project themes;
+  `pinned.spec.ts` Pinned (pins dragged with the mouse and with a finger, moved with Alt and the
+  arrows, unpinned, a pin the server hasn't made yet, offline); `manage-projects.spec.ts` Manage
+  Projects (the order dragged or moved by keys, everyone's sidebar following it, archiving,
+  restoring and deleting asked first, a project deleted while on screen, guests); `import.spec.ts`
+  Import (from Settings and File > Import…, Merge with private projects and everyone's workspace
+  reloading, Replace All asked twice and answered by the test, never the server, files refused,
+  offline, an admin made a member while picking a file), with `rows.ts` dragging rows by mouse.
 
 ## Build and check
 

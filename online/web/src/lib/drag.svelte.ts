@@ -345,7 +345,7 @@ function scroll(element: HTMLElement, side: 'scrollTop' | 'scrollLeft', step: nu
 }
 
 /** The click that follows the release of a drag isn't one. */
-function swallowClick(): void {
+export function swallowClick(): void {
   const swallow = (e: Event) => {
     e.stopPropagation()
     e.preventDefault()

@@ -1,8 +1,9 @@
 // Every action of the signed-in page, once: its name, its menu, its shortcuts, whether Cmd-K offers
 // it, where it makes sense, and what it does. The workspace menu, the work item's menu, the
 // shortcuts and Cmd-K are all made from this table, so an action can't have one without the
-// others (the Mac app's `actions.rs`, with M2's to M5's actions). Closing isn't an action here:
+// others (the Mac app's `actions.rs`, with M2's to M6's actions). Closing isn't an action here:
 // whatever is open over the page closes with Esc and its × button.
+import { canReorder } from './manage-projects'
 import type { Overlay } from './overlay'
 import { isStaff } from './people'
 import { workspacePath } from './route'
@@ -11,7 +12,7 @@ import { Level } from './state/access'
 import { canEditChannel, canMakeChannels, channelById } from './state/chat'
 import { canCreate, level as pageLevel, levelUnarchived, visibleDoc } from './state/docs'
 import { standInPinId, type Op } from './state/ops'
-import { level, myRole, pinOf, taskRef } from './state/query'
+import { canImport, level, myRole, pinOf, taskRef } from './state/query'
 import type { ChannelRecord } from './types/ChannelRecord'
 import type { DocRecord } from './types/DocRecord'
 import type { ProjectRecord } from './types/ProjectRecord'
@@ -35,6 +36,7 @@ export type ActionId =
   | 'new-channel'
   | 'new-dm'
   | 'invite'
+  | 'import'
   | 'search'
   | 'home'
   | 'assigned'
@@ -52,6 +54,9 @@ export type ActionId =
   | 'project-settings'
   | 'change-icon'
   | 'edit-theme'
+  | 'manage-projects'
+  | 'archive-project'
+  | 'delete-project'
   | 'pin'
   | 'archive-task'
   | 'channel-members'
@@ -101,6 +106,8 @@ export interface ActionHost {
   stopEditing(doc: string): void
   /** Boards show so in this browser from now on. */
   setLayout(layout: Layout): void
+  /** Asks for an export file to import (the browser's Open dialog), then what to do with it. */
+  importFile(): void
 }
 
 export interface Action {
@@ -220,6 +227,13 @@ function otherLayout(c: ActionContext): string {
   return c.layout === 'kanban' ? 'Show as List' : 'Show as Kanban'
 }
 
+/** Archive or Restore, as it would act on the project on screen. */
+function archiveOrRestoreProject(c: ActionContext): string {
+  const p = managed(c)
+  if (p === undefined) return 'Archive or Restore Project'
+  return p.archived_at === null ? 'Archive Project' : 'Restore Project'
+}
+
 /** Archive or Restore, as it would act on the page on screen. */
 function archiveOrRestore(c: ActionContext): string {
   const page = onPage(c)
@@ -303,6 +317,17 @@ export const ACTIONS: readonly Action[] = [
     run: (_, host) => host.open({ kind: 'invite' }),
   },
   {
+    id: 'import',
+    name: 'Import…',
+    menu: 'File',
+    keys: ['alt+shift+o'],
+    palette: true,
+    changes: true,
+    // It reaches the whole workspace: the owner's and admins' (M6's).
+    available: (c) => canImport(c.snap),
+    run: (_, host) => host.importFile(),
+  },
+  {
     id: 'search',
     name: 'Search…',
     menu: 'File',
@@ -355,6 +380,49 @@ export const ACTIONS: readonly Action[] = [
   projectLook('edit-theme', 'Edit Theme…', 'shift+t', 'Edit Theme of', (c, host) =>
     host.open({ kind: 'theme', project: managed(c)!.id }),
   ),
+  {
+    id: 'manage-projects',
+    name: 'Manage Projects…',
+    menu: 'Project',
+    keys: ['shift+p'],
+    palette: true,
+    // The list opens offline too; moving, archiving and deleting wait.
+    changes: false,
+    // Everyone's but guests', from anywhere: the order is the workspace's, which guests don't share.
+    available: (c) => canReorder(c.snap),
+    run: (_, host) => host.open({ kind: 'manage-projects' }),
+  },
+  {
+    id: 'archive-project',
+    name: 'Archive or Restore Project',
+    menu: 'Project',
+    keys: ['alt+shift+a'],
+    palette: true,
+    changes: true,
+    // Its managers keep their level on an archived project, to restore it.
+    available: (c) => managed(c) !== undefined,
+    menuLabel: archiveOrRestoreProject,
+    paletteLabel: (c) => {
+      const p = managed(c)
+      return p === undefined ? 'Archive or Restore Project' : `${p.archived_at === null ? 'Archive' : 'Restore'} ${p.name}`
+    },
+    run: (c, host) => {
+      const p = managed(c)!
+      host.change({ type: p.archived_at === null ? 'ArchiveProject' : 'UnarchiveProject', id: p.id })
+    },
+  },
+  {
+    id: 'delete-project',
+    name: 'Delete Project…',
+    menu: 'Project',
+    keys: ['alt+shift+d'],
+    palette: true,
+    changes: true,
+    available: (c) => managed(c) !== undefined,
+    paletteLabel: (c) => `Delete ${shown(c)?.name ?? 'the project'}…`,
+    // Asked first.
+    run: (c, host) => host.open({ kind: 'delete-project', project: managed(c)!.id, fromManage: false }),
+  },
   {
     id: 'pin',
     name: 'Pin or Unpin Work Item',

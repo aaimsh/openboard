@@ -103,6 +103,9 @@ class Host implements ActionHost {
   setLayout(layout: Layout) {
     this.calls.push(`show as ${layout}`)
   }
+  importFile() {
+    this.calls.push('import file')
+  }
 }
 
 function run(id: ActionId, c: ActionContext): (string | Overlay | Op)[] {
@@ -134,6 +137,7 @@ describe('the table of actions', () => {
       'new-channel': ['n c'],
       'new-dm': ['n m'],
       invite: ['shift+i'],
+      import: ['alt+shift+o'],
       search: ['mod+k', '/'],
       home: ['g h'],
       assigned: ['g a'],
@@ -151,6 +155,9 @@ describe('the table of actions', () => {
       'project-settings': ['shift+s'],
       'change-icon': ['shift+o'],
       'edit-theme': ['shift+t'],
+      'manage-projects': ['shift+p'],
+      'archive-project': ['alt+shift+a'],
+      'delete-project': ['alt+shift+d'],
       pin: ['p'],
       'archive-task': ['e'],
       'channel-members': ['shift+u'],
@@ -191,6 +198,7 @@ describe('the table of actions', () => {
       'New Channel…',
       'New Direct Message…',
       'Invite People…',
+      'Import…',
       'Search…',
       'Go to Home',
       'Show Work Assigned to Me',
@@ -208,6 +216,9 @@ describe('the table of actions', () => {
       'Project Settings…',
       'Change Icon…',
       'Edit Theme…',
+      'Manage Projects…',
+      'Archive Project',
+      'Delete Project…',
       'Channel Members…',
       'Edit Channel…',
       'Edit or View Page',
@@ -241,6 +252,7 @@ describe('the table of actions', () => {
       'new-channel',
       'new-dm',
       'invite',
+      'import',
       'search',
       'home',
       'assigned',
@@ -258,6 +270,9 @@ describe('the table of actions', () => {
       'project-settings',
       'change-icon',
       'edit-theme',
+      'manage-projects',
+      'archive-project',
+      'delete-project',
       'settings',
       'account',
       'sign-out',
@@ -268,6 +283,7 @@ describe('the table of actions', () => {
       'new-channel',
       'new-dm',
       'invite',
+      'import',
       'search',
       'home',
       'assigned',
@@ -275,6 +291,7 @@ describe('the table of actions', () => {
       'members',
       'invites',
       'audit',
+      'manage-projects',
       'settings',
       'account',
       'sign-out',
@@ -317,7 +334,7 @@ describe('the table of actions', () => {
   })
 
   it("gives the owner's and admins' actions to them only, as their screens are; Account and Settings are everyone's", () => {
-    const staff: ActionId[] = ['invite', 'members', 'invites', 'audit']
+    const staff: ActionId[] = ['invite', 'import', 'members', 'invites', 'audit']
     for (const who of [MEMBER, VIEWER, GUEST]) {
       expect(ready(at(who)).filter((id) => staff.includes(id)), `person ${who}`).toEqual([])
       expect(ready(at(who)), `person ${who}`).toEqual(expect.arrayContaining(['settings', 'account', 'layout']))
@@ -338,16 +355,20 @@ describe('the table of actions', () => {
       'new-project',
       'new-page',
       'new-channel',
+      'import',
       'project-settings',
       'change-icon',
       'edit-theme',
+      'archive-project',
+      'delete-project',
       'pin',
       'archive-task',
     ])
     const guest = at(GUEST, { live: false })
     expect(readiness(action('new-project'), guest), "what can't be done at all isn't waiting").toBe('unavailable')
     const page = menu(offline, PAGE_MENUS)
-    // New Direct Message and Invite People open; what their dialogs change waits.
+    // New Direct Message and Invite People open; what their dialogs change waits. So does Manage
+    // Projects.
     expect(page[0]!.items.map((i) => i.state)).toEqual([
       'offline',
       'offline',
@@ -355,8 +376,10 @@ describe('the table of actions', () => {
       'offline',
       'ready',
       'ready',
+      'offline',
       'ready',
     ])
+    expect(readiness(action('manage-projects'), offline)).toBe('ready')
     const channel = inChannel(OWNER, LEADS, { live: false })
     expect(readiness(action('channel-members'), channel), 'the list opens; adding and taking out wait').toBe('ready')
     expect(readiness(action('edit-channel'), channel)).toBe('offline')
@@ -401,6 +424,13 @@ describe('the table of actions', () => {
     expect(run('project-settings', c)).toEqual([{ kind: 'project-settings', project: uid(WEB) }])
     expect(run('change-icon', c)).toEqual([{ kind: 'change-icon', project: uid(WEB) }])
     expect(run('edit-theme', c)).toEqual([{ kind: 'theme', project: uid(WEB) }])
+    expect(run('import', c)).toEqual(['import file'])
+    expect(run('manage-projects', c)).toEqual([{ kind: 'manage-projects' }])
+    expect(run('archive-project', c)).toEqual([{ type: 'ArchiveProject', id: uid(WEB) }])
+    expect(run('delete-project', c)).toEqual([{ kind: 'delete-project', project: uid(WEB), fromManage: false }])
+    const shut = sheet(OWNER)
+    shut.snap.projects[uid(WEB)] = { ...shut.snap.projects[uid(WEB)]!, archived_at: '2026-12-06T10:00:00Z' }
+    expect(run('archive-project', shut)).toEqual([{ type: 'UnarchiveProject', id: uid(WEB) }])
   })
 
   it("offers the Project menu to the project's managers, on its tabs and its pages, and names it in Cmd-K", () => {
@@ -438,6 +468,45 @@ describe('the table of actions', () => {
       'Change Icon of Website…',
       'Edit Theme of Website…',
     ])
+  })
+
+  it("offers Manage Projects to all but guests, and Archive and Delete to the project's managers, named in Cmd-K", () => {
+    const manage = action('manage-projects')
+    for (const who of [OWNER, MEMBER, VIEWER]) {
+      expect(manage.available(at(who)), `person ${who}`).toBe(true)
+      expect(manage.available(at(who, { view: { kind: 'home' } })), `person ${who}, at Home`).toBe(true)
+    }
+    expect(manage.available(at(GUEST)), "guests don't share the workspace's order").toBe(false)
+    const project: ActionId[] = ['archive-project', 'delete-project']
+    const offered = (c: ActionContext) => ready(c).filter((id) => project.includes(id))
+    expect(offered(at(OWNER))).toEqual(project)
+    expect(offered(onPage(OWNER, PLAN)), 'one of its pages').toEqual(project)
+    expect(offered(onPage(OWNER, HANDBOOK)), "a workspace page is no project's").toEqual([])
+    expect(offered(at(OWNER, { view: { kind: 'home' } }))).toEqual([])
+    for (const who of [MEMBER, VIEWER, GUEST]) expect(offered(at(who)), `person ${who}`).toEqual([])
+    const manager = at(MEMBER)
+    manager.snap.project_members.push({ project_id: uid(WEB), user_id: uid(MEMBER), role: 'manager' })
+    expect(offered(manager), "a project's manager who isn't the owner or an admin").toEqual(project)
+    const archived = at(OWNER)
+    archived.snap.projects[uid(WEB)] = { ...archived.snap.projects[uid(WEB)]!, archived_at: '2026-12-06T10:00:00Z' }
+    expect(offered(archived), 'restored and deleted while archived').toEqual(project)
+    expect(menu(archived, PAGE_MENUS).find((g) => g.menu === 'Project')!.items.map((i) => i.text)).toEqual([
+      'Project Settings…',
+      'Change Icon…',
+      'Edit Theme…',
+      'Manage Projects…',
+      'Restore Project',
+      'Delete Project…',
+    ])
+    expect(action('archive-project').menuLabel?.(at(OWNER, { view: { kind: 'home' } }))).toBe(
+      'Archive or Restore Project',
+    )
+    expect(action('archive-project').paletteLabel?.(at(OWNER))).toBe('Archive Website')
+    expect(action('archive-project').paletteLabel?.(archived)).toBe('Restore Website')
+    expect(action('delete-project').paletteLabel?.(at(OWNER))).toBe('Delete Website…')
+    // Import reaches the whole workspace: the owner's and admins'.
+    expect(action('import').available(at(OWNER))).toBe(true)
+    for (const who of [MEMBER, VIEWER, GUEST]) expect(action('import').available(at(who)), `person ${who}`).toBe(false)
   })
 
   it("offers chat's actions where they make sense, and to whom", () => {

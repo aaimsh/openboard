@@ -2,11 +2,12 @@
 // src/lib/actions.ts makes all three, and the first test runs every action of it each way. Then
 // Cmd-K's search, the keys' manners (not while writing, not over a dialog, offline, for viewers),
 // and the menus by keyboard.
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type FileChooser, type Locator, type Page } from '@playwright/test'
 import { ACTIONS, type ActionId } from '../../src/lib/actions.ts'
 import { parseShortcut, shortcutText } from '../../src/lib/keys.ts'
 import type { ChannelRecord } from '../../src/lib/types/ChannelRecord.ts'
 import type { DocRecord } from '../../src/lib/types/DocRecord.ts'
+import type { ProjectBundle } from '../../src/lib/types/ProjectBundle.ts'
 import { call, owner } from './owner.ts'
 import { OWNER, WORKSPACE } from './people.ts'
 import { lanes, project, task } from './projects.ts'
@@ -81,6 +82,9 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
   })
   const page = await signedIn(browser, OWNER.email)
   const problems = await watch(page)
+  // Import… opens the browser's own file picker, which the test answers.
+  const choosers: FileChooser[] = []
+  page.on('filechooser', (chooser) => choosers.push(chooser))
 
   const board = '/w/acme/p/CMDS'
   const item = `${board}?item=CMDS-1`
@@ -143,6 +147,16 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
         await page.keyboard.press('Escape')
       },
     },
+    // The browser's file picker opens; nothing picked, nothing happens.
+    import: {
+      from: board,
+      ran: async (page) => {
+        await expect.poll(() => choosers.length).toBe(1)
+        await choosers.shift()!.setFiles([])
+        await drawn(page)
+        await expect(page.getByRole('dialog')).toHaveCount(0)
+      },
+    },
     search: {
       from: board,
       ran: async (page) => {
@@ -193,6 +207,36 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
       ran: async (page) => {
         await expect(page.getByRole('dialog', { name: 'Edit Theme' })).toBeVisible()
         await page.keyboard.press('Escape')
+      },
+    },
+    'manage-projects': {
+      from: board,
+      ran: async (page) => {
+        await expect(page.getByRole('dialog', { name: 'Manage Projects' })).toBeVisible()
+        await page.keyboard.press('Escape')
+      },
+    },
+    // Archived, as its header says, once the server has it; then restored for what follows.
+    'archive-project': {
+      from: board,
+      ran: async (page) => {
+        const chip = main(page).getByText('Archived: read-only', { exact: true })
+        await expect(chip).toBeVisible()
+        const archivedAt = async () =>
+          (await call<ProjectBundle>(o, 'GET', `/projects/${p.id}/snapshot`)).project.archived_at
+        await expect.poll(archivedAt).not.toBeNull()
+        await call(o, 'POST', `/projects/${p.id}/unarchive`)
+        await expect(chip).toHaveCount(0)
+      },
+    },
+    // Asked first; Cancel keeps it.
+    'delete-project': {
+      from: board,
+      ran: async (page) => {
+        const asked = page.getByRole('dialog', { name: 'Delete “Commands”?' })
+        await expect(asked).toBeVisible()
+        await asked.getByRole('button', { name: 'Cancel' }).click()
+        await expect(asked).toHaveCount(0)
       },
     },
     pin: {
@@ -294,7 +338,9 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
               ? /^(Archive|Restore) Page/
               : a.id === 'layout'
                 ? /^Show as (List|Kanban)/
-                : null
+                : a.id === 'archive-project'
+                  ? /^(Archive|Restore) Project/
+                  : null
         entry =
           now === null ? named(page.getByRole('menuitem'), a.name) : page.getByRole('menuitem').filter({ hasText: now })
       }
@@ -332,6 +378,8 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
         'project-settings': 'Project Settings for Commands',
         'change-icon': 'Change Icon of Commands',
         'edit-theme': 'Edit Theme of Commands',
+        'archive-project': 'Archive Commands',
+        'delete-project': 'Delete Commands',
         pin: `${pinned ? 'Unpin' : 'Pin'} CMDS-1`,
         'archive-task': `${archived ? 'Restore' : 'Archive'} CMDS-1`,
         'channel-members': 'Members of #cmds-room',
@@ -560,23 +608,26 @@ test("keys wait for the keyboard, a dialog and the connection, and do nothing a 
   await expect(page.getByRole('dialog', { name: 'New project' })).toBeVisible()
   await page.keyboard.press('Escape')
 
-  // The owner's and admins' actions aren't a member's: their keys do nothing, their menu items are
-  // off, and Cmd-K leaves them out. Account is everyone's.
-  for (const keys of ['Shift+I', 'g m', 'g i', 'g l']) {
+  // The owner's and admins' actions aren't a member's: their keys do nothing (no file picker either),
+  // their menu items are off, and Cmd-K leaves them out. Account is everyone's.
+  const choosers: FileChooser[] = []
+  page.on('filechooser', (chooser) => choosers.push(chooser))
+  for (const keys of ['Shift+I', 'Alt+Shift+O', 'g m', 'g i', 'g l']) {
     for (const key of keys.split(' ')) await page.keyboard.press(key)
     await drawn(page)
     await expect(page.getByRole('dialog'), keys).toHaveCount(0)
     await expect(page, keys).toHaveURL(/\/w\/acme\/assigned$/)
   }
+  expect(choosers).toHaveLength(0)
   await workspaceMenu(page).click()
-  for (const name of ['Invite People…', 'Members', 'Invites', 'Audit Log']) {
+  for (const name of ['Invite People…', 'Import…', 'Members', 'Invites', 'Audit Log']) {
     await expect(named(page.getByRole('menuitem'), name)).toHaveAttribute('aria-disabled', 'true')
   }
   await expect(named(page.getByRole('menuitem'), 'Account…')).not.toHaveAttribute('aria-disabled')
   await page.keyboard.press('Escape')
   await page.keyboard.press('ControlOrMeta+k')
   await expect(named(options(page), 'Account…')).toHaveCount(1)
-  for (const name of ['Invite People…', 'Members', 'Invites', 'Audit Log']) {
+  for (const name of ['Invite People…', 'Import…', 'Members', 'Invites', 'Audit Log']) {
     await expect(named(options(page), name)).toHaveCount(0)
   }
   await page.keyboard.press('Escape')

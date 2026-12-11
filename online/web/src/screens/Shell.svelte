@@ -12,6 +12,7 @@
   import { pageTint, tintOf } from '../lib/look'
   import type { Me, WorkspaceRef } from '../lib/me'
   import type { Overlay, PageConflict as Crossed } from '../lib/overlay'
+  import { canReorder, manageDialogStays } from '../lib/manage-projects'
   import { leaseEndedText, pageDialogStays } from '../lib/page'
   import { isStaff } from '../lib/people'
   import { prefs } from '../lib/prefs.svelte'
@@ -27,7 +28,7 @@
   import { channelById, channelTitle } from '../lib/state/chat'
   import { canEdit, visibleDoc, type Settle } from '../lib/state/docs'
   import type { Op } from '../lib/state/ops'
-  import { taskRef } from '../lib/state/query'
+  import { canImport, taskRef } from '../lib/state/query'
   import { REFUSALS, Store, type Conn } from '../lib/state/store'
   import { localDate } from '../lib/state/time'
   import { themePreview } from '../lib/theme-preview.svelte'
@@ -65,7 +66,6 @@
   import Invites from './shell/Invites.svelte'
   import Members from './shell/Members.svelte'
   import NotFound from './shell/NotFound.svelte'
-  import Pinned from './shell/Pinned.svelte'
   import Project from './shell/Project.svelte'
 
   interface Props {
@@ -190,6 +190,15 @@
     )
   }
 
+  /** Closes what is open over the page; a project's Delete question asked from Manage Projects
+   * goes back there. */
+  function dismiss() {
+    const now = overlay
+    if (now?.kind === 'delete-project' && now.fromManage && snap !== null && canReorder(snap)) {
+      open({ kind: 'manage-projects', back: now.project })
+    } else close()
+  }
+
   /** Shows the change at once and sends it, or tells the person why it can't be made. */
   function change(op: Op): boolean {
     if (ending) return false
@@ -216,6 +225,71 @@
   function unmade(key: string) {
     const board = workspacePath(slug, ...pathOf({ kind: 'project', key, tab: 'board' }))
     if (location.pathname === board && (history.state as { from?: string } | null)?.from !== undefined) history.back()
+  }
+
+  /** Deletes a project once asked. Its tab or one of its pages on screen, or a work item of it open,
+   * gives way to Home; asked from Manage Projects, the page goes back there. */
+  function deleteProject(id: string, fromManage: boolean) {
+    const here = tinting?.id === id || task?.project_id === id
+    if (!change({ type: 'DeleteProject', id })) return
+    const back: Overlay | null =
+      fromManage && snap !== null && canReorder(snap) ? { kind: 'manage-projects', back: id } : null
+    if (here) {
+      go(workspacePath(slug))
+      // Once Home shows, so that going there doesn't close it.
+      if (back !== null) {
+        void tick().then(() => {
+          if (!ending) open(back)
+        })
+      }
+    } else if (back !== null) open(back)
+    else close()
+  }
+
+  // Import's file picker, the browser's own: Import… opens it, from a menu, its shortcut, Cmd-K or
+  // Settings.
+  let importInput: HTMLInputElement | null = null
+
+  /** A file picked to import is read, and its dialog opens; or the person is told why not. */
+  async function importPicked(input: HTMLInputElement) {
+    const file = input.files?.[0]
+    // The same file can be picked again.
+    input.value = ''
+    if (file === undefined) return
+    // What reads it comes with Import's dialog.
+    let reader: typeof import('./overlays/manage-dialogs')
+    try {
+      reader = await import('./overlays/manage-dialogs')
+    } catch {
+      if (!ending) toasts.show("Can't reach the server. Check the connection and try again.")
+      return
+    }
+    if (ending) return
+    const { ImportJob, readExport, sizeRefusal } = reader
+    const refusal = sizeRefusal(file.name, file.size)
+    if (refusal !== null) {
+      toasts.show(refusal)
+      return
+    }
+    let text: string
+    try {
+      text = await file.text()
+    } catch {
+      if (!ending) toasts.show(`“${file.name}” couldn't be read.`)
+      return
+    }
+    if (ending || snap === null) return
+    if (!canImport(snap)) {
+      toasts.show("Only the workspace's owner and admins can import.")
+      return
+    }
+    const read = readExport(file.name, text)
+    if ('refusal' in read) {
+      toasts.show(read.refusal)
+      return
+    }
+    const job = new ImportJob(file.name, read.file, (c) => call(c), (t) => toasts.show(t))
+    open({ kind: 'import', job })
   }
 
   // --- Chat's dialogs ---
@@ -408,14 +482,17 @@
   const channelScreen = new Lazy(() => import('./shell/Channel.svelte').then((m) => m.default))
   // So is a page's screen, with the renderer too.
   const pageScreen = new Lazy(() => import('./shell/Page.svelte').then((m) => m.default))
-  // So is Settings, seldom opened.
+  // So is Settings, seldom opened, and Pinned, with dragging its rows.
   const settingsScreen = new Lazy(() => import('./shell/Settings.svelte').then((m) => m.default))
+  const pinnedScreen = new Lazy(() => import('./shell/Pinned.svelte').then((m) => m.default))
   // So are chat's dialogs, and a page's.
   const chatDialogs = new Lazy(() => import('./overlays/chat-dialogs'))
   const pageDialogs = new Lazy(() => import('./overlays/page-dialogs'))
   // And a project's settings, and its theme editor.
   const projectDialogs = new Lazy(() => import('./overlays/project-dialogs'))
   const themeEditor = new Lazy(() => import('./overlays/ThemeEditor.svelte').then((m) => m.default))
+  // And Manage Projects, a project's Delete question and Import.
+  const manageDialogs = new Lazy(() => import('./overlays/manage-dialogs'))
 
   // The table of actions (lib/actions.ts) gives the menus, the shortcuts and Cmd-K; this runs them.
   const host: ActionHost = {
@@ -435,6 +512,7 @@
     readPage,
     stopEditing: (doc) => pages.stop(doc),
     setLayout: (layout) => prefs.set({ layout }),
+    importFile: () => importInput?.click(),
   }
 
   /** Runs an action from a menu, a shortcut or Cmd-K, if it makes sense where the page is. One that
@@ -516,11 +594,16 @@
   })
   // A chat dialog goes with what it is about: the channel, or the right to make or edit one. A
   // page's goes with the page, or the right to move it; a project's with the project, or the right
-  // to manage it.
+  // to manage it; Manage Projects and Import with the right to use them.
   $effect(() => {
     if (overlay === null || snap === null) return
-    if (!chatDialogStays(snap, overlay) || !pageDialogStays(snap, overlay) || !projectDialogStays(snap, overlay)) {
-      untrack(close)
+    if (
+      !chatDialogStays(snap, overlay) ||
+      !pageDialogStays(snap, overlay) ||
+      !projectDialogStays(snap, overlay) ||
+      !manageDialogStays(snap, overlay)
+    ) {
+      untrack(dismiss)
     }
   })
   // Nothing to delete any more: someone else did.
@@ -783,7 +866,12 @@
   {:else if view.kind === 'assigned'}
     <Assigned {snap} {today} />
   {:else if view.kind === 'pinned'}
-    <Pinned {snap} {today} {slug} />
+    {@const Pinned = pinnedScreen.get()}
+    {#if Pinned === null}
+      <div class="body"><div class="pad"><p class="note">Loading…</p></div></div>
+    {:else}
+      <Pinned {snap} {today} {slug} {live} />
+    {/if}
   {:else if view.kind === 'members'}
     <Members {snap} {live} />
   {:else if view.kind === 'invites'}
@@ -797,7 +885,7 @@
     {#if Settings === null}
       <div class="body"><div class="pad"><p class="note">Loading…</p></div></div>
     {:else}
-      <Settings />
+      <Settings onimport={snap !== null && canImport(snap) ? () => act('import') : undefined} />
     {/if}
   {:else if view.kind === 'project' && project !== undefined}
     <Project {snap} {project} tab={view.tab} {slug} {today} {live} {reveal} />
@@ -823,6 +911,14 @@
     <NotFound {slug} />
   {/if}
 </main>
+<!-- Import's file picker (the browser's own). -->
+<input
+  type="file"
+  accept=".json,application/json"
+  hidden
+  bind:this={importInput}
+  onchange={(e) => void importPicked(e.currentTarget)}
+/>
 {#if snap === null}
   <!-- Nothing opens over the page before it has loaded. -->
 {:else if overlay?.kind === 'new-task'}
@@ -904,6 +1000,36 @@
   {:else if about !== undefined}
     <!-- Made again for another project, so it starts from that project's theme. -->
     {#key about.id}<Editor project={about} {change} onclose={close} />{/key}
+  {/if}
+{:else if overlay?.kind === 'manage-projects' || overlay?.kind === 'delete-project' || overlay?.kind === 'import'}
+  {@const dialogs = manageDialogs.get()}
+  {#if dialogs === null}
+    <OverlayFrame name="Loading" late onclose={dismiss}><p class="note">Loading…</p></OverlayFrame>
+  {:else if overlay.kind === 'manage-projects'}
+    <dialogs.ManageProjects
+      {snap}
+      {live}
+      back={overlay.back}
+      {change}
+      ondelete={(project) => open({ kind: 'delete-project', project, fromManage: true })}
+      onclose={close}
+    />
+  {:else if overlay.kind === 'delete-project'}
+    {@const about = snap.projects[overlay.project]}
+    {@const fromManage = overlay.fromManage}
+    {#if about !== undefined}
+      <dialogs.DeleteProject
+        project={about}
+        {live}
+        ondelete={() => deleteProject(about.id, fromManage)}
+        onclose={dismiss}
+      />
+    {/if}
+  {:else}
+    <!-- Made again for another file. -->
+    {#key overlay.job}
+      <dialogs.Import job={overlay.job} workspace={snap.workspace.name} {live} onclose={close} />
+    {/key}
   {/if}
 {:else if task !== undefined && context !== null}
   {#key task.id}

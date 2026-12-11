@@ -209,7 +209,7 @@ test('modules: their open work items, pins, a rename that keeps the description,
   await call(o, 'POST', `/tasks/${open.id}/restore`)
   await expect(row).toContainText('1 open')
 
-  // Pins are the person's own: Pinned lists the module, and opens this tab.
+  // Pins are the person's own: Pinned lists the module, and opens the board filtered by it.
   const pinned = page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: /^Pinned/ })
   const before = Number((await pinned.textContent())!.replace(/\D/g, '') || 0)
   // A pin the server hasn't made yet can't be taken away: it has no id there.
@@ -229,6 +229,10 @@ test('modules: their open work items, pins, a rename that keeps the description,
     .toEqual({ method: 'POST', path: `/workspaces/${o.ws}/pins`, body: { kind: 'module', item_id: launch } })
   await pinned.click()
   await page.getByRole('link', { name: 'Module: Launch' }).click()
+  await expect(page).toHaveURL('/w/acme/p/MODS')
+  await expect(page.getByRole('combobox', { name: 'Module' })).toHaveValue(launch)
+  await page.goBack()
+  await page.goBack()
   await expect(page).toHaveURL('/w/acme/p/MODS/labels')
   await row.getByRole('button', { name: 'Unpin Launch' }).click()
   await expect(row.getByRole('button', { name: 'Pin Launch' })).toBeVisible()

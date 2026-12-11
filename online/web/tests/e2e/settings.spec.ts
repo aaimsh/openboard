@@ -56,7 +56,8 @@ test('Settings: each choice shows at once, in the browser’s other tabs too, an
   await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible()
   await expect(page.getByText('In this browser only.', { exact: true })).toBeVisible()
   await expect(page).toHaveTitle('Settings · Acme')
-  await expect(page.getByRole('heading', { level: 2 })).toHaveText(['General', 'Appearance', 'Board'])
+  // Data (Import…) is the owner's and admins' (import.spec.ts).
+  await expect(page.getByRole('heading', { level: 2 })).toHaveText(['General', 'Appearance', 'Board', 'Data'])
 
   // The defaults (M6's).
   await expect(choice(page, 'Open at launch', 'Home')).toBeChecked()
