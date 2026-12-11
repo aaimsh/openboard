@@ -16,6 +16,7 @@ describe('a workspace’s addresses', () => {
     expect(viewOf(['account'])).toEqual({ kind: 'account' })
     expect(viewOf(['settings'])).toEqual({ kind: 'settings' })
     expect(viewOf(['p', 'WEB'])).toEqual({ kind: 'project', key: 'WEB', tab: 'board' })
+    expect(viewOf(['p', 'WEB', 'overview'])).toEqual({ kind: 'project', key: 'WEB', tab: 'overview' })
     expect(viewOf(['p', 'WEB', 'docs'])).toEqual({ kind: 'project', key: 'WEB', tab: 'docs' })
     expect(viewOf(['p', 'WEB', 'archive'])).toEqual({ kind: 'project', key: 'WEB', tab: 'archive' })
     expect(viewOf(['p', 'WEB', 'labels'])).toEqual({ kind: 'project', key: 'WEB', tab: 'labels' })
@@ -66,6 +67,7 @@ describe('a workspace’s addresses', () => {
       { kind: 'account' },
       { kind: 'settings' },
       { kind: 'project', key: 'WEB', tab: 'board' },
+      { kind: 'project', key: 'WEB', tab: 'overview' },
       { kind: 'project', key: 'WEB', tab: 'docs' },
       { kind: 'project', key: 'WEB', tab: 'archive' },
       { kind: 'project', key: 'WEB', tab: 'labels' },
@@ -75,6 +77,7 @@ describe('a workspace’s addresses', () => {
     ]
     for (const view of views) expect(viewOf(pathOf(view))).toEqual(view)
     expect(pathOf({ kind: 'project', key: 'WEB', tab: 'docs' })).toEqual(['p', 'WEB', 'docs'])
+    expect(pathOf({ kind: 'project', key: 'WEB', tab: 'overview' })).toEqual(['p', 'WEB', 'overview'])
     expect(pathOf({ kind: 'doc', id: PAGE })).toEqual(['d', PAGE])
     expect(pathOf({ kind: 'project', key: 'WEB', tab: 'access' })).toEqual(['p', 'WEB', 'access'])
     expect(pathOf({ kind: 'channel', id: CHANNEL })).toEqual(['c', CHANNEL])

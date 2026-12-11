@@ -603,6 +603,7 @@
     }
     const tabs = {
       board: '',
+      overview: 'Overview · ',
       docs: 'Docs · ',
       archive: 'Archive · ',
       labels: 'Labels and modules · ',

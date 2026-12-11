@@ -1,5 +1,6 @@
 <script lang="ts">
   import { glyphColors } from '../../lib/colors'
+  import { Lazy } from '../../lib/lazy.svelte'
   import { workspacePath } from '../../lib/route'
   import { shellContext } from '../../lib/shell-context'
   import { Level, levelName } from '../../lib/state/access'
@@ -35,11 +36,14 @@
   const editable = $derived(canEdit && live)
   const TABS: [Tab, string][] = [
     ['board', 'Board'],
+    ['overview', 'Overview'],
     ['docs', 'Docs'],
     ['archive', 'Archive'],
     ['labels', 'Labels and modules'],
     ['access', 'Members & access'],
   ]
+  // The Overview comes when it is first opened: most visits only see the board.
+  const overviewTab = new Lazy(() => import('./project/Overview.svelte').then((m) => m.default))
 </script>
 
 <div class="head" style:background="linear-gradient(90deg,{glyphColors(project)[0]}18,transparent 60%)">
@@ -78,6 +82,13 @@
 </div>
 {#if tab === 'board'}
   <Board {snap} {project} {today} {canEdit} {editable} {reveal} />
+{:else if tab === 'overview'}
+  {@const Overview = overviewTab.get()}
+  {#if Overview === null}
+    <div class="body"><div class="pad"><p class="note">Loading…</p></div></div>
+  {:else}
+    <Overview {snap} {project} {slug} {today} {canEdit} {live} />
+  {/if}
 {:else if tab === 'docs'}
   <Docs {snap} {project} {slug} {live} />
 {:else if tab === 'archive'}

@@ -43,6 +43,7 @@ export type ActionId =
   | 'invites'
   | 'audit'
   | 'board'
+  | 'overview'
   | 'docs'
   | 'archive'
   | 'labels'
@@ -290,11 +291,13 @@ export const ACTIONS: readonly Action[] = [
   goTo('members', 'Members', 'g m', 'members'),
   goTo('invites', 'Invites', 'g i', 'invites'),
   goTo('audit', 'Audit Log', 'g l', 'audit'),
+  // M6's tabs, in their order on screen (Overview came in M6, so Docs moved from 2 to 3).
   tab('board', 'Board', '1', 'board'),
-  tab('docs', 'Docs', '2', 'docs'),
-  tab('archive', 'Archive', '3', 'archive'),
-  tab('labels', 'Labels and Modules', '4', 'labels'),
-  tab('access', 'Members & Access', '5', 'access'),
+  tab('overview', 'Overview', '2', 'overview'),
+  tab('docs', 'Docs', '3', 'docs'),
+  tab('archive', 'Archive', '4', 'archive'),
+  tab('labels', 'Labels and Modules', '5', 'labels'),
+  tab('access', 'Members & Access', '6', 'access'),
   {
     id: 'layout',
     name: 'Kanban or List',

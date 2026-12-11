@@ -139,10 +139,11 @@ describe('the table of actions', () => {
       invites: ['g i'],
       audit: ['g l'],
       board: ['1'],
-      docs: ['2'],
-      archive: ['3'],
-      labels: ['4'],
-      access: ['5'],
+      overview: ['2'],
+      docs: ['3'],
+      archive: ['4'],
+      labels: ['5'],
+      access: ['6'],
       layout: ['shift+l'],
       pin: ['p'],
       'archive-task': ['e'],
@@ -192,6 +193,7 @@ describe('the table of actions', () => {
       'Invites',
       'Audit Log',
       'Board',
+      'Overview',
       'Docs',
       'Archive',
       'Labels and Modules',
@@ -238,6 +240,7 @@ describe('the table of actions', () => {
       'invites',
       'audit',
       'board',
+      'overview',
       'docs',
       'archive',
       'labels',
@@ -354,6 +357,7 @@ describe('the table of actions', () => {
     expect(run('assigned', c)).toEqual(['/w/acme/assigned'])
     expect(run('pinned', c)).toEqual(['/w/acme/pinned'])
     expect(run('board', { ...c, view: { kind: 'project', key: 'WEB', tab: 'labels' } })).toEqual(['/w/acme/p/WEB'])
+    expect(run('overview', c)).toEqual(['/w/acme/p/WEB/overview'])
     expect(run('docs', c)).toEqual(['/w/acme/p/WEB/docs'])
     expect(run('archive', c)).toEqual(['/w/acme/p/WEB/archive'])
     expect(run('labels', c)).toEqual(['/w/acme/p/WEB/labels'])

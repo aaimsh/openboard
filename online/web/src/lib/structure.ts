@@ -1,7 +1,8 @@
 // The Labels and modules tab's rules (M2's project structure tab): a project's labels and their
-// colors, its modules and their open work items, and what deleting one costs.
-import type { Op } from './state/ops'
-import { isOpen, labels } from './state/query'
+// colors, its modules and their open work items, what deleting one costs, and pinning a module
+// (from the Overview too).
+import { standInPinId, type Op } from './state/ops'
+import { isOpen, labels, pinOf } from './state/query'
 import { requiredText } from './state/rules'
 import type { LabelRecord } from './types/LabelRecord'
 import type { ModuleRecord } from './types/ModuleRecord'
@@ -91,4 +92,19 @@ export function deleteQuestion(
         ? `1 work item is in this module. Deleting it leaves that item without a module (its history keeps the module's name)${end}`
         : `${uses} work items are in this module. Deleting it leaves them without a module (their history keeps its name)${end}`
   return { name: module.name, uses, text }
+}
+
+/** A module's Pin or Unpin (Labels and modules, the Overview): pins are each person's own, so anyone
+ * who sees the project pins its modules. Not `ready` while the server hasn't made the pin: it has
+ * no id there to take away yet. */
+export function modulePin(snap: Snapshot, module: ModuleRecord): { pinned: boolean; ready: boolean; op: Op } {
+  const pin = pinOf(snap, module.id)
+  if (pin === undefined) {
+    return {
+      pinned: false,
+      ready: true,
+      op: { type: 'Pin', project_id: module.project_id, kind: 'module', item_id: module.id },
+    }
+  }
+  return { pinned: true, ready: pin.id !== standInPinId(module.id), op: { type: 'Unpin', pin_id: pin.id } }
 }

@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { DONE, label, module, OWNER, task, TODO, uid, WEB, world } from './state/fixtures'
+import { DONE, label, module, OWNER, pin, task, TODO, uid, WEB, world } from './state/fixtures'
+import { standInPinId } from './state/ops'
 import type { Snapshot } from './types/Snapshot'
 import {
   deleteQuestion,
   LABEL_COLORS,
   labelUses,
+  modulePin,
   moduleUses,
   newLabel,
   newModule,
@@ -132,5 +134,19 @@ describe('the Labels and modules tab', () => {
     })
     expect(deleteQuestion(snap, 'label', uid(399)), 'gone').toBeNull()
     expect(deleteQuestion(snap, 'module', uid(699))).toBeNull()
+  })
+
+  it("pins a module for the person, or takes their pin away; a pin the server hasn't made can't be taken yet", () => {
+    const snap = setUp()
+    const launch = snap.modules[uid(600)]!
+    expect(modulePin(snap, launch)).toEqual({
+      pinned: false,
+      ready: true,
+      op: { type: 'Pin', project_id: uid(WEB), kind: 'module', item_id: uid(600) },
+    })
+    snap.pins = { [uid(700)]: pin(700, WEB, 600, 'module', 'a') }
+    expect(modulePin(snap, launch)).toEqual({ pinned: true, ready: true, op: { type: 'Unpin', pin_id: uid(700) } })
+    snap.pins = { [standInPinId(uid(600))]: { ...pin(700, WEB, 600, 'module', 'a'), id: standInPinId(uid(600)) } }
+    expect(modulePin(snap, launch)).toMatchObject({ pinned: true, ready: false })
   })
 })

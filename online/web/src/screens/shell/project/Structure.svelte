@@ -3,12 +3,13 @@
   import { named } from '../../../lib/colors'
   import { newId } from '../../../lib/id'
   import { shellContext } from '../../../lib/shell-context'
-  import { standInPinId, type Op } from '../../../lib/state/ops'
-  import { labels, modules, pinOf } from '../../../lib/state/query'
+  import type { Op } from '../../../lib/state/ops'
+  import { labels, modules } from '../../../lib/state/query'
   import { REFUSALS } from '../../../lib/state/store'
   import { requiredText } from '../../../lib/state/rules'
   import {
     deleteQuestion,
+    modulePin,
     newLabel,
     newModule,
     nextLabelColor,
@@ -109,15 +110,6 @@
       void tick().then(() => fallback?.focus())
     }
   }
-
-  function togglePin(m: ModuleRecord) {
-    const pin = pinOf(snap, m.id)
-    change(
-      pin === undefined
-        ? { type: 'Pin', project_id: m.project_id, kind: 'module', item_id: m.id }
-        : { type: 'Unpin', pin_id: pin.id },
-    )
-  }
 </script>
 
 <!-- M2's Labels and modules tab: the project's labels and modules side by side, in the prototype's
@@ -162,21 +154,20 @@
         {:else}
           <ul class="plain">
             {#each projectModules as m (m.id)}
-              {@const pin = pinOf(snap, m.id)}
+              {@const pin = modulePin(snap, m)}
               <li class="srow">
                 {@render nameOrField(m, 'module', moduleExtras)}
               </li>
               {#snippet moduleExtras()}
                 <span class="note open">{openIn(snap, m.id)} open</span>
-                <!-- Pins are each person's own: whoever sees the project pins its modules. A pin
-                     the server hasn't made yet has no id there to take away. -->
+                <!-- Pins are each person's own: whoever sees the project pins its modules. -->
                 <button
                   type="button"
                   class="btn s"
-                  disabled={!live || (pin !== undefined && pin.id === standInPinId(m.id))}
+                  disabled={!live || !pin.ready}
                   title={offline}
-                  aria-label="{pin === undefined ? 'Pin' : 'Unpin'} {m.name}"
-                  onclick={() => togglePin(m)}>{pin === undefined ? 'Pin' : 'Unpin'}</button
+                  aria-label="{pin.pinned ? 'Unpin' : 'Pin'} {m.name}"
+                  onclick={() => change(pin.op)}>{pin.pinned ? 'Unpin' : 'Pin'}</button
                 >
               {/snippet}
             {/each}

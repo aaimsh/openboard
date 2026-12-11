@@ -141,7 +141,9 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   request at a time;
   `new-project.ts` New project's rules: the key an empty field gives (the server's suggestion, which
   knows every project's key), what is wrong with the form; `structure.ts` the Labels and modules
-  tab's rules: label colors in turn, renames, what deleting one costs; `people.ts` the owner's and
+  tab's rules: label colors in turn, renames, what deleting one costs, a module's pin (taken away
+  only once the server has made it); `overview.ts` the Overview tab's rules (the progress bar's
+  parts, each a share of the whole) and its own icons; `people.ts` the owner's and
   admins' screens' rules: who sees them, and Members' rows (who can be changed there, to which
   roles, which projects each person sees); `invite.ts` the invite dialog's rules (a guest invite
   names a project, a guest is never a manager, a role picked for a project picks it) and Invites'
@@ -157,6 +159,7 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   page's text a block at a time, so a key makes only its block's HTML again), loaded the first time
   notes, a channel or a page show, by `notes.svelte.ts`, the channel page and the page;
   `reader.ts` what the person can see, for Markdown; `icons.ts` the icons, for `parts/Icon.svelte`
+  (which also draws a path of a screen's own, so an icon only a lazy screen uses loads with it)
   and HTML made in code; `lazy.svelte.ts` a screen's code loaded when first opened, tried again
   after a failed load; `channel.ts` the channel page's rules (the composer's words, which key
   sends, what a message or an edit sends, when what is shown counts as read, where the New line
@@ -212,8 +215,11 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   people who can edit it; loaded the first time a page opens) with
   a project's tabs in `screens/shell/project/` (the board: `Board.svelte` its filters, Kanban's
   lanes (`Lane.svelte`) or the List (`List.svelte`, a section per lane in `ListSection.svelte`),
-  and `Display.svelte` the Display menu; `Docs.svelte` its pages and New page, the archive,
-  labels and modules, `Access.svelte` who can do what in it and why),
+  and `Display.svelte` the Display menu; `Overview.svelte` its description, numbers, progress,
+  what is due soon and what was finished, its lanes and people, and its labels and modules (each
+  opens the board filtered by it; a module is pinned there too), loaded the first time it opens;
+  `Docs.svelte` its pages and New page, the archive, labels and modules (Pin and Unpin in
+  `Structure.svelte`), `Access.svelte` who can do what in it and why),
   and the one thing open over the page, from `screens/overlays/` in `parts/Overlay.svelte`:
   `TaskSheet.svelte` the work item, which saves its fields when they are left and when it closes,
   with what `@` offers in its notes and where it is mentioned,
@@ -262,7 +268,9 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   check in two browsers (what one types shows in the other's page within 2 s, one editor at a
   time, and a save that crossed another's after a dropped connection keeps both texts);
   `settings.spec.ts` M6's Settings (each choice shown at once, in the browser's other tabs too, and
-  kept), the board's Display menu, and the List layout.
+  kept), the board's Display menu, and the List layout; `overview.spec.ts` a project's Overview
+  (its numbers following changes, the board filtered from it, modules pinned there and in Labels
+  and Modules, an empty project, and what a viewer sees).
 
 ## Build and check
 

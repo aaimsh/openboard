@@ -9,6 +9,7 @@
 //   /account           the person's own account
 //   /settings          this browser's settings
 //   /p/WEB             the board of the project with key WEB
+//   /p/WEB/overview    its Overview
 //   /p/WEB/docs        its pages
 //   /p/WEB/archive     its archive
 //   /p/WEB/labels      its labels and modules
@@ -33,7 +34,7 @@ import { level } from './state/query'
 import { parseRef } from './state/rules'
 import { trim } from './state/text'
 
-export type Tab = 'board' | 'docs' | 'archive' | 'labels' | 'access'
+export type Tab = 'board' | 'overview' | 'docs' | 'archive' | 'labels' | 'access'
 
 export type View =
   | { kind: 'home' }
@@ -52,7 +53,13 @@ export type View =
 /** A screen that has an address. */
 export type Place = Exclude<View, { kind: 'not-found' }>
 
-const TABS: Readonly<Record<string, Tab>> = { docs: 'docs', archive: 'archive', labels: 'labels', access: 'access' }
+const TABS: Readonly<Record<string, Tab>> = {
+  overview: 'overview',
+  docs: 'docs',
+  archive: 'archive',
+  labels: 'labels',
+  access: 'access',
+}
 const SCREENS = ['assigned', 'pinned', 'members', 'invites', 'audit', 'account', 'settings'] as const
 const STAFF_ONLY: ReadonlySet<View['kind']> = new Set(['members', 'invites', 'audit'])
 
