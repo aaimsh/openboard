@@ -754,21 +754,21 @@ test('a page of 256 KB edits without dropped frames, and someone reading it sees
   note(info, `The page: ${new TextEncoder().encode(content).length} bytes, ${content.split('\n').length} lines`)
 
   const { page, problems } = await live(browser)
-  // Timed in the page, from its address on, by looking for the editor and the text each frame (a
+  // Timed in the page, from its address on, by looking for the editor with the text each frame (a
   // locator would read the whole page, and hold it up).
   await page.goto(`/w/acme/d/${doc.id}`)
   const shown = await page.evaluate(
     () =>
       new Promise<number>((done) => {
         const look = () => {
-          if (document.querySelector('main .cm-content') === null || document.querySelector('main .md h2') === null) {
+          if (document.querySelector('main .pm h2') === null) {
             requestAnimationFrame(look)
           } else requestAnimationFrame(() => done(performance.now()))
         }
         look()
       }),
   )
-  note(info, `Opening it to edit, until the editor and the text are on screen: ${shown.toFixed(0)} ms`)
+  note(info, `Opening it to edit, until it is on screen to edit: ${shown.toFixed(0)} ms`)
   const editor = page.getByRole('textbox', { name: 'Page text' })
   await expect(editor).toBeVisible()
   const other = await (await browser.newContext()).newPage()
@@ -805,12 +805,12 @@ test('a page of 256 KB edits without dropped frames, and someone reading it sees
     return { mine: await mine(), theirs: await theirs() }
   }
 
-  // Someone starting to edit: the reader's page leaves its editor, so the text, wider now, is laid
-  // out again, once.
-  await editor.click()
+  // Someone starting to edit: the reader's page leaves its editor for the formatted page, drawn
+  // once. (The caret goes to the end from the keyboard: a click could land on a link.)
+  await editor.focus()
   await page.keyboard.press('Control+End')
   const starting = await frames(other)
-  await page.keyboard.type('\n')
+  await page.keyboard.type(' Started.')
   await other.evaluate(
     () =>
       new Promise<void>((done) => {
@@ -829,7 +829,7 @@ test('a page of 256 KB edits without dropped frames, and someone reading it sees
   // Typing, at the end and at the top. The machine running the tests can show a frame late on its
   // own (see the drag above), so a pass with a late frame is done again, up to three times.
   for (const [where, words] of [
-    ['last', (pass: number) => `\n\nAnd a paragraph typed at the end, pass ${pass}.`],
+    ['last', (pass: number) => ` And typed at the end, pass ${pass}.`],
     ['first', (pass: number) => `Typed at the top, pass ${pass}. `],
   ] as const) {
     if (where === 'first') await page.keyboard.press('Control+Home')

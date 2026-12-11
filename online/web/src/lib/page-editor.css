@@ -1,0 +1,39 @@
+/* A page's editor (W7), which loads with its code: the formatted page's look (.md in app.css) with
+   what only an editor draws. ProseMirror's own rules first (prosemirror-view, gapcursor and
+   prosemirror-tables' style sheets), without turning ligatures off: Arabic needs them. */
+.pm{position:relative;outline:none;word-wrap:break-word;white-space:pre-wrap;white-space:break-spaces}
+.pm:focus-visible{outline:none}
+.pm pre{white-space:pre-wrap}
+.pm li{position:relative}
+.ProseMirror-hideselection *::selection{background:transparent}
+.ProseMirror-hideselection{caret-color:transparent}
+.pm [draggable][contenteditable=false]{user-select:text}
+.ProseMirror-selectednode{outline:2px solid var(--acc);border-radius:2px}
+li.ProseMirror-selectednode{outline:none}
+li.ProseMirror-selectednode::after{content:"";position:absolute;inset-inline:-1.6em -2px;top:-2px;bottom:-2px;border:2px solid var(--acc);border-radius:4px;pointer-events:none}
+img.ProseMirror-separator{display:inline!important;border:none!important;margin:0!important}
+.ProseMirror-gapcursor{display:none;pointer-events:none;position:absolute}
+.ProseMirror-gapcursor::after{content:"";display:block;position:absolute;top:-2px;width:20px;border-top:1px solid var(--ink);animation:pm-blink 1.1s steps(2,start) infinite}
+@keyframes pm-blink{to{visibility:hidden}}
+.ProseMirror-focused .ProseMirror-gapcursor{display:block}
+.pm td,.pm th{vertical-align:top;position:relative}
+.pm .selectedCell::after{z-index:2;position:absolute;content:"";inset:0;background:var(--sel);opacity:.7;pointer-events:none}
+
+/* The formatted page shows a tight list's items, and a table's cells, as their text alone: the
+   editor's have a paragraph each, without its room. */
+.pm .tight>li>p,.pm td>p,.pm th>p{margin:0}
+/* A mention can't be typed in: chosen, it shows as chosen. */
+.pm .ProseMirror-selectednode>.mention{outline:2px solid var(--acc);outline-offset:1px}
+.pm .ProseMirror-selectednode:has(>.mention){outline:none}
+/* An empty page says what to write, where the caret is. */
+.pm p.empty::before{content:attr(data-placeholder);float:inline-start;height:0;color:var(--faint);pointer-events:none}
+/* A work item mentioned: its id stays text to edit, drawn as the formatted page's chip, with the
+   kind's icon before it and its title after (the chip's link); an id alone, as a link. */
+.pm .ref-kind,.pm .ref,.pm .ref-title{background:var(--sel);color:var(--acc-ink);font-weight:500;padding-block:1px}
+.pm .ref-kind{display:inline-flex;align-items:center;gap:4px;vertical-align:baseline;padding-inline-start:5px;border-start-start-radius:4px;border-end-start-radius:4px}
+.pm .ref-kind .kind{width:14px;height:14px}.pm .ref-kind svg.i{width:13px;height:13px}
+.pm .ref{font-family:"IBM Plex Mono","IBM Plex Sans Arabic",monospace;font-size:11px;padding-inline-start:4px}
+.pm .ref.hid{border-start-start-radius:4px;border-end-start-radius:4px}
+.pm .ref-title{text-decoration:none;padding-inline-end:5px;border-start-end-radius:4px;border-end-end-radius:4px}
+.pm .ref.hid,.pm .ref-title.hid{background:var(--side);color:var(--mute)}
+.pm .ref-link{color:var(--acc-ink)}

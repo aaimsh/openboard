@@ -776,23 +776,18 @@ test('pages with Arabic titles, text and names: the sidebar, a project’s Docs 
     clearInterval(typing)
   }
 
-  // She stops: her lease ends with her connection, and the page opens to edit for Maya. The title
-  // and each line of the text are typed in their own direction.
+  // She stops: her lease ends with her connection, and the page opens to edit for Maya, formatted as
+  // it reads. The title is typed in its own direction.
   fatimas.session.stop()
   const titleField = page.getByRole('textbox', { name: 'Page title' })
   await expect(titleField).toHaveValue(MINUTES, { timeout: 40_000 })
   expect(await typedDirection(titleField)).toBe('rtl start')
-  const line = (words: string) => page.locator('.cm-line').filter({ hasText: words })
-  await expect(line('ناقشنا')).toBeVisible()
-  await fromTheRight(line('ناقشنا'))
-  await fromTheLeft(line('An English paragraph'))
-  // A done item reads from the right too: the x in its box is no letter of the line's.
-  expect((await drawn(line('البند الثاني'))).direction).toBe('rtl')
-  await leftToRight(line('البند الثاني'), ['الثاني', 'البند', 'x'])
+  const formatted = page.getByRole('textbox', { name: 'Page text' })
+  await expect(formatted.locator('p').filter({ hasText: 'ناقشنا' })).toBeVisible()
 
-  // The text as it reads, block by block: Arabic from the right, English from the left; the page it
-  // mentions keeps its place in the sentence; the quote's bar is on the right.
-  const formatted = main.locator('.md')
+  // The text as it reads, block by block, in the editor as on the formatted page: Arabic from the
+  // right, English from the left; the page it mentions keeps its place in the sentence; a done
+  // item's box is on the right; the quote's bar is on the right.
   await fromTheRight(formatted.locator('h2'))
   const discussed = formatted.locator('p').filter({ hasText: 'ناقشنا' })
   await fromTheRight(discussed)
@@ -854,7 +849,7 @@ test('pages with Arabic titles, text and names: the sidebar, a project’s Docs 
 
   // @ in the editor offers the project's pages first, their titles from one column whatever their
   // script; an Arabic title is found as typed.
-  await line('An English paragraph').click()
+  await formatted.locator('p').filter({ hasText: 'An English paragraph' }).click()
   await page.keyboard.press('ControlOrMeta+End')
   await page.keyboard.type('\n@')
   const mentions = page.getByRole('listbox', { name: 'Mentions' })

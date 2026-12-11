@@ -1,144 +1,217 @@
-import { EditorSelection, EditorState, Transaction, type StateCommand } from '@codemirror/state'
-import { EditorView } from '@codemirror/view'
+import type { Node } from 'prosemirror-model'
+import { EditorState, NodeSelection, TextSelection } from 'prosemirror-state'
 import { describe, expect, test } from 'vitest'
-import { renderMarkdown, type Reader } from './markdown'
-import { deleteLetter, difference, lineDirection, newLine } from './page-editor'
+import { canonical, freshPage, readPage, schema, writePage } from './page-doc'
+import { copiedText, markdownPasted, mentionWritten, moves, pastedSlice, replacing, typingAt } from './page-editor'
 
-/** Runs `command` on `text`, where `|` is the caret, or `[` and `]` are around the chosen text,
- * and says what it made of it, written the same way. */
-function run(command: StateCommand, text: string, readOnly = false) {
-  const caret = text.indexOf('|')
-  const doc = text.replace(/[|[\]]/g, '')
-  const selection =
-    caret >= 0 ? EditorSelection.cursor(caret) : EditorSelection.range(text.indexOf('['), text.indexOf(']') - 1)
-  const state = EditorState.create({ doc, selection, extensions: EditorState.readOnly.of(readOnly) })
-  const sent: Transaction[] = []
-  const done = command({ state, dispatch: (tr) => sent.push(tr) })
-  const tr = sent[0]
-  return {
-    done,
-    sent: sent.length,
-    text: tr && written(tr.state),
-    event: tr?.annotation(Transaction.userEvent),
-    announced: tr?.effects.some((e) => e.is(EditorView.announce)) ?? false,
-  }
+const N = schema.nodes
+const M = schema.marks
+
+const MAYA = '0b0e9a52-6f1c-4d9c-9a51-1f8f2c1d1a01'
+
+/** Where the caret is, in what a test writes and what it is shown. */
+const CARET = '‸'
+
+/** A page of `markdown` being edited, the caret where `‸` is, or text chosen between two. */
+function editing(markdown: string): EditorState {
+  const doc = readPage(markdown)
+  const marks: number[] = []
+  doc.descendants((node, pos) => {
+    if (!node.isText) return
+    for (let i = node.text!.indexOf(CARET); i >= 0; i = node.text!.indexOf(CARET, i + 1)) marks.push(pos + i)
+  })
+  const state = EditorState.create({ doc })
+  if (marks.length === 0) return state
+  const tr = state.tr
+  for (const at of [...marks].reverse()) tr.delete(at, at + 1)
+  const [anchor, head] = [marks[0]!, marks.length > 1 ? marks[1]! - 1 : marks[0]!]
+  return state.apply(tr.setSelection(TextSelection.create(tr.doc, anchor, head)))
 }
 
-function written(state: EditorState): string {
-  const { from, to, empty } = state.selection.main
-  const doc = state.doc.toString()
-  if (empty) return doc.slice(0, from) + '|' + doc.slice(from)
-  return doc.slice(0, from) + '[' + doc.slice(from, to) + ']' + doc.slice(to)
+/** The page's Markdown with the caret (or the chosen text's ends) as `‸`, outside any mark. */
+function shown(state: EditorState): string {
+  const { from, to, empty } = state.selection
+  const tr = state.tr
+  const caret = () => schema.text(CARET)
+  if (empty) tr.insert(from, caret())
+  else tr.insert(to, caret()).insert(from, caret())
+  return freshPage(tr.doc)
 }
 
-describe('the page editor’s keys', () => {
-  test('Return starts a line as typed, without indenting it as code', () => {
-    expect(run(newLine, 'one|')).toMatchObject({ done: true, text: 'one\n|', event: 'input' })
-    expect(run(newLine, '  - item|')).toMatchObject({ text: '  - item\n|' })
-    expect(run(newLine, 'a[bc]d')).toMatchObject({ text: 'a\n|d' })
-    expect(run(newLine, 'one|', true)).toEqual({
-      done: false,
-      sent: 0,
-      text: undefined,
-      event: undefined,
-      announced: false,
-    })
+/** What copying the chosen text puts on the clipboard as text. */
+const copied = (markdown: string) => copiedText(editing(markdown).selection.content())
+
+describe('copying', () => {
+  test('a part of a block’s text is its text, in Markdown', () => {
+    expect(copied('Some ‸**bold** and _it‸alic_ text')).toBe('**bold** and *it*')
+    expect(copied('# A ‸heading‸ here'), 'without the heading’s marks').toBe('heading')
+    expect(copied('- an ‸item‸'), 'nor the list’s').toBe('item')
+    expect(copied('a literal ‸# sign‸'), 'read back as it shows').toBe('\\# sign')
+    expect(copied(`Ask ‸@[Maya Chen](user:${MAYA})‸ now`)).toBe(`@[Maya Chen](user:${MAYA})`)
   })
 
-  test('Backspace takes the letter before the caret, a mark at a time, or the line break', () => {
-    const back = deleteLetter(false)
-    expect(run(back, 'ab|c')).toMatchObject({ done: true, text: 'a|c', event: 'delete.backward', announced: false })
-    expect(run(back, 'one\n|two')).toMatchObject({ text: 'one|two' })
-    expect(run(back, '|one')).toMatchObject({ done: false, sent: 0 })
-    expect(run(back, '|one\ntwo')).toMatchObject({ done: false, sent: 0 })
-    // بَ is the letter and its fatha: the fatha goes first, then the letter.
-    expect(run(back, 'بَ|')).toMatchObject({ text: 'ب|' })
-    expect(run(back, 'ب|')).toMatchObject({ text: '|' })
-    // An emoji goes whole: one drawn in two halves, one with its variation selector, one joined.
-    expect(run(back, 'a😀|')).toMatchObject({ text: 'a|' })
-    expect(run(back, 'a❤️|')).toMatchObject({ text: 'a|' })
-    expect(run(back, 'a👩‍💻|')).toMatchObject({ text: 'a|' })
-    expect(run(back, 'ab|', true)).toMatchObject({ done: false, sent: 0 })
+  test('code’s text is as it is', () => {
+    expect(copied('```\nconst ‸a = b * c‸;\n```')).toBe('a = b * c')
   })
 
-  test('Delete takes the letter after the caret with its marks, or the line break', () => {
-    const forward = deleteLetter(true)
-    expect(run(forward, 'a|bc')).toMatchObject({ done: true, text: 'a|c', event: 'delete.forward', announced: false })
-    expect(run(forward, 'one|\ntwo')).toMatchObject({ text: 'one|two' })
-    expect(run(forward, 'one|')).toMatchObject({ done: false, sent: 0 })
-    expect(run(forward, 'one\ntwo|')).toMatchObject({ done: false, sent: 0 })
-    expect(run(forward, '|بَت')).toMatchObject({ text: '|ت' })
-    expect(run(forward, '|😀x')).toMatchObject({ text: '|x' })
-    expect(run(forward, '|ab', true)).toMatchObject({ done: false, sent: 0 })
+  test('blocks are written as the page writes them', () => {
+    expect(copied('First ‸one.\n\nSecond‸ one.')).toBe('one.\n\nSecond')
+    expect(copied('- o‸ne\n- tw‸o\n- three')).toBe('- ne\n- tw')
+    expect(copied('> ‸A quote\n\nAfter‸')).toBe('> A quote\n\nAfter')
+    expect(copied('1. ‸one\n2. two‸')).toBe('1. one\n2. two')
+    // A block chosen whole: a rule.
+    const rule = readPage('Above\n\n---\n\nBelow')
+    expect(copiedText(NodeSelection.create(rule, 7).content())).toBe('---')
   })
 
-  test('either takes the chosen text, and says so to screen readers', () => {
-    for (const forward of [false, true]) {
-      expect(run(deleteLetter(forward), 'o[ne t]wo')).toMatchObject({
-        done: true,
-        text: 'o|wo',
-        event: 'delete.selection',
-        announced: true,
-      })
+  test('reads back as what was chosen, whatever was', () => {
+    const pages = [
+      '# Plan\n\nSome **bold** text, `code` and [a link](https://example.com).\n\n- one\n- [x] two\n  - three',
+      '> Quote\n> > nested\n\n1. a\n2. b\n\n```js\nlet x = 1\n```\n\n---\n\nEnd *here*.',
+      `مرحبا @[Maya Chen](user:${MAYA}) **عن** الخطة\n\n| A | B |\n| - | - |\n| ج | d |`,
+    ]
+    let checked = 0
+    for (const page of pages) {
+      const doc = readPage(page)
+      for (let from = 0; from <= doc.content.size; from += 2) {
+        for (let to = from; to <= doc.content.size; to += 5) {
+          const selection = TextSelection.between(doc.resolve(from), doc.resolve(to))
+          const slice = selection.content()
+          if (slice.size === 0) continue
+          const text = copiedText(slice)
+          const { $from, $to } = selection
+          const block = $from.parent === $to.parent && $from.parent.isTextblock ? $from.parent : null
+          const label = `${page.slice(0, 12)} ${from}-${to}`
+          if (block?.type === N.code_block) {
+            expect(text, label).toBe(block.textBetween($from.parentOffset, $to.parentOffset))
+          } else {
+            const chosen =
+              block === null
+                ? N.doc.create(null, slice.content)
+                : N.doc.create(null, N.paragraph.create(null, block.cut($from.parentOffset, $to.parentOffset).content))
+            expect(json(canonical(readPage(text))), label).toEqual(json(canonical(chosen)))
+          }
+          checked++
+        }
+      }
     }
+    expect(checked).toBeGreaterThan(400)
+  })
+})
+
+function json(doc: Node): unknown {
+  return doc.toJSON()
+}
+
+describe('pasting', () => {
+  const pasted = (into: string, text: string) => {
+    const state = editing(into)
+    return shown(state.apply(state.tr.replaceSelection(pastedSlice(text))))
+  }
+
+  test('Markdown is read as Markdown', () => {
+    expect(pasted('Start ‸ end', '**bold** and `code`')).toBe('Start **bold** and `code`‸ end')
+    expect(pasted('‸', '- one\n- two')).toBe('- one\n- two‸')
+    expect(pasted('‸', '# Title\n\nText')).toBe('# Title\n\nText‸')
+    expect(pasted('Ask ‸', `@[Maya Chen](user:${MAYA}) now`)).toBe(`Ask @[Maya Chen](user:${MAYA}) now‸`)
+  })
+
+  test('what is pasted is written afresh', () => {
+    const state = editing('Before\n\n‸')
+    const after = state.apply(state.tr.replaceSelection(pastedSlice('Title\n=====\n\n*   one')))
+    expect(writePage(after.doc)).toBe('Before\n\n# Title\n\n* one')
+  })
+
+  test('HTML with no formatting of its own whose text reads as more than text is taken as Markdown', () => {
+    const code =
+      '<meta charset="utf-8"><div style="color: #ccc; white-space: pre;"><div><span style="color: #569cd6;">#</span>' +
+      '<span> Title</span></div><div><span>- item</span></div></div>'
+    expect(markdownPasted(code, '# Title\n- item')).toBe(true)
+    expect(markdownPasted(code, 'Just words.'), 'plain text').toBe(false)
+    expect(markdownPasted('<p>Text with <strong>bold</strong></p>', '# Not this')).toBe(false)
+    expect(markdownPasted('<ul><li>One</li></ul>', '- One')).toBe(false)
+    expect(markdownPasted('<div data-pm-slice="1 1 []"><p>From an editor</p></div>', '**x**')).toBe(false)
+    expect(markdownPasted('<div data-pm-slice="0 0 []">**x**</div>', '**x**'), 'from an editor').toBe(false)
+    expect(markdownPasted('<meta charset="utf-8"><b>**x**</b>', '**x**'), 'bold').toBe(false)
+    expect(markdownPasted('', '# Title'), 'no HTML: the editor reads the text itself').toBe(false)
   })
 })
 
 describe('text replaced other than by typing', () => {
-  test('replaces only what changed, between what stayed the same', () => {
-    expect(difference('same', 'same')).toBeNull()
-    expect(difference('Hello world', 'Hello brave world')).toEqual({ from: 6, to: 6, insert: 'brave ' })
-    expect(difference('abcdef', 'abef')).toEqual({ from: 2, to: 4, insert: '' })
-    expect(difference('abc', 'xyz')).toEqual({ from: 0, to: 3, insert: 'xyz' })
-    expect(difference('aaa', 'aaaa')).toEqual({ from: 3, to: 3, insert: 'a' })
-    expect(difference('', 'x')).toEqual({ from: 0, to: 0, insert: 'x' })
-    expect(difference('x', '')).toEqual({ from: 0, to: 1, insert: '' })
-    expect(difference('one two', 'one, two')).toEqual({ from: 3, to: 3, insert: ',' })
+  test('keeps the caret in what stayed the same', () => {
+    const state = editing('One.\n\nTwo‸ words.')
+    const tr = replacing(state, 'One more.\n\nTwo words.')!
+    expect(shown(state.apply(tr))).toBe('One more.\n\nTwo‸ words.')
+    const before = editing('One.\n\nTwo‸ words.')
+    expect(shown(before.apply(replacing(before, 'One.\n\nTwo words, more.')!))).toBe('One.\n\nTwo‸ words, more.')
+    // In what changed: where that starts.
+    const inside = editing('Some wo‸rds.')
+    expect(shown(inside.apply(replacing(inside, 'Some other text.')!))).toBe('Some ‸other text.')
+  })
+
+  test('is not the person’s change, nor something Undo takes back, and is written as the text it was', () => {
+    const state = editing('Old‸')
+    const text = '*  item\n\n\n\nPara  \n'
+    const tr = replacing(state, text)!
+    expect(tr.getMeta('addToHistory')).toBe(false)
+    expect(tr.getMeta('page-replaced')).toBe(true)
+    expect(writePage(state.apply(tr).doc)).toBe(text)
+    expect(replacing(state.apply(tr), text), 'the same text: nothing to do').toBeNull()
+  })
+
+  test('maps positions by what the texts start and end with alike', () => {
+    const a = readPage('abc')
+    expect(moves(a, readPage('abXc')).map(3, -1)).toBe(3)
+    expect(moves(a, readPage('abXc')).map(4, -1)).toBe(5)
+    expect(moves(a, readPage('abc')).map(4, -1)).toBe(4)
+    // Overlapping: a letter typed again where the same letter was.
+    const aa = readPage('aa')
+    const map = moves(aa, readPage('aaa'))
+    expect([map.map(1), map.map(3, -1), map.map(3, 1)]).toEqual([1, 3, 4])
   })
 })
 
-describe('the direction a line reads in', () => {
-  const reader: Reader = {
-    origin: 'https://board.example.com',
-    taskLink: () => null,
-    person: () => null,
-    task: () => null,
-    page: () => null,
-  }
+describe('what @ is offered', () => {
+  test('the text of the caret’s block up to it, a mention and a line break one place each', () => {
+    expect(typingAt(editing('Ask @ma‸'))).toEqual({ text: 'Ask @ma', start: 1 })
+    expect(typingAt(editing(`@[Maya Chen](user:${MAYA}) and @o‸`))).toEqual({ text: '￼ and @o', start: 1 })
+    expect(typingAt(editing('Line one\\\nAsk @o‸'))).toEqual({ text: 'Line one\nAsk @o', start: 1 })
+    expect(typingAt(editing('- item @x‸'))).toEqual({ text: 'item @x', start: 3 })
+    expect(typingAt(editing('First\n\nSecond @‸ line'))).toEqual({ text: 'Second @', start: 8 })
+  })
 
-  test('a line’s first letter decides it, and a checklist item’s first letter after its box, as in the formatted text', () => {
-    // The browser reads the line itself (dir="auto").
-    for (const line of ['كتابة', 'Writing', '## ملخص', '> اقتباس', '- البند', '1. أولاً', '', '١٢']) {
-      expect(lineDirection(line), line).toBe('auto')
-    }
-    // A done item's x isn't a letter of the line's.
-    const items: [string, 'rtl' | 'ltr' | 'auto'][] = [
-      ['- [x] كتابة', 'rtl'],
-      ['- [X] كتابة', 'rtl'],
-      ['- [ ] كتابة', 'rtl'],
-      ['* [x] Writing', 'ltr'],
-      ['+ [x]\tكتابة', 'rtl'],
-      ['-\t[x] كتابة', 'rtl'],
-      ['  12) [x] كتابة', 'rtl'],
-      ['3. [x]   كتابة', 'rtl'],
-      ['> - [x] كتابة', 'rtl'],
-      ['>> * [x] **كتابة** done', 'rtl'],
-      ['- [x] `code` كتابة', 'ltr'],
-      // Nothing to read after the box: the browser reads the line.
-      ['- [x]', 'auto'],
-      ['- [x] ١٢', 'auto'],
-      // Not a box: the line's first letter, the x too.
-      ['- [x]كتابة', 'auto'],
-      ['[x] كتابة', 'auto'],
-      ['-[x] كتابة', 'auto'],
-      ['- [y] كتابة', 'auto'],
-    ]
-    for (const [line, dir] of items) expect(lineDirection(line), line).toBe(dir)
-    // The formatted text reads each box's item the same way.
-    for (const [line, dir] of items) {
-      if (dir === 'auto') continue
-      const html = renderMarkdown(line, reader)
-      expect(html, line).toContain(`<li class="task" dir="${dir}">`)
-    }
+  test('nothing in code, nor while text is chosen', () => {
+    expect(typingAt(editing('```\n@ma‸\n```'))).toBeNull()
+    expect(typingAt(editing('`co@m‸a`'))).toBeNull()
+    expect(typingAt(editing('Ask ‸@ma‸'))).toBeNull()
+  })
+
+  test('picked, writes a person or a page as a mention, a work item by its id, and a space', () => {
+    const person = { kind: 'user', id: MAYA, label: 'Maya Chen' } as const
+    const state = editing('Ask @ma‸ now')
+    expect(shown(state.apply(mentionWritten(state, 5, person)!))).toBe(`Ask @[Maya Chen](user:${MAYA}) ‸ now`)
+    expect(shown(state.apply(mentionWritten(state, 5, { text: '@WEB-12' })!))).toBe('Ask @WEB-12 ‸ now')
+    const page = { kind: 'doc', id: MAYA, label: 'Plan [v2]' } as const
+    expect(shown(state.apply(mentionWritten(state, 5, page)!))).toBe(`Ask @[Plan v2](doc:${MAYA}) ‸ now`)
+  })
+
+  test('with the marks the @ had, a mention without a link’s or code’s', () => {
+    const bold = editing('**Ask @ma‸**')
+    const after = bold.apply(mentionWritten(bold, 5, { kind: 'user', id: MAYA, label: 'Maya Chen' })!)
+    const mention = after.doc.firstChild!.child(1)
+    expect(mention.type).toBe(N.mention)
+    expect(mention.marks.map((m) => m.type)).toEqual([M.strong])
+    expect(after.doc.firstChild!.child(2).marks.map((m) => m.type)).toEqual([M.strong])
+    const linked = editing('[see @ma‸ here](https://example.com)')
+    const written = linked.apply(mentionWritten(linked, 5, { kind: 'user', id: MAYA, label: 'Maya Chen' })!)
+    expect(written.doc.firstChild!.child(1).marks).toEqual([])
+  })
+
+  test('only over what was typed after the @ in the caret’s block', () => {
+    const state = editing('First\n\nAsk @ma‸')
+    expect(mentionWritten(state, 3, { text: '@WEB-1' }), 'from another block').toBeNull()
+    expect(mentionWritten(state, 20, { text: '@WEB-1' }), 'after the caret').toBeNull()
+    const chosen = editing('Ask ‸@ma‸')
+    expect(mentionWritten(chosen, 5, { text: '@WEB-1' }), 'text chosen').toBeNull()
   })
 })

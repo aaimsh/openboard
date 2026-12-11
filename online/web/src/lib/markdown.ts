@@ -463,9 +463,15 @@ md.core.ruler.push(
   'mentions',
   mentionsRule((state, kind, id, name) => {
     const reader = readerOf(state)
-    return chip(state, name, kind === 'user' ? personChip(reader, id, name) : pageChip(reader, id))
+    return chip(state, name, mentionChip(reader, kind, id, name))
   }),
 )
+
+/** A person or a page mentioned, as the formatted page shows it (`@[Name](user:<id>)`, written
+ * `@Name`): its chip's HTML. A page's editor shows its mentions so too. */
+export function mentionChip(reader: Reader, kind: 'user' | 'doc', id: string, written: string): string {
+  return kind === 'user' ? personChip(reader, id, written) : pageChip(reader, id)
+}
 
 function isMentionLink(token: Token): boolean {
   return token.type === 'link_open' && MENTION_LINK.test(String(token.attrGet('href') ?? ''))
@@ -521,16 +527,39 @@ function personChip(reader: Reader, id: string, written: string): string {
 function taskChip(reader: Reader, key: string, number: number): string {
   const task = reader.task(key, number)
   if (task === null) return hiddenChip('work item')
+  return (
+    `<a class="mention obj" href="${escape(task.href)}">${kindIcon(task)}<bdi class="mono">${escape(task.ref)}</bdi> ` +
+    `${taskTitle(task)}</a>`
+  )
+}
+
+/** A work item's kind, as its chip shows it. */
+function kindIcon(task: MentionedTask): string {
   const color = KIND_COLORS[task.kind]
   const kind = escape(KIND_TITLES[task.kind])
-  const icon =
+  return (
     `<span class="kind" role="img" title="${kind}" aria-label="${kind}" ` +
     `style="background:${color}22;color:${color}">${iconHtml(task.kind === 'task' ? 'check' : task.kind)}</span>`
-  const done = task.done ? ' <span class="faint">done</span>' : ''
-  return (
-    `<a class="mention obj" href="${escape(task.href)}">${icon}<bdi class="mono">${escape(task.ref)}</bdi> ` +
-    `<bdi>${escape(task.title)}</bdi>${done}</a>`
   )
+}
+
+/** A work item's title, and whether it is done, as its chip shows them. */
+function taskTitle(task: MentionedTask): string {
+  return `<bdi>${escape(task.title)}</bdi>${task.done ? ' <span class="faint">done</span>' : ''}`
+}
+
+/** A work item mentioned (`@WEB-12`), as a page's editor shows it around its id, which stays text
+ * to edit there: the chip's kind to go before it, and its title after it, with the address and the
+ * name of the chip's link. Null for one the reader can't see. */
+export function taskChipParts(
+  reader: Reader,
+  key: string,
+  number: number,
+): { kind: string; title: string; href: string; name: string } | null {
+  const task = reader.task(key, number)
+  if (task === null) return null
+  const name = `${KIND_TITLES[task.kind]} ${task.ref} ${task.title}${task.done ? ' done' : ''}`
+  return { kind: kindIcon(task), title: taskTitle(task), href: task.href, name }
 }
 
 function pageChip(reader: Reader, id: string): string {

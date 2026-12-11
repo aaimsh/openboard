@@ -1,92 +1,57 @@
-// A page's editor (the prototype's textarea, M5's Markdown editor): CodeMirror 6, in a chunk of its
-// own that loads when editing first starts, so reading a page never loads it. Each line takes the
-// direction of its first letter (a checklist item's after its box), as the formatted text beside it
-// does, and long lines wrap. The keys work as in any text box, with Undo and Redo; Tab is left to
-// the browser, so the keyboard can leave the editor. What `@` offers takes the keys it uses before
-// the editor does.
-import {
-  cursorCharLeft,
-  cursorCharRight,
-  cursorDocEnd,
-  cursorDocStart,
-  cursorGroupLeft,
-  cursorGroupRight,
-  cursorLineBoundaryBackward,
-  cursorLineBoundaryForward,
-  cursorLineBoundaryLeft,
-  cursorLineBoundaryRight,
-  cursorLineDown,
-  cursorLineEnd,
-  cursorLineStart,
-  cursorLineUp,
-  cursorPageDown,
-  cursorPageUp,
-  deleteGroupBackward,
-  deleteGroupForward,
-  deleteLineBoundaryBackward,
-  deleteLineBoundaryForward,
-  deleteToLineEnd,
-  history,
-  historyKeymap,
-  selectAll,
-  selectCharLeft,
-  selectCharRight,
-  selectDocEnd,
-  selectDocStart,
-  selectGroupLeft,
-  selectGroupRight,
-  selectLineBoundaryBackward,
-  selectLineBoundaryForward,
-  selectLineBoundaryLeft,
-  selectLineBoundaryRight,
-  selectLineDown,
-  selectLineEnd,
-  selectLineStart,
-  selectLineUp,
-  selectPageDown,
-  selectPageUp,
-  splitLine,
-  transposeChars,
-} from '@codemirror/commands'
-import {
-  Compartment,
-  EditorSelection,
-  EditorState,
-  Prec,
-  RangeSetBuilder,
-  Transaction,
-  findClusterBreak,
-  type StateCommand,
-} from '@codemirror/state'
-import {
-  Decoration,
-  EditorView,
-  ViewPlugin,
-  keymap,
-  placeholder as hint,
-  type DecorationSet,
-  type KeyBinding,
-  type ViewUpdate,
-} from '@codemirror/view'
-import { firstStrong } from './markdown'
+// A page's editor (W7): the page as it reads, edited in place, as in Notion. ProseMirror, in a chunk
+// of its own (with its styles) that loads when editing first starts, so reading a page never loads
+// it. The page stays Markdown: the editor shows what its text reads as (`page-doc.ts`), and each
+// change is written back, the blocks it didn't touch as they were written. What typing does is in
+// `page-rules.ts`; each block's direction and a checklist item's box in `page-blocks.ts`. Mentions
+// show as the formatted page shows them. Pasted Markdown is read as Markdown, and what is copied
+// goes as Markdown. What `@` offers takes the keys it uses before the editor does.
+import './page-editor.css'
+import { dropCursor } from 'prosemirror-dropcursor'
+import { gapCursor } from 'prosemirror-gapcursor'
+import { history } from 'prosemirror-history'
+import { Fragment, Node, Slice, type Mark } from 'prosemirror-model'
+import { EditorState, Plugin, TextSelection, type Transaction } from 'prosemirror-state'
+import { tableEditing } from 'prosemirror-tables'
+import { StepMap } from 'prosemirror-transform'
+import { EditorView, type EditorProps, type NodeView } from 'prosemirror-view'
+import { mentionChip, type Reader } from './markdown'
+import type { Picked } from './mention-picker'
+import { blocks, directed, placeholder, readAgain } from './page-blocks'
+import { readPage, schema, writePage } from './page-doc'
+import { keys, shortcuts } from './page-rules'
+
+const N = schema.nodes
+const M = schema.marks
 
 export interface EditorOptions {
-  /** The text it starts with. */
+  /** The page's text, as stored (Markdown). */
   text: string
+  /** Who and what its mentions name, as this person sees them. */
+  reader: Reader
   /** The text box's name (its aria-label). */
   label: string
+  /** What an empty page says to write. */
   placeholder: string
   /** Whether it can be typed in now (not while offline). */
   editable: boolean
-  /** The person changed the text (typing, pasting, Undo): the whole text, and where the caret is
-   * (null while text is chosen). */
-  onchange(text: string, caret: number | null): void
-  /** The caret moved, or text was chosen, without the text changing. */
-  oncaret(text: string, caret: number | null): void
+  /** A Mac's keys (Redo is Shift-Cmd-Z alone). */
+  mac: boolean
+  /** The person changed the page (typing, pasting, Undo): its whole text, as stored. */
+  onchange(text: string): void
+  /** The caret moved, or text was chosen, without the page changing. */
+  oncaret(): void
   /** A key, before the editor takes it: true when it was used. */
   onkey(e: KeyboardEvent): boolean
   /** The keyboard left the editor. */
   onblur(): void
+}
+
+/** What is being written at the caret, for what `@` offers: its block's text up to the caret (a
+ * mention as U+FFFC, a line break as `\n`, so each takes one place, as in the page), and where in
+ * the page that text starts. */
+export interface Typing {
+  text: string
+  start: number
 }
 
 export interface PageEditor {
@@ -94,13 +59,18 @@ export interface PageEditor {
    * the person's change, and not something Undo takes back. The caret keeps its place in what
    * stayed the same. */
   set(text: string): void
-  /** Writes `insert` over `from`..`to` as the person's own change (what `@` picked), the caret
-   * after it. */
-  write(from: number, to: number, insert: string): void
+  /** What is being written at the caret; null where `@` writes no mention: while text is chosen,
+   * and in code. */
+  typing(): Typing | null
+  /** Writes what `@` picked over `from` up to the caret (the `@` and what was typed after it), and a
+   * space after it, as the person's own change; the caret after them. */
+  mention(from: number, what: Picked): void
+  /** Who and what mentions name now: their chips show it. */
+  setReader(reader: Reader): void
   /** Whether it can be typed in. */
   setEditable(on: boolean): void
   focus(): void
-  /** Where the caret is drawn, as the page measures it, if it is in sight. */
+  /** Where the caret is drawn, as the page measures it. */
   caretBox(): { left: number; top: number; bottom: number } | null
   /** Sets (or, with null, removes) attributes of the text box: the list `@` offers, which it
    * controls, and which of its options is chosen. */
@@ -108,265 +78,314 @@ export interface PageEditor {
   destroy(): void
 }
 
-/** Return: a new line as typed, without indenting it as code (Markdown's indents are the person's).
- * Nothing while the page can't be typed in. */
-export const newLine: StateCommand = ({ state, dispatch }) => {
-  if (state.readOnly) return false
-  dispatch(state.update(state.replaceSelection(state.lineBreak), { scrollIntoView: true, userEvent: 'input' }))
-  return true
-}
+/** A change that isn't the person's: the text was replaced (`set`). */
+const REPLACED = 'page-replaced'
 
-/** Where deleting one letter from `at` ends: the letter before it (Backspace) or after it
- * (Delete), or the line break there. Backspace takes a letter's marks (harakat, accents) one at a
- * time, as the browser's own text boxes do, and Delete takes the letter with its marks; both take
- * an emoji whole. As CodeMirror's own commands, without their indenting of code. */
-function letterEnd(state: EditorState, at: number, forward: boolean): number {
-  const line = state.doc.lineAt(at)
-  const end = findClusterBreak(line.text, at - line.from, forward, forward) + line.from
-  if (end === at) return line.number === (forward ? state.doc.lines : 1) ? at : at + (forward ? 1 : -1)
-  // An emoji's variation selector (U+FE0F) goes with the emoji before it.
-  if (!forward && /[\ufe00-\ufe0f]/.test(line.text.slice(end - line.from, at - line.from))) {
-    return findClusterBreak(line.text, end - line.from, false, false) + line.from
+// --- Mentions, shown as the formatted page shows them ---
+
+/** Who and what the page's mentions name, as the person sees them: the mentions the editor shows,
+ * which show again when that changes (and the work items its text names, `page-blocks.ts`). */
+class Chips {
+  readonly shown = new Set<Chip>()
+  constructor(public reader: Reader) {}
+
+  read(reader: Reader): void {
+    this.reader = reader
+    for (const chip of this.shown) chip.draw()
   }
-  return end
 }
 
-/** Backspace (`forward` false) and Delete: the chosen text, or else the letter before or after the
- * caret. Nothing while the page can't be typed in. (CodeMirror's own commands bring in its support
- * for code languages, which a page doesn't use: a fifth more to download.) */
-export function deleteLetter(forward: boolean): StateCommand {
-  return ({ state, dispatch }) => {
-    if (state.readOnly) return false
-    let event = 'delete.selection'
-    const changes = state.changeByRange((range) => {
-      let { from, to } = range
-      if (range.empty) {
-        const end = letterEnd(state, from, forward)
-        if (end !== from) event = forward ? 'delete.forward' : 'delete.backward'
-        from = Math.min(from, end)
-        to = Math.max(to, end)
-      }
-      if (from === to) return { range }
-      return { changes: { from, to }, range: EditorSelection.cursor(from, from < range.head ? -1 : 1) }
-    })
-    if (changes.changes.empty) return false
-    const said = event === 'delete.selection' ? EditorView.announce.of(state.phrase('Selection deleted')) : []
-    dispatch(state.update(changes, { scrollIntoView: true, userEvent: event, effects: said }))
+/** A mention: its chip, which can't be typed in; the page has its name and what it stands for. */
+class Chip implements NodeView {
+  readonly dom: HTMLElement
+  private html = ''
+
+  constructor(
+    private node: Node,
+    private readonly chips: Chips,
+  ) {
+    this.dom = document.createElement('span')
+    this.dom.contentEditable = 'false'
+    this.draw()
+    chips.shown.add(this)
+  }
+
+  draw(): void {
+    const { kind, id, label } = this.node.attrs as { kind: string; id: string; label: string }
+    const html = mentionChip(this.chips.reader, kind === 'doc' ? 'doc' : 'user', id, label)
+    if (html === this.html) return
+    this.html = html
+    this.dom.innerHTML = html
+  }
+
+  update(node: Node): boolean {
+    if (node.type !== this.node.type) return false
+    this.node = node
+    this.draw()
     return true
   }
-}
 
-const deleteBackward = deleteLetter(false)
-const deleteForward = deleteLetter(true)
-
-/** The keys of any text box (CodeMirror's standard keymap, with the Mac's Emacs-style keys), with
- * Return and deleting a letter as above. */
-const keys: KeyBinding[] = [
-  { key: 'ArrowLeft', run: cursorCharLeft, shift: selectCharLeft, preventDefault: true },
-  { key: 'Mod-ArrowLeft', mac: 'Alt-ArrowLeft', run: cursorGroupLeft, shift: selectGroupLeft, preventDefault: true },
-  { mac: 'Cmd-ArrowLeft', run: cursorLineBoundaryLeft, shift: selectLineBoundaryLeft, preventDefault: true },
-  { key: 'ArrowRight', run: cursorCharRight, shift: selectCharRight, preventDefault: true },
-  {
-    key: 'Mod-ArrowRight',
-    mac: 'Alt-ArrowRight',
-    run: cursorGroupRight,
-    shift: selectGroupRight,
-    preventDefault: true,
-  },
-  { mac: 'Cmd-ArrowRight', run: cursorLineBoundaryRight, shift: selectLineBoundaryRight, preventDefault: true },
-  { key: 'ArrowUp', run: cursorLineUp, shift: selectLineUp, preventDefault: true },
-  { mac: 'Cmd-ArrowUp', run: cursorDocStart, shift: selectDocStart },
-  { mac: 'Ctrl-ArrowUp', run: cursorPageUp, shift: selectPageUp },
-  { key: 'ArrowDown', run: cursorLineDown, shift: selectLineDown, preventDefault: true },
-  { mac: 'Cmd-ArrowDown', run: cursorDocEnd, shift: selectDocEnd },
-  { mac: 'Ctrl-ArrowDown', run: cursorPageDown, shift: selectPageDown },
-  { key: 'PageUp', run: cursorPageUp, shift: selectPageUp },
-  { key: 'PageDown', run: cursorPageDown, shift: selectPageDown },
-  { key: 'Home', run: cursorLineBoundaryBackward, shift: selectLineBoundaryBackward, preventDefault: true },
-  { key: 'Mod-Home', run: cursorDocStart, shift: selectDocStart },
-  { key: 'End', run: cursorLineBoundaryForward, shift: selectLineBoundaryForward, preventDefault: true },
-  { key: 'Mod-End', run: cursorDocEnd, shift: selectDocEnd },
-  { key: 'Enter', run: newLine, shift: newLine },
-  { key: 'Mod-a', run: selectAll },
-  { key: 'Backspace', run: deleteBackward, shift: deleteBackward, preventDefault: true },
-  { key: 'Delete', run: deleteForward, preventDefault: true },
-  { key: 'Mod-Backspace', mac: 'Alt-Backspace', run: deleteGroupBackward, preventDefault: true },
-  { key: 'Mod-Delete', mac: 'Alt-Delete', run: deleteGroupForward, preventDefault: true },
-  { mac: 'Mod-Backspace', run: deleteLineBoundaryBackward, preventDefault: true },
-  { mac: 'Mod-Delete', run: deleteLineBoundaryForward, preventDefault: true },
-  { mac: 'Ctrl-b', run: cursorCharLeft, shift: selectCharLeft },
-  { mac: 'Ctrl-f', run: cursorCharRight, shift: selectCharRight },
-  { mac: 'Ctrl-p', run: cursorLineUp, shift: selectLineUp },
-  { mac: 'Ctrl-n', run: cursorLineDown, shift: selectLineDown },
-  { mac: 'Ctrl-a', run: cursorLineStart, shift: selectLineStart },
-  { mac: 'Ctrl-e', run: cursorLineEnd, shift: selectLineEnd },
-  { mac: 'Ctrl-d', run: deleteForward },
-  { mac: 'Ctrl-h', run: deleteBackward },
-  { mac: 'Ctrl-k', run: deleteToLineEnd },
-  { mac: 'Ctrl-Alt-h', run: deleteGroupBackward },
-  { mac: 'Ctrl-o', run: splitLine },
-  { mac: 'Ctrl-t', run: transposeChars },
-  { mac: 'Ctrl-v', run: cursorPageDown },
-]
-
-/** A checklist item up to its box (`- [x]`), as markdown-it reads a list item and the formatted
- * text a box (`markdown.ts`). */
-const CHECKLIST = /^[ \t]*(?:>[ \t]?)*[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+\[[ xX]\](?=[ \t]|$)/
-
-/** The direction a line reads in: that of its first letter, which the browser finds (`auto`); a
- * checklist item's, that of its first letter after its box, as in the formatted text (the x of a
- * done item is no letter of the line's). */
-export function lineDirection(text: string): 'rtl' | 'ltr' | 'auto' {
-  const box = CHECKLIST.exec(text)
-  return (box === null ? null : firstStrong(text.slice(box[0].length))) ?? 'auto'
-}
-
-/** Each line's direction, which the editor reads per line. */
-const LINES = {
-  rtl: Decoration.line({ attributes: { dir: 'rtl' } }),
-  ltr: Decoration.line({ attributes: { dir: 'ltr' } }),
-  auto: Decoration.line({ attributes: { dir: 'auto' } }),
-}
-
-function lineDirections(view: EditorView): DecorationSet {
-  const lines = new RangeSetBuilder<Decoration>()
-  let last = -1
-  // Only the lines drawn: a long page draws only what is in sight.
-  for (const { from, to } of view.visibleRanges) {
-    for (let at = from; at <= to; ) {
-      const line = view.state.doc.lineAt(at)
-      if (line.from > last) lines.add(line.from, line.from, LINES[lineDirection(line.text)])
-      last = line.from
-      at = line.to + 1
-    }
+  ignoreMutation(): boolean {
+    return true
   }
-  return lines.finish()
-}
 
-const directions = ViewPlugin.fromClass(
-  class {
-    decorations: DecorationSet
-    constructor(view: EditorView) {
-      this.decorations = lineDirections(view)
-    }
-    update(u: ViewUpdate) {
-      if (u.docChanged || u.viewportChanged) this.decorations = lineDirections(u.view)
-    }
-  },
-  { decorations: (p) => p.decorations },
-)
-
-/** The prototype's editor: the panel's color, IBM Plex Mono (and Plex Sans Arabic for Arabic) at
- * 13 px, the lines 1.7 apart, 20 px by 24 px of room around the text. */
-const look = EditorView.theme({
-  '&': { height: '100%', background: 'var(--panel)', color: 'var(--ink)' },
-  '&.cm-focused': { outline: 'none' },
-  '.cm-scroller': {
-    fontFamily: '"IBM Plex Mono", "IBM Plex Sans Arabic", monospace',
-    fontSize: '13px',
-    lineHeight: '1.7',
-    overflow: 'auto',
-  },
-  '.cm-content': { padding: '20px 24px', caretColor: 'var(--ink)' },
-  '.cm-line': { padding: '0' },
-  '.cm-placeholder': { color: 'var(--faint)' },
-})
-
-/** What turns `now` into `next`: only the part between what they start and end with alike, so
- * the caret keeps its place in the rest. Null when they are the same. */
-export function difference(now: string, next: string): { from: number; to: number; insert: string } | null {
-  if (now === next) return null
-  let from = 0
-  const shorter = Math.min(now.length, next.length)
-  while (from < shorter && now.charCodeAt(from) === next.charCodeAt(from)) from++
-  let to = now.length
-  let end = next.length
-  while (to > from && end > from && now.charCodeAt(to - 1) === next.charCodeAt(end - 1)) {
-    to--
-    end--
+  destroy(): void {
+    this.chips.shown.delete(this)
   }
-  return { from, to, insert: next.slice(from, end) }
 }
 
-/** Where the caret is, or null while text is chosen. */
-function caretOf(state: EditorState): number | null {
-  const main = state.selection.main
-  return main.empty ? main.head : null
+// --- Copying and pasting: Markdown ---
+
+/** The block a slice is a part of the text of, if it is: its text and nothing around it. */
+function inOneBlock(slice: Slice): Node | null {
+  let content = slice.content
+  for (let depth = 0; depth < Math.min(slice.openStart, slice.openEnd); depth++) {
+    if (content.childCount !== 1) return null
+    const node = content.firstChild!
+    if (node.isTextblock) return node
+    content = node.content
+  }
+  return null
+}
+
+/** What is copied (the part of the page a selection holds, its parents around it), as text: as the
+ * page would write it, in Markdown. Part of one block's text is its text alone (code's as it is),
+ * written as in a paragraph. */
+export function copiedText(slice: Slice): string {
+  try {
+    const block = inOneBlock(slice)
+    const doc =
+      block === null
+        ? N.doc.createChecked(null, slice.content)
+        : block.type.spec.code === true
+          ? null
+          : N.doc.create(null, N.paragraph.create(null, block.content))
+    const text = doc === null ? block!.textContent : writePage(doc)
+    return text.replace(/[\r\n]+$/, '')
+  } catch {
+    // Not a part of a page that can be written alone: its text.
+    return slice.content.textBetween(0, slice.content.size, '\n\n')
+  }
+}
+
+/** Markdown pasted, as the blocks it reads as, to go into the page (their text written afresh). */
+export function pastedSlice(text: string): Slice {
+  return Slice.maxOpen(Node.fromJSON(schema, readPage(text).toJSON()).content)
+}
+
+/** Whether a document has anything plain text doesn't: a block other than a paragraph, a mark, a
+ * mention. */
+function formatted(doc: Node): boolean {
+  let found = false
+  doc.descendants((node) => {
+    if (found) return false
+    if (node.isText) found = node.marks.length > 0
+    else found = node.type !== N.paragraph && node.type !== N.hard_break
+    return !found
+  })
+  return found
+}
+
+/** Tags of formatted HTML: what a rich text copied from a page or a document has. */
+const FORMATTED_HTML = /<(h[1-6]|p|ul|ol|li|table|blockquote|pre|code|strong|b|em|i|a|s|del|img|hr)[\s>/]/i
+
+/** Whether a paste that has HTML is Markdown all the same: HTML with no formatting of its own (a
+ * code editor's, which colors the Markdown it copies), whose text reads as more than plain text.
+ * Not what was copied from a page's editor (ProseMirror marks it). */
+export function markdownPasted(html: string, text: string): boolean {
+  if (html === '' || text === '' || html.includes('data-pm-slice') || FORMATTED_HTML.test(html)) return false
+  return formatted(readPage(text))
+}
+
+/** The page's way with the clipboard: Markdown in and out. */
+const clipboard: EditorProps = {
+  clipboardTextSerializer: (slice) => copiedText(slice),
+  // Pasted as plain text (Shift), the editor's own way: each line a paragraph, as written.
+  clipboardTextParser: ((text: string, _$context: unknown, plain: boolean) =>
+    plain ? undefined : pastedSlice(text)) as EditorProps['clipboardTextParser'],
+  handlePaste(view, event) {
+    const data = event.clipboardData
+    if (data === null || view.state.selection.$from.parent.type.spec.code === true) return false
+    const text = data.getData('text/plain')
+    if (!markdownPasted(data.getData('text/html'), text)) return false
+    const slice = pastedSlice(text)
+    const single = slice.openStart === 0 && slice.openEnd === 0 && slice.content.childCount === 1
+    const tr = single
+      ? view.state.tr.replaceSelectionWith(slice.content.firstChild!)
+      : view.state.tr.replaceSelection(slice)
+    view.dispatch(tr.scrollIntoView().setMeta('paste', true).setMeta('uiEvent', 'paste'))
+    return true
+  },
+}
+
+// --- Replacing the text ---
+
+/** How positions in `before` move to `after`: those in the part they start and end with alike stay
+ * with it, those between go to where that part starts. */
+export function moves(before: Node, after: Node): StepMap {
+  const start = before.content.findDiffStart(after.content)
+  if (start === null) return StepMap.empty
+  let { a: endA, b: endB } = before.content.findDiffEnd(after.content)!
+  // What they start and end with can overlap (a letter typed twice): the change starts no later.
+  const overlap = start - Math.min(endA, endB)
+  if (overlap > 0) {
+    endA += overlap
+    endB += overlap
+  }
+  return new StepMap([start, endA - start, endB - start])
+}
+
+/** The person's change: the page's text was replaced (`set`) without it. */
+function replaced(tr: Transaction): boolean {
+  return tr.getMeta(REPLACED) === true
+}
+
+/** The page replaced by `text` (`set`), or null when it reads as that already. The whole page, so
+ * each block is the one read from the text (and is written as it); the caret goes by what changed. */
+export function replacing(state: EditorState, text: string): Transaction | null {
+  if (writePage(state.doc) === text) return null
+  const next = readPage(text)
+  const map = moves(state.doc, next)
+  const tr = state.tr.replaceWith(0, state.doc.content.size, next.content)
+  // A caret in what changed goes to where that starts.
+  const at = (pos: number) => tr.doc.resolve(Math.min(map.map(pos, -1), tr.doc.content.size))
+  tr.setSelection(TextSelection.between(at(state.selection.anchor), at(state.selection.head)))
+  return tr.setMeta(REPLACED, true).setMeta('addToHistory', false)
+}
+
+/** What is being written at the caret (`typing`). */
+export function typingAt(state: EditorState): Typing | null {
+  const { selection } = state
+  if (!(selection instanceof TextSelection) || !selection.empty) return null
+  const $at = selection.$head
+  const block = $at.parent
+  const marks: readonly Mark[] = state.storedMarks ?? $at.marks()
+  if (!block.isTextblock || block.type.spec.code === true || marks.some((m) => m.type === M.code)) return null
+  const text = block.textBetween(0, $at.parentOffset, undefined, (leaf) =>
+    leaf.type === N.hard_break ? '\n' : '\ufffc',
+  )
+  return { text, start: $at.start() }
+}
+
+/** What `@` picked written over `from` up to the caret, and a space (`mention`): with the marks
+ * the `@` had, a mention without a link's or code's. Null unless the caret is after `from` in its
+ * block. */
+export function mentionWritten(state: EditorState, from: number, what: Picked): Transaction | null {
+  const { $head } = state.selection
+  const to = $head.pos
+  if (!state.selection.empty || from > to || from < $head.start()) return null
+  const at = state.doc.resolve(from).nodeAfter
+  const marks = at?.isText === true ? at.marks : $head.marks()
+  const written =
+    'text' in what
+      ? [schema.text(`${what.text} `, marks)]
+      : [
+          N.mention.create(
+            { kind: what.kind, id: what.id, label: what.label },
+            null,
+            marks.filter((m) => m.type !== M.link && m.type !== M.code),
+          ),
+          schema.text(' ', marks),
+        ]
+  const tr = state.tr.replaceWith(from, to, written)
+  return tr.setSelection(TextSelection.create(tr.doc, from + Fragment.from(written).size)).scrollIntoView()
 }
 
 export function createEditor(parent: HTMLElement, options: EditorOptions): PageEditor {
-  const editable = new Compartment()
-  const view = new EditorView({
-    parent,
+  const chips = new Chips(options.reader)
+  let editable = options.editable
+
+  const view: EditorView = new EditorView(parent, {
     state: EditorState.create({
-      doc: options.text,
-      extensions: [
-        Prec.highest(
-          EditorView.domEventHandlers({
-            keydown(e) {
-              if (!options.onkey(e)) return false
-              e.preventDefault()
-              return true
-            },
-          }),
-        ),
+      doc: readPage(options.text),
+      plugins: [
+        shortcuts(),
+        ...keys(options.mac),
         history(),
-        keymap.of([...keys, ...historyKeymap]),
-        EditorView.lineWrapping,
-        EditorView.perLineTextDirection.of(true),
-        directions,
-        hint(options.placeholder),
-        EditorView.contentAttributes.of({
-          'aria-label': options.label,
-          'aria-autocomplete': 'list',
-          spellcheck: 'false',
-        }),
-        editable.of(EditorState.readOnly.of(!options.editable)),
-        look,
-        EditorView.updateListener.of((u) => {
-          const text = () => u.state.doc.toString()
-          if (u.docChanged && !u.transactions.some((t) => t.annotation(Transaction.remote) === true)) {
-            options.onchange(text(), caretOf(u.state))
-          } else if (u.selectionSet) {
-            options.oncaret(text(), caretOf(u.state))
-          }
-          if (u.focusChanged && !u.view.hasFocus) options.onblur()
-        }),
+        blocks(() => chips.reader),
+        placeholder(options.placeholder),
+        dropCursor({ color: 'var(--acc)', width: 2 }),
+        gapCursor(),
+        new Plugin({ props: clipboard }),
+        // Last, as its guide says: it takes keys and the mouse in tables broadly.
+        tableEditing(),
       ],
     }),
+    nodeViews: { ...directed, mention: (node) => new Chip(node, chips) },
+    editable: () => editable,
+    attributes: () => ({
+      class: 'md pm',
+      role: 'textbox',
+      'aria-multiline': 'true',
+      'aria-label': options.label,
+      'aria-autocomplete': 'list',
+      // Read-only (offline), it still takes the caret and keys, as a read-only text field: typing
+      // there is not the app's shortcuts.
+      ...(editable ? {} : { 'aria-readonly': 'true', tabindex: '0' }),
+    }),
+    handleKeyDown: (_view, e) => options.onkey(e),
+    handleDOMEvents: {
+      blur: () => {
+        options.onblur()
+        return false
+      },
+      // A link in the text is text to edit there, not a way to leave the page (a mention's chip is).
+      click: (_view, e) => {
+        const link = e.target instanceof Element ? e.target.closest('a') : null
+        if (link !== null && link.closest('[contenteditable="false"]') === null && !e.metaKey && !e.ctrlKey) {
+          e.preventDefault()
+        }
+        return false
+      },
+    },
+    dispatchTransaction(tr) {
+      const before = view.state
+      view.updateState(before.apply(tr))
+      if (view.state.doc !== before.doc && !replaced(tr)) options.onchange(writePage(view.state.doc))
+      else if (!view.state.selection.eq(before.selection)) options.oncaret()
+    },
   })
 
   return {
     set(text) {
-      const change = difference(view.state.doc.toString(), text)
-      if (change === null) return
-      view.dispatch({
-        changes: change,
-        annotations: [Transaction.remote.of(true), Transaction.addToHistory.of(false)],
-      })
+      const tr = replacing(view.state, text)
+      if (tr !== null) view.dispatch(tr)
     },
-    write(from, to, insert) {
-      view.dispatch({
-        changes: { from, to, insert },
-        selection: { anchor: from + insert.length },
-        userEvent: 'input.complete',
-        scrollIntoView: true,
-      })
+    typing() {
+      return typingAt(view.state)
+    },
+    mention(from, what) {
+      const tr = mentionWritten(view.state, from, what)
+      if (tr !== null) view.dispatch(tr)
+    },
+    setReader(reader) {
+      if (reader === chips.reader) return
+      chips.read(reader)
+      view.dispatch(readAgain(view.state.tr))
     },
     setEditable(on) {
-      view.dispatch({ effects: editable.reconfigure(EditorState.readOnly.of(!on)) })
+      if (on === editable) return
+      editable = on
+      // Able to have the keyboard first: the browser takes it from text that stops being editable
+      // unless it can still have it (then it stays, as in a read-only field).
+      if (!on) view.dom.tabIndex = 0
+      view.setProps({ editable: () => editable })
     },
     focus() {
       view.focus()
     },
     caretBox() {
-      const at = view.coordsAtPos(view.state.selection.main.head)
-      return at === null ? null : { left: at.left, top: at.top, bottom: at.bottom }
+      try {
+        const at = view.coordsAtPos(view.state.selection.head)
+        return { left: at.left, top: at.top, bottom: at.bottom }
+      } catch {
+        return null
+      }
     },
     attributes(attrs) {
       for (const [name, value] of Object.entries(attrs)) {
-        if (value === null) view.contentDOM.removeAttribute(name)
-        else view.contentDOM.setAttribute(name, value)
+        if (value === null) view.dom.removeAttribute(name)
+        else view.dom.setAttribute(name, value)
       }
     },
     destroy() {

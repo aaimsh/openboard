@@ -124,6 +124,14 @@ describe('shortcuts', () => {
     expect(writing({ tagName: 'TEXTAREA', type: 'textarea' })).toBe(true)
     expect(writing({ tagName: 'SELECT', type: 'select-one' }), 'letters pick its options').toBe(true)
     expect(writing({ tagName: 'DIV', isContentEditable: true })).toBe(true)
+    const box = (role: string | null) => ({
+      tagName: 'DIV',
+      isContentEditable: false,
+      getAttribute: (name: string) => (name === 'role' ? role : null),
+    })
+    expect(writing(box('textbox')), "a text box that can't be written in now, like a read-only field").toBe(true)
+    expect(writing(box('button'))).toBe(false)
+    expect(writing(box(null))).toBe(false)
     for (const type of ['checkbox', 'radio', 'button', 'submit', 'range', 'color', 'file']) {
       expect(writing({ tagName: 'INPUT', type }), type).toBe(false)
     }

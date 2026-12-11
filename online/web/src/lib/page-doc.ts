@@ -136,6 +136,8 @@ export const schema = new Schema({
       inline: true,
       group: 'inline',
       selectable: false,
+      // A line break in a paragraph is a new line in code, and back (turning one into the other).
+      linebreakReplacement: true,
       parseDOM: [{ tag: 'br' }],
       toDOM: () => ['br'],
     },
@@ -184,7 +186,12 @@ export const schema = new Schema({
           },
         },
       ],
-      toDOM: (mark) => ['a', { href: mark.attrs.href, title: mark.attrs.title }, 0],
+      // An address shown as itself reads left to right, wherever it stands, as on the formatted page.
+      toDOM: (mark) => [
+        'a',
+        { href: mark.attrs.href, title: mark.attrs.title, dir: mark.attrs.auto ? 'ltr' : null },
+        0,
+      ],
     },
     em: {
       parseDOM: [{ tag: 'em' }, { tag: 'i' }, { style: 'font-style=italic' }],

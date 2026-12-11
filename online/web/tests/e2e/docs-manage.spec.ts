@@ -294,7 +294,7 @@ test('History lists who saved each version, and restores an earlier one as a new
   await expect(dialog).toHaveCount(0)
   await expect(history, 'the keyboard goes back').toBeFocused()
   await button(page, 'Edit').click()
-  await expect(editor(page).locator('.cm-line')).toHaveText(['High tide at six.'])
+  await expect(editor(page).locator(':scope > *')).toHaveText(['High tide at six.'])
 
   // While someone else edits the page, nothing is restored: the rows say who and when, no more.
   const teoPage = await opened(browser, teo.email)
@@ -329,7 +329,7 @@ test('History lists who saved each version, and restores an earlier one as a new
   // While the person edits the page, their editor takes the restored text once the server took it.
   await restore.click()
   await expect.poll(async () => (await stored(o, tide.id)).content).toBe('High tide at seven.')
-  await expect(editor(page).locator('.cm-line')).toHaveText(['High tide at seven.'])
+  await expect(editor(page).locator(':scope > *')).toHaveText(['High tide at seven.'])
   expect(problems).toEqual([])
   expect(teoPage.problems).toEqual([])
 })

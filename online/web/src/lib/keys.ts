@@ -159,7 +159,9 @@ const NOT_WRITING = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', '
  * options), or editable text. Shortcuts of single keys wait while they do. */
 export function writing(target: unknown): boolean {
   if (typeof target !== 'object' || target === null) return false
-  const t = target as { tagName?: unknown; type?: unknown; isContentEditable?: unknown }
+  const t = target as { tagName?: unknown; type?: unknown; isContentEditable?: unknown; getAttribute?: unknown }
   if (t.isContentEditable === true || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT') return true
+  // A text box that can't be written in now (a page's editor offline), like a read-only field.
+  if (typeof t.getAttribute === 'function' && t.getAttribute.call(target, 'role') === 'textbox') return true
   return t.tagName === 'INPUT' && !NOT_WRITING.has(String(t.type))
 }

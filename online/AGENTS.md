@@ -192,7 +192,7 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   its block's HTML again, in runs that stay as the text changes (`Chunker`), each an element the
   browser skips while it is out of sight), loaded the first time notes, a channel or a page show,
   by `notes.svelte.ts`, the channel page and the page (its markdown-it, checklist boxes and
-  mentions are `page-doc.ts`'s too);
+  mentions are `page-doc.ts`'s too, its chips and directions the page editor's);
   `reader.ts` what the person can see, for Markdown; `icons.ts` the icons, for `parts/Icon.svelte`
   (which also draws a path of a screen's own, so an icon only a lazy screen uses loads with it)
   and HTML made in code; `lazy.svelte.ts` a screen's code loaded when first opened, tried again
@@ -200,11 +200,18 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   sends, what a message or an edit sends, when what is shown counts as read, where the New line
   goes, how the list follows what changes in it); `mention-picker.ts` what `@` offers while
   someone writes (the composer, a work item's notes, a page's editor), which keys choose, what
-  picking writes, and where the list goes by the caret; `page-editor.ts` a page's editor
-  (CodeMirror 6, in a chunk of its own loaded when a page is first edited): a text box's keys with
-  Undo, each line in the direction of its first letter (a checklist item's after its box, as the
-  formatted text beside it), and Backspace, Delete and Return of its own
-  (CodeMirror's bring in its support for code, a fifth more to download); `page-doc.ts` a page as a
+  picking writes, and where the list goes by the caret; `page-editor.ts` a page's editor (W7:
+  ProseMirror, in a chunk of its own with its style sheet, loaded when a page is first edited):
+  the page formatted as it reads, edited in place with a text box's keys and Undo, on the page's
+  Markdown (each change written back, as `page-doc.ts` writes it), people and pages mentioned as
+  their chips, pasted Markdown read as Markdown (a code editor's plain text too), copied text
+  written as Markdown; `page-rules.ts` what typing does there beyond letters (Markdown typed at a
+  block's start or around words makes what it stands for, Backspace right after takes it back,
+  Backspace at a block's start makes it text again, Return and Tab in lists, Return after ```);
+  `page-blocks.ts` what the editor draws on blocks beyond their text, as the formatted page draws
+  it: each block's direction (the block's own, worked out again only when it changes), a checklist
+  item's box, the work items its text names (a mention as a chip around its id, which stays text
+  to edit), worked out again only for the blocks a change touched; `page-doc.ts` a page as a
   document to edit in place (W7): the blocks and marks a page shows as ProseMirror's model, read
   from its Markdown as `markdown.ts` reads it, and written back with each block not changed as it
   was read, to the letter, and a changed one afresh, in Markdown that reads back as that block
@@ -254,9 +261,9 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   is typing, read marks; loaded the first time a channel opens, `Page.svelte` a page: where it is,
   its title (a field while editing) and how its text stands, Edit and View, History, Move and
   Archive or Restore (the Page menu's, with their keys), who is editing it
-  (their text shows as they type it) or why it can only be read, the editor beside the text
-  formatted (in runs of blocks), with what `@` offers by the caret, and where it is mentioned; a
-  page opens to edit for
+  (their text shows as they type it) or why it can only be read, the page edited in place,
+  formatted as it reads (the formatted text in runs of blocks to read, and while the editor's code
+  loads), with what `@` offers by the caret, and where it is mentioned; a page opens to edit for
   people who can edit it; loaded the first time a page opens) with
   a project's tabs in `screens/shell/project/` (the board: `Board.svelte` its filters, Kanban's
   lanes (`Lane.svelte`) or the List (`List.svelte`, a section per lane in `ListSection.svelte`),
@@ -327,10 +334,11 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   project's Docs tab, a page's header, someone else's text as they type it with who they are and
   for how long, where a page is mentioned, who can see which page, and a page's text in runs
   (spaced as one text, nothing cut off at their edges, a wide table scrolling, its words whole);
-  `docs-edit.spec.ts` editing a page: typing seen by others and saved after a pause, one editor at
-  a time, View and Edit, the title, `@` by the caret, Arabic lines, Undo, a lease running out,
-  crossed saves, text that can't be saved, offline, and signing out or closing the tab right after
-  typing; `docs-manage.spec.ts`
+  `docs-edit.spec.ts` editing a page in place: typing seen by others and saved after a pause,
+  Markdown formatted as it is typed, Backspace making a block text again, pasted and copied
+  Markdown, one editor at a time, View and Edit, the title, `@` by the caret (a work item drawn as
+  its chip), Arabic paragraphs, Undo, a lease running out, crossed saves, text that can't be
+  saved, offline, and signing out or closing the tab right after typing; `docs-manage.spec.ts`
   keeping pages in order: New page, History and Restore, Move, Archive and Restore, the Page menu's
   keys, and pages in Cmd-K and after `@` in the composer and notes; `docs-exit.spec.ts` M5's exit
   check in two browsers (what one types shows in the other's page within 2 s, one editor at a

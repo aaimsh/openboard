@@ -3,9 +3,9 @@
   import { action, type ActionId } from '../../lib/actions'
   import { ariaShortcuts, IS_MAC, shortcutText } from '../../lib/keys'
   import { Lazy } from '../../lib/lazy.svelte'
-  import { BlockRenderer, Chunker } from '../../lib/markdown'
+  import { BlockRenderer, Chunker, type Chunk } from '../../lib/markdown'
   import { MentionedIn } from '../../lib/mentioned-in'
-  import { moved, pick, pickerFor, pickerKey, placeBy, type At, type Picker } from '../../lib/mention-picker'
+  import { moved, picked, pickerFor, pickerKey, placeBy, type At, type Picker } from '../../lib/mention-picker'
   import { mentionsOf, pageNote, pagePeople, saveText, showsEditor, shownText, titleSave } from '../../lib/page'
   import type { PageEditor } from '../../lib/page-editor'
   import { readerOf } from '../../lib/reader'
@@ -14,7 +14,6 @@
   import { shellContext } from '../../lib/shell-context'
   import { Level } from '../../lib/state/access'
   import { channelPlace } from '../../lib/state/chat'
-  import { readable, storable, type Named } from '../../lib/state/chat-rules'
   import { crumbs, level, levelUnarchived } from '../../lib/state/docs'
   import { taskRef } from '../../lib/state/query'
   import { REFUSALS } from '../../lib/state/store'
@@ -98,18 +97,16 @@
   /** Archived, it is restored by those who could edit it if it weren't (its project live). */
   const restorable = $derived(archived && levelUnarchived(snap, doc) >= Level.Edit)
 
-  // The editor (CodeMirror) comes in a chunk of its own the first time a page is edited.
+  // The editor (ProseMirror) comes in a chunk of its own the first time a page is edited.
   const editorCode = new Lazy(() => import('../../lib/page-editor'))
-  // Where the editor goes, and the box around it that what `@` offers is placed in.
+  // Where the editor goes, the box around it that what `@` offers is placed in, and the box that
+  // scrolls them.
   let host = $state<HTMLElement | null>(null)
   let frame = $state<HTMLElement | null>(null)
+  let scroller = $state<HTMLElement | null>(null)
   let textBox: PageEditor | null = null
   /** The editing the editor shows (`editKey`). */
   let shownKey: string | null = null
-  /** The people and pages the editor shows by name, and the mentions they stand for. */
-  let named: Named[] = []
-  /** The editor's text as last heard, and its caret (null while text is chosen). */
-  let written: { text: string; caret: number | null } = { text: '', caret: null }
 
   $effect(() => {
     const parent = host
@@ -119,19 +116,20 @@
     return untrack(() => {
       const e = pages.editing(doc.id)
       if (e === undefined) return
-      const [text, names] = readable(e.text)
-      named = names
       shownKey = `${e.run}.${e.replaced}`
-      written = { text, caret: null }
       const made = code.createEditor(parent, {
-        text,
+        text: e.text,
+        reader,
         label: 'Page text',
-        placeholder: 'Write in Markdown. @ mentions people, work items and pages.',
+        placeholder: 'Write here. Markdown works as you type; @ mentions people, work items and pages.',
         editable: live,
+        mac: IS_MAC,
         onchange: typedText,
         oncaret: caretMoved,
         onkey: key,
-        onblur: () => (picker = null),
+        // After the event: the editor also loses the keyboard while the page takes it away (the
+        // browser says so as its node goes), when the page's state can't change.
+        onblur: () => queueMicrotask(() => (picker = null)),
       })
       textBox = made
       // Return in the title before the editor was here: the keyboard goes on to the text now, unless
@@ -157,11 +155,9 @@
       if (textBox === null || key === null || key === shownKey) return
       const e = pages.editing(doc.id)
       if (e === undefined) return
-      const [text, names] = readable(e.text)
-      named = names
       shownKey = key
-      written = { text, caret: written.caret }
-      textBox.set(text)
+      picker = null
+      textBox.set(e.text)
     })
   })
 
@@ -171,15 +167,19 @@
     untrack(() => textBox?.setEditable(on))
   })
 
-  /** The person typed: the text, as stored, goes to the page's editing; `@` offers mentions. */
-  function typedText(text: string, caret: number | null) {
-    written = { text, caret }
-    pages.type(doc.id, storable(text, named))
+  // Its mentions show people and pages as this person sees them now.
+  $effect(() => {
+    const now = reader
+    untrack(() => textBox?.setReader(now))
+  })
+
+  /** The person changed the text: it goes to the page's editing, as stored; `@` offers mentions. */
+  function typedText(text: string) {
+    pages.type(doc.id, text)
     suggest()
   }
 
-  function caretMoved(text: string, caret: number | null) {
-    written = { text, caret }
+  function caretMoved() {
     if (picker !== null) suggest()
   }
 
@@ -190,11 +190,17 @@
   const listId = `${id}-mentions`
 
   function suggest() {
-    const { text, caret } = written
-    // Text chosen isn't a place to write a mention.
-    picker = caret === null ? null : pickerFor(snap, pagePeople(snap, doc), doc.project_id, text, caret)
+    const typing = textBox?.typing() ?? null
+    picker =
+      typing === null
+        ? null
+        : pickerFor(snap, pagePeople(snap, doc), doc.project_id, typing.text, typing.text.length)
     const at = picker === null ? null : (textBox?.caretBox() ?? null)
-    pickerAt = at === null || frame === null ? null : placeBy(at, frame.getBoundingClientRect(), 380)
+    // Under the caret's line, or above it when it is low in what is in sight.
+    pickerAt =
+      at === null || frame === null || scroller === null
+        ? null
+        : placeBy(at, frame.getBoundingClientRect(), 380, 8, scroller.getBoundingClientRect())
   }
 
   /** The keys the list uses while it shows: up and down choose, Return and Tab pick, Escape closes
@@ -208,18 +214,16 @@
     return true
   }
 
-  /** Writes suggestion `index` over the `@` and what was typed after it: a person or a page by name,
-   * a work item by its id. */
+  /** Writes suggestion `index` over the `@` and what was typed after it: a person or a page as a
+   * mention, a work item by its id. */
   function choose(index: number) {
-    const { text, caret } = written
-    if (picker === null || textBox === null || caret === null) return
-    const at = picker.at
-    const done = pick(snap, picker, index, text, caret, named)
+    const typing = textBox?.typing() ?? null
+    if (picker === null || textBox === null || typing === null) return
+    const what = picked(snap, picker, index)
+    const from = typing.start + picker.at
     picker = null
-    if (done === null) return
-    // Before the text changes, so the change is stored with it.
-    named = done.named
-    textBox.write(at, caret, done.text.slice(at, done.caret))
+    if (what === null) return
+    textBox.mention(from, what)
     textBox.focus()
   }
 
@@ -308,10 +312,11 @@
   // Rendered by markdown-it with HTML off (only its own markup and escaped text), a block at a time:
   // what is typed changes one block, and only that block is made and drawn again. The blocks come in
   // runs that the browser skips while they are out of sight, so a key lays out and paints only the
-  // run it changed and those in sight, not the whole text.
+  // run it changed and those in sight, not the whole text. Not while the editor shows the page.
   const renderer = new BlockRenderer()
   const chunker = new Chunker()
-  const runs = $derived(text.trim() === '' ? null : chunker.chunk(renderer.render(text, reader)))
+  const editorShown = $derived(inEditor && editorCode.get() !== null)
+  const runs = $derived(editorShown || text.trim() === '' ? null : chunker.chunk(renderer.render(text, reader)))
 
   // --- Where the page is mentioned, among the places this person can see: messages, read from the
   // server (again whenever messages change), then pages and work items. ---
@@ -333,8 +338,8 @@
 <svelte:window onbeforeunload={closing} onpagehide={() => inEditor && saveTitle()} />
 
 <!-- The prototype's page: where it is and its title (a field while editing), how its text stands,
-     Edit and View; who is editing it or why it can only be read; the editor beside the text
-     formatted, with where it is mentioned below. -->
+     Edit and View; who is editing it or why it can only be read; its text, formatted and edited in
+     place (W7, as in Notion), with where it is mentioned below. -->
 <div class="head">
   <Icon name="doc" />
   <!-- Each name keeps its own direction; the marks between them point to the title. -->
@@ -427,67 +432,69 @@
   <div class="lease"><Icon name="eye" /> {note.text}</div>
 {/if}
 <div class="body">
-  <div class={['docs', !inEditor && 'view']}>
-    {#if inEditor}
-      <div class="ed" bind:this={frame}>
-        {#if editorCode.get() === null}<p class="note wait">Loading the editor…</p>{/if}
-        <div class="cm" bind:this={host}></div>
-        {#if picker !== null}
-          <Suggestions {snap} {picker} id={listId} at={pickerAt} onpick={choose} />
-        {/if}
-      </div>
-    {/if}
-    <div class="pv">
-      <div class="column">
-        {#if runs === null}
-          {#if !inEditor}<p class="note">This page is empty.</p>{/if}
-        {:else}
-          <div class="md">
-            {#each runs as run (run.key)}
-              <div class="chunk">{#each run.blocks as block (block.key)}{@html block.html}{/each}</div>
-            {/each}
-          </div>
-        {/if}
-        {#if mentions.length > 0}
-          <h3 id="{id}-mentioned">Mentioned in <span class="cnt">{mentions.length}</span></h3>
-          <ul class="plain" aria-labelledby="{id}-mentioned">
-            {#each mentions as m (m.kind === 'message' ? m.message.id : m.kind === 'page' ? m.page.id : m.task.id)}
-              <li>
-                {#if m.kind === 'message'}
-                  {@const author = Object.hasOwn(snap.people, m.message.author_id)
-                    ? snap.people[m.message.author_id]
-                    : undefined}
-                  <a class="li" href={href({ kind: 'channel', id: m.channel.id })}>
-                    <Icon name="msg" />
-                    <span class="t line" dir="auto">{channelPlace(snap, m.channel)}</span>
-                    <span class="cnt"
-                      ><bdi>{author?.name ?? 'Someone'}</bdi> ·
-                      <time datetime={m.message.created_at} title={fullTime(m.message.created_at)}
-                        >{ago(m.message.created_at, now)}</time
-                      ></span
-                    >
-                  </a>
-                {:else if m.kind === 'page'}
-                  <a class="li" href={href({ kind: 'doc', id: m.page.id })}>
-                    <Icon name="doc" />
-                    <span class="t line" dir="auto">{m.page.title}</span>
-                  </a>
-                {:else}
-                  {@const ref = taskRef(snap, m.task)}
-                  <a class="li" href={itemHref(ref)}>
-                    <Icon name="task" />
-                    <span class="t line" dir="auto">{ref} {m.task.title}</span>
-                  </a>
-                {/if}
-              </li>
-            {/each}
-          </ul>
-          <p class="note">Only places you can see are listed.</p>
-        {/if}
-      </div>
+  <div class="pv" bind:this={scroller}>
+    <div class="column">
+      {#if inEditor}
+        <!-- The editor, which looks as the formatted text does: that shows until its code is here. -->
+        <div class="ed" bind:this={frame}>
+          {#if runs !== null}{@render formatted(runs)}{/if}
+          <div bind:this={host}></div>
+          {#if picker !== null}
+            <Suggestions {snap} {picker} id={listId} at={pickerAt} onpick={choose} />
+          {/if}
+        </div>
+      {:else if runs === null}
+        <p class="note">This page is empty.</p>
+      {:else}
+        {@render formatted(runs)}
+      {/if}
+      {#if mentions.length > 0}
+        <h3 id="{id}-mentioned">Mentioned in <span class="cnt">{mentions.length}</span></h3>
+        <ul class="plain" aria-labelledby="{id}-mentioned">
+          {#each mentions as m (m.kind === 'message' ? m.message.id : m.kind === 'page' ? m.page.id : m.task.id)}
+            <li>
+              {#if m.kind === 'message'}
+                {@const author = Object.hasOwn(snap.people, m.message.author_id)
+                  ? snap.people[m.message.author_id]
+                  : undefined}
+                <a class="li" href={href({ kind: 'channel', id: m.channel.id })}>
+                  <Icon name="msg" />
+                  <span class="t line" dir="auto">{channelPlace(snap, m.channel)}</span>
+                  <span class="cnt"
+                    ><bdi>{author?.name ?? 'Someone'}</bdi> ·
+                    <time datetime={m.message.created_at} title={fullTime(m.message.created_at)}
+                      >{ago(m.message.created_at, now)}</time
+                    ></span
+                  >
+                </a>
+              {:else if m.kind === 'page'}
+                <a class="li" href={href({ kind: 'doc', id: m.page.id })}>
+                  <Icon name="doc" />
+                  <span class="t line" dir="auto">{m.page.title}</span>
+                </a>
+              {:else}
+                {@const ref = taskRef(snap, m.task)}
+                <a class="li" href={itemHref(ref)}>
+                  <Icon name="task" />
+                  <span class="t line" dir="auto">{ref} {m.task.title}</span>
+                </a>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+        <p class="note">Only places you can see are listed.</p>
+      {/if}
     </div>
   </div>
 </div>
+
+{#snippet formatted(chunks: readonly Chunk[])}
+  <div class="md">
+    {#each chunks as run (run.key)}
+      <div class="chunk">{#each run.blocks as block (block.key)}{@html block.html}{/each}</div>
+    {/each}
+  </div>
+{/snippet}
 
 <style>
   .place {
@@ -514,39 +521,22 @@
   .save {
     font-size: 12px;
   }
+  /* The prototype's page: the text in one column that scrolls, kept to a line length that reads;
+     edited in place, it looks the same. */
   .body {
     overflow: hidden;
   }
-  /* The prototype's page: the editor and the text side by side while editing, the text alone
-     while reading. The text scrolls in its whole column, and keeps to a line length that reads. */
-  .docs {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    height: 100%;
-  }
-  .docs.view {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .ed {
-    position: relative;
-    min-height: 0;
-    border-inline-end: 1px solid var(--line);
-    background: var(--panel);
-  }
-  .cm {
-    height: 100%;
-  }
-  .wait {
-    position: absolute;
-    inset: 20px 24px auto;
-    margin: 0;
-  }
   .pv {
+    height: 100%;
     overflow: auto;
   }
   .column {
     padding: 20px 28px;
     max-width: 780px;
+  }
+  /* What `@` offers is placed in the editor's box. */
+  .ed {
+    position: relative;
   }
   h3 {
     margin: 18px 0 6px;
@@ -556,19 +546,5 @@
   .lease.mine {
     background: light-dark(#ebfbee, #1d3323);
     color: light-dark(#2b8a3e, #8ce99a);
-  }
-  /* A narrow window: the editor above the text. */
-  @media (max-width: 760px) {
-    .docs {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: 45vh minmax(0, 1fr);
-    }
-    .docs.view {
-      grid-template-rows: minmax(0, 1fr);
-    }
-    .ed {
-      border-inline-end: 0;
-      border-bottom: 1px solid var(--line);
-    }
   }
 </style>

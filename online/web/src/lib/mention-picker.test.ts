@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { moved, pick, pickerFor, pickerKey, placeBy, type Picker } from './mention-picker'
+import { moved, pick, picked, pickerFor, pickerKey, placeBy, type Picker } from './mention-picker'
 import { mentionPeople } from './state/chat'
 import { docMention, namedPage, namedPerson, personMention, storable } from './state/chat-rules'
 import { GENERAL, MEMBER, OWNER, PLAN, SECRET, VIEWER, WEB, chatWorld, docsWorld, uid } from './state/fixtures'
@@ -94,5 +94,45 @@ describe('what @ offers while someone writes', () => {
     expect(placeBy(caret(650, 100), box, 380).x, 'never past the right edge').toBe(212)
     expect(placeBy(caret(90, 100), box, 380).x, 'never past the left edge').toBe(8)
     expect(placeBy(caret(300, 100), { ...box, width: 300 }, 380).x, 'a box narrower than the list').toBe(8)
+  })
+
+  it('goes by what is in sight of a box that scrolls: a long page’s', () => {
+    // The page is 5,000 px tall, scrolled so that 1,000 px to 1,500 px of it are in sight.
+    const box = { left: 100, top: -950, width: 600, height: 5000 }
+    const sight = { top: 50, height: 500 }
+    const caret = (top: number) => ({ left: 300, top, bottom: top + 20 })
+    expect(placeBy(caret(100), box, 380, 8, sight)).toEqual({ x: 200, y: 1074, up: false })
+    expect(placeBy(caret(400), box, 380, 8, sight), 'low in sight: above the line').toEqual({
+      x: 200,
+      y: 1346,
+      up: true,
+    })
+    expect(placeBy(caret(400), box, 380).up, 'by the whole page, the same caret is high up').toBe(false)
+  })
+
+  it('writes a pick in a page’s editor: a person or a page as a mention, a work item as its id', () => {
+    const text = 'Ask @ve'
+    const picker = pickerFor(snap, pool, null, text, text.length)!
+    expect(picked(snap, picker, 0)).toEqual({ kind: 'user', id: uid(VIEWER), label: 'Vera Viewer' })
+    expect(picked(snap, pickerFor(snap, pool, null, '@web-3', 6)!, 0)).toEqual({ text: '@WEB-3' })
+    const pages = docsWorld(OWNER)
+    expect(picked(pages, pickerFor(pages, [], uid(WEB), '@laun', 5)!, 0)).toEqual({
+      kind: 'doc',
+      id: uid(PLAN),
+      label: 'Launch plan',
+    })
+    // A name in brackets can't hold brackets: they're left out.
+    const bracketed = {
+      ...pages,
+      docs: { ...pages.docs, [uid(PLAN)]: { ...pages.docs[uid(PLAN)]!, title: 'Launch [v2] plan' } },
+    }
+    expect(picked(bracketed, pickerFor(bracketed, [], uid(WEB), '@laun', 5)!, 0)).toMatchObject({
+      label: 'Launch v2 plan',
+    })
+    // What it names is gone, or there's no such choice.
+    const gone = { ...snap, people: { ...snap.people } }
+    delete gone.people[uid(VIEWER)]
+    expect(picked(gone, picker, 0)).toBeNull()
+    expect(picked(snap, picker, 5)).toBeNull()
   })
 })

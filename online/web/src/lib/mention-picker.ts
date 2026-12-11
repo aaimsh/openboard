@@ -39,17 +39,19 @@ export interface At {
 }
 
 /** The place for the list by a caret drawn at `caret`, in a box drawn at `box` (both as the page
- * measures them): under the caret's line in the box's upper part, else above it, as far left as the
- * caret but inside the box, `margin` from its edges. */
+ * measures them): under the caret's line in the upper part of what is in sight of the box (`sight`,
+ * where it scrolls; the box itself if all of it is), else above it, as far left as the caret but
+ * inside the box, `margin` from its edges. */
 export function placeBy(
   caret: { left: number; top: number; bottom: number },
   box: { left: number; top: number; width: number; height: number },
   width: number,
   margin = 8,
+  sight: { top: number; height: number } = box,
 ): At {
   const room = Math.max(0, box.width - width - margin)
   const x = Math.min(Math.max(caret.left - box.left, margin), Math.max(room, margin))
-  const up = caret.bottom - box.top > box.height * 0.6
+  const up = caret.bottom - sight.top > sight.height * 0.6
   return { x: Math.round(x), y: Math.round((up ? caret.top : caret.bottom) - box.top + (up ? -4 : 4)), up }
 }
 
@@ -81,6 +83,22 @@ export function pickerKey(e: Press): 'down' | 'up' | 'pick' | 'close' | null {
     default:
       return null
   }
+}
+
+/** What picking a suggestion writes in a page's editor: a person or a page as a mention, by the
+ * name it has now; a work item by its id (`@WEB-12`), as text. */
+export type Picked = { kind: 'user' | 'doc'; id: string; label: string } | { text: string }
+
+/** What picking suggestion `index` writes in a page's editor, as the composer would write it; null
+ * if what it names is gone. */
+export function picked(snap: Snapshot, picker: Picker, index: number): Picked | null {
+  const item = picker.items[index]
+  const written = item === undefined ? null : insertion(snap, item)
+  if (item === undefined || written === null) return null
+  const [shown, name] = written
+  if (name === null || item.kind === 'task') return { text: shown }
+  // Shown as `@Name`, without the brackets a name can't hold.
+  return { kind: item.kind === 'person' ? 'user' : 'doc', id: item.id, label: shown.slice(1) }
 }
 
 /** Picking suggestion `index`: the text with it written over the `@` and what was typed after it,

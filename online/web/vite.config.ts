@@ -18,11 +18,6 @@ export default defineConfig({
   build: {
     // Fonts stay files: the Content-Security-Policy refuses fonts written into the page (data: URLs).
     assetsInlineLimit: (file) => (/\.woff2?$/.test(file) ? false : undefined),
-    // Lezer (CodeMirror's parser) changes nothing outside itself when it loads, but its package
-    // doesn't say so: without this, the page editor would carry it whole, using none of it.
-    rolldownOptions: {
-      treeshake: { moduleSideEffects: [{ test: /[\\/]node_modules[\\/]@lezer[\\/]/, sideEffects: false }] },
-    },
   },
   server: { proxy: { '/api': { target: server, ws: true } } },
   test: { include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'], environment: 'node' },
