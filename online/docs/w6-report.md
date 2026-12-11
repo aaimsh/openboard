@@ -16,15 +16,16 @@ there, and typing on it now misses no frame (6.1). The first load is 92.6 KB of 
 styles and 18.7 KB of fonts, compressed (limits 100, 25 and 50).
 
 Tests: 612 unit tests pass, and all 162 browser tests (with the setup that makes their workspace),
-in 8.9 minutes: half the time of earlier runs, since the browser tests now close what each of them
-opened. `svelte-check`, both `tsc` checks and the size budget are clean. Of 140 faults planted on
-purpose, the tests caught 137; 2 change nothing that can show, and the third now has a unit test
-that catches it (see "How it was checked"). Firefox, WebKit (Safari's engine), a Mac, installing on
-real systems and CI have not run (see "Not verified").
+in 7.9 minutes: less than half the time of earlier runs, since the browser tests now close what
+each of them opened. The server's 366 tests pass. `svelte-check`, both `tsc` checks, clippy and
+the size budget are clean. Of 157 faults planted on purpose, the tests caught 152; 4 change nothing
+that can show, and the fifth now has a unit test that catches it (see "How it was checked").
+Firefox, WebKit (Safari's engine), a Mac, installing on real systems and CI have not run (see "Not
+verified").
 
-One thing found at the end is not fixed yet: on a big workspace the server is slow to work out who
-each guest can see, which it does each time access changes (1.2 to 2.3 s on the tests' workspace).
-That is my next step, before the editor (see "Not verified, and known limits").
+One thing found at the end is fixed too: on a big workspace the server was slow to work out whom
+each guest can see, which it does each time access changes. On the tests' workspace that took 1.2
+to 2.3 s; it now takes about 40 ms (see "Found and fixed on the way").
 
 ## What was built
 
@@ -36,7 +37,8 @@ That is my next step, before the editor (see "Not verified, and known limits").
 | | The browser tests close the browser contexts each test opened (see "Found and fixed") | `ca4a19d` |
 | 6.4 | Installing the page as an app: a web app manifest (it opens at `/`, in a window of its own), the prototype's mark as its icons (rounded at 192 and 512 px, one edge to edge that systems cut to their shape, and the iPhone's), drawn by a script of ours; the title bar takes the page's background, light or dark as Settings' Theme says | `d3db727` |
 | 6.5 | `docs/try.md`'s What to try for the web app, by area, with its keys; the self-hosting guide for the finished web app, installing it as an app included; the Docker check and the release's image check look for the manifest and icons | `0210b2c` |
-| 6.6 | Arabic on the token screens; a table's words kept whole; the speed targets and the first load's budget; screenshots; this report | the commit with this report |
+| 6.6 | Arabic on the token screens; a table's words kept whole; the speed targets and the first load's budget; screenshots; this report | `52371ff` |
+| | The server works out whom each guest can see reading the guest's projects once (see "Found and fixed") | the commit with this line |
 
 ## Speed
 
@@ -102,16 +104,20 @@ names apart as before. The manifest's name and the icons have no Arabic.
   install check finds nothing missing (in a private window it says that is what it misses, so the
   check does run). Chromium also decodes each icon and it matches our drawing, pixel for pixel
   where opaque.
-- **The full run** of the browser tests, in 8.9 minutes: all 162 tests (with the setup) passed.
+- **The full run** of the browser tests: all 162 tests (with the setup) passed, in 8.9 minutes, and
+  again in 7.9 minutes on the server with the faster query below, with no slow statement in its
+  log (earlier runs logged 31 to 38).
 - **Planted faults.** For each step, a script changed the code in one place at a time and ran the
-  tests that should notice: 6.1 32, 6.2 37, 6.3 31, 6.4 34 and 6.6 6, so 140 in all, about 30 a
-  step where W5 had 518 (as the question in the thread proposes). The tests caught 137. Of the
-  rest:
+  tests that should notice: 6.1 32, 6.2 37, 6.3 31, 6.4 34, 6.6 6 and the server's query below
+  17, so 157 in all, about 30 a step where W5 had 518 (as the question in the thread proposes).
+  The tests caught 152. Of the rest:
   - 1 got a unit test that catches it (6.2): a token listed twice when reading the list crossed
     its making.
-  - 2 change nothing that can show: `pa < pb` for `pa <= pb` in the PNG writer's Paeth guess
+  - 4 change nothing that can show: `pa < pb` for `pa <= pb` in the PNG writer's Paeth guess
     (6.4) gives the same guess for every one of the 16.7 million byte triples, checked one by one;
-    and `dir="auto"` on an Arabic token's name (6.6, above).
+    `dir="auto"` on an Arabic token's name (6.6, above); and in the server's query, an archived
+    project counted as archived (archiving never hides anyone) and repeats kept by its first
+    `UNION ALL` (the second `UNION` removes them).
 
   Some were caught only after a test was made stronger: in 6.1, a run's side padding, once the ink
   comparison was made exact; in 6.4, two of the PNG filters swapped in both the writer and the
@@ -126,6 +132,21 @@ names apart as before. The manifest's name and the icons have no Arabic.
     the page squeezed its columns by breaking words anywhere, as the page's text does for a long
     link. A table's words now stay whole, a column is as wide as its longest word, and a table too
     wide scrolls in its box. The long page's test checks that no word of its table is cut.
+  - Whom each guest can see (seen in the server's log): the server works it out before and after
+    every change of access (a person's role, a project's people or visibility, a private channel's
+    members), inside the change's transaction, and when someone comes online, for each guest
+    connected. It read the guest's projects again for each person in the workspace, so it grew
+    with guests, people and projects together: on the tests' workspace at the end of a run (153
+    people, 27 guests, 156 projects) it took 1.2 to 2.3 s each time, and the log had shown it in
+    every full run since W5's. A new migration reads a guest's projects once: there it now takes 37
+    to 46 ms for all the guests, 3 to 4 ms for one guest (was 77 to 99), and a member's view, which
+    reads no projects, about 3 ms (was 2: the query takes a little longer to plan). Two server
+    tests check it: whom each person sees, against the Rust access rule on a varied workspace
+    (guests on open, private and archived projects, taken off every project, deactivated, in
+    channels, and in a second workspace), and the time on a big workspace (180 people, 30 guests,
+    150 projects: 4.0 s before, 58 to 82 ms now; the test allows 250, and 30 for one person's
+    view). Before the change, the new query gave the same answer as the old for every person in
+    every workspace of the databases earlier test runs left.
 - **By hand.** `try.sh` from an empty data folder as a user without privileges, then the guide's
   steps in Chromium itself (signed in as Maya, its install check finding nothing missing, a work
   item made with C, Account's API Tokens) and with `ob` (sign-in on a terminal, `whoami`,
@@ -179,13 +200,6 @@ followed. These differ from the prototype, or from M7:
 
 ## Not verified, and known limits
 
-- **Who each guest can see** is worked out again before and after every change of access (a
-  person's role, a project's people or visibility, a private channel's members), and when someone
-  comes online, for each guest connected. It checks the guest's projects again for each person in
-  the workspace, so it grows with guests, people and projects together: on the tests' workspace by
-  the end of a run (153 people, 27 guests, 156 projects) it took 1.2 to 2.3 s each time, inside
-  the change's transaction. The server's log has shown it in every full run since W5's; I looked
-  into it only now. Checking each guest's projects once is my next step.
 - **Firefox and WebKit** (Safari's engine) aren't available here. CI runs every browser test in
   them too, but GitHub Actions has been off since 2026-12-06.
 - **A Mac**: Safari, the keys with a Mac keyboard, and Add to Dock.

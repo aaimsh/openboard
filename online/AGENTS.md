@@ -383,7 +383,9 @@ and leaves it behind; `scripts/pg-dev.sh clean` drops them.
 - Migrations are only appended.
 - The server decides; every change writes its event in the same transaction.
 - Access is one rule: `ob_shared::access` and its SQL twin `ob_project_level`; a test checks they
-  agree on every combination. Hidden things answer 404.
+  agree on every combination. Hidden things answer 404. Whom a person sees (`ob_visible_people`)
+  is checked against the Rust rule on a varied workspace, and must stay quick on a big one: it is
+  worked out for every guest before and after each change of access.
 - Every action has a menu item, a shortcut and a command, all from its one entry in
   `web/src/lib/actions.ts`. One thing open over the page at a time.
 - The web app stays small and fast: at most 100 KB of scripts and 25 KB of styles, compressed,

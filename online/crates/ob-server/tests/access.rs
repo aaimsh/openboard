@@ -293,3 +293,349 @@ async fn guests_see_only_the_people_they_share_a_project_with() {
     assert!(!names.contains(&"Bob"), "{names:?}");
     let _ = (ann, bob, gus);
 }
+
+/// People, projects and channels written straight into the database, so a test can have many.
+struct Seed {
+    pool: sqlx::PgPool,
+    ws: Uuid,
+}
+
+impl Seed {
+    async fn new(pool: &sqlx::PgPool, slug: &str) -> Self {
+        let ws = Uuid::new_v4();
+        sqlx::query("INSERT INTO workspace (id, name, slug) VALUES ($1, $2, $2)")
+            .bind(ws)
+            .bind(slug)
+            .execute(pool)
+            .await
+            .unwrap();
+        Self { pool: pool.clone(), ws }
+    }
+
+    /// Someone new in this workspace, or `user` from another one.
+    async fn person(&self, user: Option<Uuid>, role: &str, deactivated: bool) -> Uuid {
+        let id = match user {
+            Some(id) => id,
+            None => {
+                let id = Uuid::new_v4();
+                sqlx::query(
+                    "INSERT INTO app_user (id, email, email_norm, name, password_hash) VALUES ($1, $2, $2, 'Someone', '-')",
+                )
+                .bind(id)
+                .bind(format!("{id}@example.com"))
+                .execute(&self.pool)
+                .await
+                .unwrap();
+                id
+            }
+        };
+        sqlx::query(
+            "INSERT INTO workspace_member (workspace_id, user_id, role, deactivated_at)
+             VALUES ($1, $2, $3, CASE WHEN $4 THEN now() END)",
+        )
+        .bind(self.ws)
+        .bind(id)
+        .bind(role)
+        .bind(deactivated)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        id
+    }
+
+    async fn project(&self, key: &str, visibility: &str, archived: bool) -> Uuid {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO project (id, workspace_id, key, name, visibility, position, archived_at)
+             VALUES ($1, $2, $3, $3, $4, $3, CASE WHEN $5 THEN now() END)",
+        )
+        .bind(id)
+        .bind(self.ws)
+        .bind(key)
+        .bind(visibility)
+        .bind(archived)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        id
+    }
+
+    async fn project_member(&self, project: Uuid, user: Uuid, role: &str) {
+        sqlx::query("INSERT INTO project_member (workspace_id, project_id, user_id, role) VALUES ($1, $2, $3, $4)")
+            .bind(self.ws)
+            .bind(project)
+            .bind(user)
+            .bind(role)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+    }
+
+    /// A private channel or a direct message, with these people in it.
+    async fn channel(&self, kind: &str, people: &[Uuid]) {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO channel (id, workspace_id, kind, name, dm_key)
+             VALUES ($1, $2, $3, CASE WHEN $3 = 'dm' THEN '' ELSE 'room ' || $1 END,
+                     CASE WHEN $3 = 'dm' THEN $1::text END)",
+        )
+        .bind(id)
+        .bind(self.ws)
+        .bind(kind)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        for person in people {
+            sqlx::query("INSERT INTO channel_member (workspace_id, channel_id, user_id) VALUES ($1, $2, $3)")
+                .bind(self.ws)
+                .bind(id)
+                .bind(person)
+                .execute(&self.pool)
+                .await
+                .unwrap();
+        }
+    }
+
+    /// Whom `viewer` sees, as `ob_visible_people` answers.
+    async fn people_seen(&self, viewer: Uuid) -> Vec<Uuid> {
+        sqlx::query_scalar("SELECT coalesce(array_agg(p ORDER BY p), '{}') FROM ob_visible_people($1, $2) p")
+            .bind(self.ws)
+            .bind(viewer)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    /// Whom `viewer` sees by the people rule, read from the rows with the Rust access rule:
+    /// everyone, for the owner, admins and members; for a guest, the owner, the admins, themselves,
+    /// the people who can see one of the guest's projects, and the people in the guest's private
+    /// channels and direct messages. Nobody, for someone deactivated or not in the workspace.
+    async fn people_by_the_rule(&self, viewer: Uuid) -> Vec<Uuid> {
+        use ob_shared::access::{Person, ProjectFacts};
+        use ob_shared::model::{ProjectRole, Visibility, WorkspaceRole};
+        use std::collections::HashMap;
+        let members: Vec<(Uuid, String, bool)> = sqlx::query_as(
+            "SELECT user_id, role, deactivated_at IS NOT NULL FROM workspace_member WHERE workspace_id = $1",
+        )
+        .bind(self.ws)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap();
+        let projects: Vec<(Uuid, String, bool)> =
+            sqlx::query_as("SELECT id, visibility, archived_at IS NOT NULL FROM project WHERE workspace_id = $1")
+                .bind(self.ws)
+                .fetch_all(&self.pool)
+                .await
+                .unwrap();
+        let roles: HashMap<(Uuid, Uuid), String> = sqlx::query_as::<_, (Uuid, Uuid, String)>(
+            "SELECT project_id, user_id, role FROM project_member WHERE workspace_id = $1",
+        )
+        .bind(self.ws)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(project, user, role)| ((project, user), role))
+        .collect();
+        let rooms: Vec<(Uuid, Uuid)> =
+            sqlx::query_as("SELECT channel_id, user_id FROM channel_member WHERE workspace_id = $1")
+                .bind(self.ws)
+                .fetch_all(&self.pool)
+                .await
+                .unwrap();
+        let Some(me) = members.iter().find(|m| m.0 == viewer) else { return vec![] };
+        if me.2 {
+            return vec![];
+        }
+        let level = |who: &(Uuid, String, bool), project: &(Uuid, String, bool), archived: bool| {
+            project_level(
+                Person {
+                    role: WorkspaceRole::parse(&who.1).unwrap(),
+                    deactivated: false,
+                    project_role: roles.get(&(project.0, who.0)).map(|r| ProjectRole::parse(r).unwrap()),
+                },
+                ProjectFacts { visibility: Visibility::parse(&project.1).unwrap(), archived },
+            )
+        };
+        let mut seen: Vec<Uuid> = members
+            .iter()
+            .filter(|other| {
+                me.1 != "guest"
+                    || other.1 == "owner"
+                    || other.1 == "admin"
+                    || other.0 == viewer
+                    || projects
+                        .iter()
+                        .any(|p| level(me, p, p.2) != Level::None && level(other, p, false) != Level::None)
+                    || rooms.iter().any(|(room, user)| {
+                        *user == viewer && rooms.iter().any(|(theirs, them)| theirs == room && *them == other.0)
+                    })
+            })
+            .map(|m| m.0)
+            .collect();
+        seen.sort();
+        seen
+    }
+}
+
+#[tokio::test]
+async fn whom_each_person_sees_follows_the_people_rule() {
+    let pool = test_database().await;
+    let w = Seed::new(&pool, "team").await;
+    let owner = w.person(None, "owner", false).await;
+    let admin = w.person(None, "admin", false).await;
+    let gone_admin = w.person(None, "admin", true).await;
+    let ann = w.person(None, "member", false).await;
+    let bob = w.person(None, "member", false).await;
+    let cy = w.person(None, "member", false).await;
+    let dee = w.person(None, "member", false).await;
+    let gone = w.person(None, "member", true).await;
+    let gus = w.person(None, "guest", false).await;
+    let gail = w.person(None, "guest", false).await;
+    let gil = w.person(None, "guest", false).await;
+    let gwen = w.person(None, "guest", false).await;
+    let gone_guest = w.person(None, "guest", true).await;
+    // A guest taken off every project, in no channel.
+    let gia = w.person(None, "guest", false).await;
+    let open = w.project("OPEN", "open", false).await;
+    let secret = w.project("SEC", "private", false).await;
+    let old = w.project("OLD", "private", true).await;
+    let old_open = w.project("OLDO", "open", true).await;
+    let empty = w.project("NONE", "private", false).await;
+    w.project_member(open, gus, "viewer").await;
+    w.project_member(secret, gail, "editor").await;
+    w.project_member(secret, ann, "editor").await;
+    w.project_member(secret, bob, "viewer").await;
+    w.project_member(old, gil, "viewer").await;
+    w.project_member(old, cy, "manager").await;
+    w.project_member(old, gone, "editor").await;
+    w.project_member(old_open, gwen, "viewer").await;
+    w.project_member(empty, admin, "manager").await;
+    w.project_member(open, gone_guest, "viewer").await;
+    w.channel("private", &[gil, dee]).await;
+    w.channel("dm", &[gwen, gone]).await;
+    w.channel("private", &[ann, bob]).await;
+    w.channel("private", &[gone_guest, bob]).await;
+    // Someone else's workspace, with some of the same people in it.
+    let other = Seed::new(&pool, "elsewhere").await;
+    let stranger = other.person(None, "owner", false).await;
+    other.person(Some(gus), "member", false).await;
+    let away = other.project("AWAY", "private", false).await;
+    other.project_member(away, gus, "viewer").await;
+    other.person(Some(dee), "guest", false).await;
+    other.project_member(away, dee, "viewer").await;
+
+    let everyone = [owner, admin, gone_admin, ann, bob, cy, dee, gone, gus, gail, gil, gwen, gone_guest, gia, stranger];
+    for viewer in everyone {
+        assert_eq!(w.people_seen(viewer).await, w.people_by_the_rule(viewer).await, "{viewer}");
+        assert_eq!(other.people_seen(viewer).await, other.people_by_the_rule(viewer).await, "{viewer} elsewhere");
+    }
+    // What the rule says, by name, for the guests.
+    let names = |ids: Vec<Uuid>| -> Vec<&str> {
+        let all = [
+            (owner, "owner"),
+            (admin, "admin"),
+            (gone_admin, "gone admin"),
+            (ann, "ann"),
+            (bob, "bob"),
+            (cy, "cy"),
+            (dee, "dee"),
+            (gone, "gone"),
+            (gus, "gus"),
+            (gail, "gail"),
+            (gil, "gil"),
+            (gwen, "gwen"),
+            (gone_guest, "gone guest"),
+            (gia, "gia"),
+        ];
+        let mut named: Vec<&str> = ids.iter().map(|id| all.iter().find(|(a, _)| a == id).unwrap().1).collect();
+        named.sort();
+        named
+    };
+    let staff = ["admin", "gone admin", "owner"];
+    let with = |more: &[&'static str]| -> Vec<&'static str> {
+        let mut all: Vec<&str> = staff.iter().chain(more).copied().collect();
+        all.sort();
+        all
+    };
+    // An open project: its members see it, and so does a viewer on it, deactivated or not.
+    assert_eq!(names(w.people_seen(gus).await), with(&["ann", "bob", "cy", "dee", "gone", "gone guest", "gus"]));
+    assert_eq!(names(w.people_seen(gail).await), with(&["ann", "bob", "gail"]));
+    // An archived project still shows who is in it; a private channel shows who is in it.
+    assert_eq!(names(w.people_seen(gil).await), with(&["cy", "dee", "gil", "gone"]));
+    assert_eq!(names(w.people_seen(gwen).await), with(&["ann", "bob", "cy", "dee", "gone", "gwen"]));
+    assert_eq!(names(w.people_seen(gia).await), with(&["gia"]));
+    assert!(w.people_seen(gone_guest).await.is_empty());
+    assert_eq!(w.people_seen(ann).await.len(), 14);
+}
+
+/// Whom each guest sees is worked out before and after every change of access, inside its
+/// transaction, so it has to stay quick on a big workspace: here 180 people, 30 of them guests,
+/// and 150 projects. Checking a guest's projects again for each person took about 2 s here.
+#[tokio::test]
+async fn whom_each_guest_sees_is_quick_to_work_out_on_a_big_workspace() {
+    use std::time::{Duration, Instant};
+    let pool = test_database().await;
+    let w = Seed::new(&pool, "big").await;
+    w.person(None, "owner", false).await;
+    for _ in 0..2 {
+        w.person(None, "admin", false).await;
+    }
+    let mut members = Vec::new();
+    for _ in 0..147 {
+        members.push(w.person(None, "member", false).await);
+    }
+    let mut guests = Vec::new();
+    for _ in 0..30 {
+        guests.push(w.person(None, "guest", false).await);
+    }
+    let mut private = Vec::new();
+    for i in 0..150 {
+        let visibility = if i % 3 == 0 { "private" } else { "open" };
+        let project = w.project(&format!("P{i}"), visibility, i % 10 == 9).await;
+        if visibility == "private" {
+            for k in 0..3 {
+                w.project_member(project, members[(i * 7 + k) % members.len()], "editor").await;
+            }
+            private.push(project);
+        }
+    }
+    for (g, guest) in guests.iter().enumerate() {
+        w.project_member(private[(2 * g) % private.len()], *guest, "viewer").await;
+        w.project_member(private[(2 * g + 1) % private.len()], *guest, "editor").await;
+        if g < 20 {
+            w.channel("private", &[*guest, members[g], members[g + 1]]).await;
+        } else {
+            w.channel("dm", &[*guest, members[g]]).await;
+        }
+    }
+
+    let mut conn = pool.acquire().await.unwrap();
+    let views = ob_server::access::people_views(&mut conn, w.ws, &[]).await.unwrap();
+    assert_eq!(views.len(), guests.len());
+    let mut fastest = Duration::MAX;
+    for _ in 0..3 {
+        let started = Instant::now();
+        ob_server::access::people_views(&mut conn, w.ws, &[]).await.unwrap();
+        fastest = fastest.min(started.elapsed());
+    }
+    assert!(fastest < Duration::from_millis(250), "whom each guest sees took {fastest:?}");
+    // One person's view, as taken for each person connected when someone comes online: a guest's,
+    // and a member's, which reads no projects at all.
+    for (viewer, seen) in [(guests[0], members[0]), (members[0], guests[0])] {
+        let mut fastest = Duration::MAX;
+        for _ in 0..3 {
+            let started = Instant::now();
+            let sees: bool = sqlx::query_scalar("SELECT $3 IN (SELECT ob_visible_people($1, $2))")
+                .bind(w.ws)
+                .bind(viewer)
+                .bind(seen)
+                .fetch_one(&mut *conn)
+                .await
+                .unwrap();
+            assert!(sees);
+            fastest = fastest.min(started.elapsed());
+        }
+        assert!(fastest < Duration::from_millis(30), "one view took {fastest:?}");
+    }
+}
