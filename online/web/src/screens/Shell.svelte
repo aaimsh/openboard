@@ -1,22 +1,27 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
+  import { MediaQuery } from 'svelte/reactivity'
   import { ACTIONS, action, readiness, type ActionContext, type ActionHost, type ActionId } from '../lib/actions'
   import { api, ApiError } from '../lib/api'
   import { chatDialogStays, dmOpening, followDm, type OpeningDm } from '../lib/channel-forms'
   import { filters } from '../lib/filters.svelte'
+  import { grain } from '../lib/grain.svelte'
   import { newId } from '../lib/id'
   import { IS_MAC, matches, parseShortcut, Shortcuts, writing } from '../lib/keys'
   import { Lazy } from '../lib/lazy.svelte'
+  import { pageTint, tintOf } from '../lib/look'
   import type { Me, WorkspaceRef } from '../lib/me'
   import type { Overlay, PageConflict as Crossed } from '../lib/overlay'
   import { leaseEndedText, pageDialogStays } from '../lib/page'
   import { isStaff } from '../lib/people'
   import { prefs } from '../lib/prefs.svelte'
+  import { projectDialogStays } from '../lib/project-settings'
   import { workspacePath } from '../lib/route'
   import { closeItem, go } from '../lib/router.svelte'
   import { Session } from '../lib/session'
   import type { PaletteItem } from '../lib/palette'
   import { keptByDialog } from '../lib/shell'
+  import { isDark } from '../lib/settings'
   import { setShellContext, type ChatContext, type PagesContext } from '../lib/shell-context'
   import type { Call } from '../lib/state/calls'
   import { channelById, channelTitle } from '../lib/state/chat'
@@ -25,9 +30,21 @@
   import { taskRef } from '../lib/state/query'
   import { REFUSALS, Store, type Conn } from '../lib/state/store'
   import { localDate } from '../lib/state/time'
+  import { themePreview } from '../lib/theme-preview.svelte'
   import { toasts } from '../lib/toasts'
   import type { Snapshot } from '../lib/types/Snapshot'
-  import { findProject, findTask, itemHref, itemOf, launchPlace, pathOf, staffOnly, viewOf } from '../lib/view'
+  import {
+    findProject,
+    findTask,
+    FormerKeys,
+    itemHref,
+    itemOf,
+    launchPlace,
+    pathOf,
+    rekeyed,
+    staffOnly,
+    viewOf,
+  } from '../lib/view'
   import Banner from '../parts/Banner.svelte'
   import OverlayFrame from '../parts/Overlay.svelte'
   import Sidebar from '../parts/Sidebar.svelte'
@@ -79,22 +96,50 @@
   let ending = false
   // Home's greeting and what is overdue follow the clock.
   let now = $state(new Date())
+  // A project's key can change while the page is open (Project Settings, here or in someone else's
+  // page): what the address names by a key it had is still found, until the address says the key
+  // it has now.
+  const formerKeys = new FormerKeys()
 
   const view = $derived(viewOf(path))
-  const project = $derived(snap !== null && view.kind === 'project' ? findProject(snap, view.key) : undefined)
+  const project = $derived(
+    snap !== null && view.kind === 'project'
+      ? (findProject(snap, view.key) ?? formerKeys.project(snap, view.key))
+      : undefined,
+  )
   const channel = $derived(snap !== null && view.kind === 'channel' ? channelById(snap, view.id) : undefined)
   const page = $derived(snap !== null && view.kind === 'doc' ? visibleDoc(snap, view.id) : undefined)
   const today = $derived(localDate(now))
   const slug = $derived(workspace.slug)
   const live = $derived(conn === 'live')
   const item = $derived(itemOf(search))
-  const task = $derived(snap !== null && item !== null ? findTask(snap, item) : undefined)
+  const task = $derived(
+    snap !== null && item !== null ? (findTask(snap, item) ?? formerKeys.task(snap, item)) : undefined,
+  )
   /** The address names a work item that isn't there, or that this person can't see. */
   const lost = $derived(snap !== null && item !== null && task === undefined)
   /** The owner's and admins' screens are Not found for everyone else (and stop showing for someone
    * who stops being one). */
   const hidden = $derived(snap !== null && staffOnly(view) && !isStaff(snap))
   const pageId = $derived(page?.id ?? null)
+  // The project whose theme the page shows (Settings' "Project themes"): the one on screen, on its
+  // tabs or one of its pages; while the theme editor is open, its draft.
+  const tinting = $derived.by(() => {
+    if (lost || hidden) return undefined
+    if (project !== undefined) return project
+    const id = page?.project_id ?? null
+    return snap !== null && id !== null && Object.hasOwn(snap.projects, id) ? snap.projects[id] : undefined
+  })
+  const systemDark = new MediaQuery('(prefers-color-scheme: dark)')
+  const appDark = $derived(isDark(prefs.now.appearance, systemDark.current))
+  const tint = $derived(
+    pageTint(
+      tinting === undefined ? null : tintOf(tinting, themePreview.themeOf(tinting)),
+      prefs.now.project_themes,
+      appDark,
+    ),
+  )
+  const washGrain = $derived(tint.wash !== null && tint.wash.grain > 0 ? grain.url(appDark) : null)
   /** The page on screen that the person picked View on: they read it until they pick Edit, or it
    * goes from the screen. */
   let readingPage = $state<string | null>(null)
@@ -368,11 +413,21 @@
   // So are chat's dialogs, and a page's.
   const chatDialogs = new Lazy(() => import('./overlays/chat-dialogs'))
   const pageDialogs = new Lazy(() => import('./overlays/page-dialogs'))
+  // And a project's settings, and its theme editor.
+  const projectDialogs = new Lazy(() => import('./overlays/project-dialogs'))
+  const themeEditor = new Lazy(() => import('./overlays/ThemeEditor.svelte').then((m) => m.default))
 
   // The table of actions (lib/actions.ts) gives the menus, the shortcuts and Cmd-K; this runs them.
   const host: ActionHost = {
     go: (address) => go(address),
     open: (next) => open(next),
+    // Once the new address shows, so that going there doesn't close it.
+    openAt: (address, next) => {
+      go(address)
+      void tick().then(() => {
+        if (!ending) open(next)
+      })
+    },
     change,
     search: () => open({ kind: 'palette' }),
     signOut: () => void signOut(),
@@ -439,20 +494,34 @@
     if (id !== null && id !== 'pending' && act(id)) e.preventDefault()
   }
 
-  // Another address closes what was open over the screen, and so does its project going.
+  // Another address closes what was open over the screen, and so does its project going. A key that
+  // changed doesn't: the screen is the same.
   const where = $derived(`${path.join('/')}${search}`)
+  let rekeying = false
   $effect(() => {
     void where
-    untrack(close)
+    if (rekeying) rekeying = false
+    else untrack(close)
+  })
+  $effect(() => {
+    if (snap === null) return
+    const moved = rekeyed(snap, view, item, formerKeys)
+    if (moved === null) return
+    const at = moved.view.kind === 'not-found' ? location.pathname : workspacePath(slug, ...pathOf(moved.view))
+    rekeying = true
+    untrack(() => go(`${at}${moved.item === null ? '' : itemHref(moved.item)}`, { replace: true }))
   })
   $effect(() => {
     if (overlay?.kind === 'new-task' && snap !== null && !(overlay.project in snap.projects)) untrack(close)
   })
   // A chat dialog goes with what it is about: the channel, or the right to make or edit one. A
-  // page's goes with the page, or the right to move it.
+  // page's goes with the page, or the right to move it; a project's with the project, or the right
+  // to manage it.
   $effect(() => {
     if (overlay === null || snap === null) return
-    if (!chatDialogStays(snap, overlay) || !pageDialogStays(snap, overlay)) untrack(close)
+    if (!chatDialogStays(snap, overlay) || !pageDialogStays(snap, overlay) || !projectDialogStays(snap, overlay)) {
+      untrack(close)
+    }
   })
   // Nothing to delete any more: someone else did.
   $effect(() => {
@@ -500,6 +569,7 @@
     // Only the workspace starts a session again: what the store says while it starts must not.
     return untrack(() => {
       const stopListening = store.listen(() => {
+        if (store.shown !== null) formerKeys.see(store.shown)
         snap = store.shown
         revision = store.revision
         conn = store.conn
@@ -690,12 +760,19 @@
   {now}
   inert={covered}
   {context}
+  tint={tint.side}
   onaction={act}
   onNewProject={() => open({ kind: 'new-project' })}
   onNewPage={() => newPage(null)}
   onSignOut={signOut}
 />
-<main class="main" inert={covered}>
+<main
+  class="main"
+  inert={covered}
+  style:--wash={tint.wash?.background}
+  style:--grain={washGrain === null ? undefined : `url(${washGrain})`}
+  style:--grain-o={tint.wash?.grain}
+>
   <Banner {conn} loaded={snap !== null} {retryAt} />
   {#if snap === null}
     <div class="body"><div class="pad"><p class="note">Loading the workspace…</p></div></div>
@@ -802,6 +879,31 @@
     <dialogs.PageHistory {snap} doc={about} {live} {now} onclose={close} />
   {:else if about !== undefined}
     <dialogs.MovePage {snap} doc={about} {change} onclose={close} />
+  {/if}
+{:else if overlay?.kind === 'project-settings' || overlay?.kind === 'change-icon'}
+  {@const dialogs = projectDialogs.get()}
+  {@const about = snap.projects[overlay.project]}
+  {#if dialogs === null}
+    <OverlayFrame name="Loading" late onclose={close}><p class="note">Loading…</p></OverlayFrame>
+  {:else if about !== undefined && overlay.kind === 'project-settings'}
+    <dialogs.ProjectSettings
+      {snap}
+      project={about}
+      {change}
+      onclose={close}
+      ontheme={() => open({ kind: 'theme', project: about.id })}
+    />
+  {:else if about !== undefined}
+    <dialogs.ChangeIcon project={about} {change} onclose={close} />
+  {/if}
+{:else if overlay?.kind === 'theme'}
+  {@const Editor = themeEditor.get()}
+  {@const about = snap.projects[overlay.project]}
+  {#if Editor === null}
+    <OverlayFrame name="Loading" late onclose={close}><p class="note">Loading…</p></OverlayFrame>
+  {:else if about !== undefined}
+    <!-- Made again for another project, so it starts from that project's theme. -->
+    {#key about.id}<Editor project={about} {change} onclose={close} />{/key}
   {/if}
 {:else if task !== undefined && context !== null}
   {#key task.id}

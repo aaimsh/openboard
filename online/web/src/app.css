@@ -21,7 +21,13 @@ svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-widt
 a.it,a.li,a.card2{color:inherit;text-decoration:none}
 ul.plain,ol.plain{list-style:none;margin:0;padding:0}
 
-.side{width:248px;flex:none;background:var(--side);border-inline-end:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden}
+.side{width:248px;flex:none;background:var(--side);border-inline-end:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden;position:relative;z-index:1}
+/* A project's theme (lib/look.ts): its colors behind the sidebar and the page, and its grain, a
+   layer of its own under what is drawn there (a background layer has no opacity). The sidebar is a
+   layer of its own above the page (so the menus it opens are too), under what opens over both. */
+.side::before,.main::before,.main::after{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none}
+.side::before,.main::after{background:var(--grain,none) 0 0/128px 128px;opacity:var(--grain-o,0)}
+.main::before{background:var(--wash,none)}
 
 /* The workspace's name is the workspace menu's button: the prototype's row, 4px of it the button. */
 .ws{display:flex;align-items:center;gap:8px;padding:8px 8px 4px}
@@ -63,7 +69,8 @@ ul.plain,ol.plain{list-style:none;margin:0;padding:0}
 .av.l{width:30px;height:30px;font-size:12px}.av.off{filter:grayscale(1);opacity:.5}
 .glyph{border-radius:5px;flex:none;display:inline-grid;place-items:center;font-weight:700;color:#fff}
 
-.main{flex:1;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+/* Over the body's background, which shows through with the theme's layers. */
+.main{flex:1;display:flex;flex-direction:column;overflow:hidden;position:relative}
 .banner{background:light-dark(#fff4e6,#3b2410);color:light-dark(#7a2e00,#ffd8a8);padding:6px 16px;font-size:13px;display:flex;gap:8px;align-items:center;border-bottom:1px solid light-dark(#ffd8a8,#5c3a17)}
 .head{display:flex;align-items:center;gap:10px;padding:12px 20px;border-bottom:1px solid var(--line);min-height:56px;flex-wrap:wrap}
 .head h1{font-size:18px;margin:0;font-weight:600}

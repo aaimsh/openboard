@@ -20,7 +20,9 @@
 // Anything else is Not found, and so is a project, channel or page the person can't see, as the
 // server answers: an address can't tell whether a hidden one exists. The owner's and admins'
 // screens are Not found for everyone else. A project's key can change, so an old link to it finds
-// nothing, like an old `WEB-12` mention.
+// nothing, like an old `WEB-12` mention; but a key that changed while the page was open (the
+// project on screen, an address Back goes to) still finds its project, and the address takes the
+// key it has now.
 //
 // A work item opens over whichever screen is open: `?item=WEB-12` after any of them. An item that
 // isn't there, or that the person can't see, is Not found in the same way.
@@ -30,7 +32,7 @@ import type { Snapshot } from './types/Snapshot'
 import type { TaskRecord } from './types/TaskRecord'
 import { Level } from './state/access'
 import { parseUuid } from './state/chat-rules'
-import { level } from './state/query'
+import { level, refFor } from './state/query'
 import { parseRef } from './state/rules'
 import { trim } from './state/text'
 
@@ -105,10 +107,14 @@ export function staffOnly(view: View): boolean {
   return STAFF_ONLY.has(view.kind)
 }
 
-/** The project with this key, if the person can see it. Keys are capital letters and digits, so
- * `web` finds WEB. */
+/** Keys are capital letters and digits, so `web` is WEB. */
+function capitals(key: string): string {
+  return key.replace(/[a-z]/g, (c) => c.toUpperCase())
+}
+
+/** The project with this key, if the person can see it. */
 export function findProject(snap: Snapshot, key: string): ProjectRecord | undefined {
-  const wanted = key.replace(/[a-z]/g, (c) => c.toUpperCase())
+  const wanted = capitals(key)
   return Object.values(snap.projects).find((p) => p.key === wanted && level(snap, p.id) > Level.None)
 }
 
@@ -134,8 +140,63 @@ export function itemHref(ref: string): string {
 
 /** The work item an id (`WEB-12`) names, archived ones too, if the person can see it. */
 export function findTask(snap: Snapshot, ref: string): TaskRecord | undefined {
+  return taskBy(snap, ref, findProject)
+}
+
+function taskBy(
+  snap: Snapshot,
+  ref: string,
+  project: (snap: Snapshot, key: string) => ProjectRecord | undefined,
+): TaskRecord | undefined {
   const parsed = parseRef(ref)
-  const project = parsed === null ? undefined : findProject(snap, parsed[0])
-  if (parsed === null || project === undefined) return undefined
-  return Object.values(snap.tasks).find((t) => t.project_id === project.id && t.number === parsed[1])
+  const p = parsed === null ? undefined : project(snap, parsed[0])
+  if (parsed === null || p === undefined) return undefined
+  return Object.values(snap.tasks).find((t) => t.project_id === p.id && t.number === parsed[1])
+}
+
+/** The keys projects had earlier while this page was open, by the project that had each last. */
+export class FormerKeys {
+  /** Each project's key when last seen. */
+  #now = new Map<string, string>()
+  #had = new Map<string, string>()
+
+  /** Notes the keys in a new snapshot. */
+  see(snap: Snapshot): void {
+    for (const p of Object.values(snap.projects)) {
+      const was = this.#now.get(p.id)
+      if (was === p.key) continue
+      if (was !== undefined) this.#had.set(was, p.id)
+      this.#now.set(p.id, p.key)
+    }
+  }
+
+  /** The project that had this key while the page was open, if no project the person can see has
+   * it now (that one is found by it) and they can see this one. */
+  project = (snap: Snapshot, key: string): ProjectRecord | undefined => {
+    const id = this.#had.get(capitals(key))
+    if (id === undefined || !Object.hasOwn(snap.projects, id) || findProject(snap, key) !== undefined) return undefined
+    return level(snap, id) > Level.None ? snap.projects[id] : undefined
+  }
+
+  /** A work item by its id with a key its project had (`WEB-12` once WEB is SITE). */
+  task(snap: Snapshot, ref: string): TaskRecord | undefined {
+    return taskBy(snap, ref, this.project)
+  }
+}
+
+/** The address with the keys the project on screen, and the work item open over the screen, have
+ * now, where it names them by keys they had while the page was open; null where it doesn't. */
+export function rekeyed(
+  snap: Snapshot,
+  view: View,
+  item: string | null,
+  former: FormerKeys,
+): { view: View; item: string | null } | null {
+  const project = view.kind === 'project' ? former.project(snap, view.key) : undefined
+  const task = item === null ? undefined : former.task(snap, item)
+  if (project === undefined && task === undefined) return null
+  return {
+    view: project !== undefined && view.kind === 'project' ? { ...view, key: project.key } : view,
+    item: task === undefined ? item : refFor(snap.projects[task.project_id]!.key, task.number),
+  }
 }

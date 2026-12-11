@@ -85,6 +85,9 @@ describe('Cmd-K', () => {
       'Commands: Labels and Modules',
       'Commands: Members & Access',
       'Commands: Show as List',
+      'Commands: Project Settings for Website…',
+      'Commands: Change Icon of Website…',
+      'Commands: Edit Theme of Website…',
       'Commands: Settings…',
       'Commands: Account…',
       'Commands: Sign Out',
@@ -110,6 +113,9 @@ describe('Cmd-K', () => {
       'Commands: Labels and Modules',
       'Commands: Members & Access',
       'Commands: Show as List',
+      'Commands: Project Settings for Website…',
+      'Commands: Change Icon of Website…',
+      'Commands: Edit Theme of Website…',
       'Commands: Pin WEB-1',
       'Commands: Archive WEB-1',
       'Commands: Settings…',
@@ -147,6 +153,9 @@ describe('Cmd-K', () => {
     expect(shown(paletteItems(at(OWNER), ' web '))).toEqual([
       'Commands: New Work Item in Website…',
       'Commands: New Page in Website',
+      'Commands: Project Settings for Website…',
+      'Commands: Change Icon of Website…',
+      'Commands: Edit Theme of Website…',
       'Projects: Website',
     ])
     expect(shown(paletteItems(at(OWNER), 'header'))).toEqual(['Work items: WEB-1 Header'])

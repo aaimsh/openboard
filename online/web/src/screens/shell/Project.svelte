@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { glyphColors } from '../../lib/colors'
   import { Lazy } from '../../lib/lazy.svelte'
+  import { headerTint } from '../../lib/look'
   import { workspacePath } from '../../lib/route'
   import { shellContext } from '../../lib/shell-context'
   import { Level, levelName } from '../../lib/state/access'
   import { level } from '../../lib/state/query'
   import { REFUSALS } from '../../lib/state/store'
+  import { themePreview } from '../../lib/theme-preview.svelte'
   import type { ProjectRecord } from '../../lib/types/ProjectRecord'
   import type { Snapshot } from '../../lib/types/Snapshot'
   import { pathOf, type Tab } from '../../lib/view'
@@ -34,6 +35,9 @@
   const mine = $derived(level(snap, project.id))
   const canEdit = $derived(mine >= Level.Edit)
   const editable = $derived(canEdit && live)
+  // Its managers change its name, key, icon and theme (an archived project's too: they keep their
+  // level to restore it).
+  const manage = $derived(mine >= Level.Manage)
   const TABS: [Tab, string][] = [
     ['board', 'Board'],
     ['overview', 'Overview'],
@@ -46,8 +50,23 @@
   const overviewTab = new Lazy(() => import('./project/Overview.svelte').then((m) => m.default))
 </script>
 
-<div class="head" style:background="linear-gradient(90deg,{glyphColors(project)[0]}18,transparent 60%)">
-  <ProjectGlyph {project} size={26} />
+<!-- The header follows the theme editor's colors while it is open. -->
+<div class="head" style:background={headerTint(project, themePreview.themeOf(project))}>
+  {#if manage}
+    <!-- Its managers click the icon for Change Icon, which opens under it. -->
+    <button
+      type="button"
+      class="icon"
+      data-project-icon
+      aria-label="Change Icon…"
+      title={live ? 'Change Icon…' : REFUSALS.offline}
+      disabled={!live}
+      onclick={() => shell.open({ kind: 'change-icon', project: project.id })}
+      ><ProjectGlyph {project} size={26} /></button
+    >
+  {:else}
+    <span class="icon" data-project-icon><ProjectGlyph {project} size={26} /></span>
+  {/if}
   <h1 dir="auto">{project.name}</h1>
   <span class="mono faint">{project.key}</span>
   {#if project.visibility === 'private'}
@@ -70,6 +89,16 @@
         >
       {/each}
     </nav>
+    {#if manage}
+      <button
+        type="button"
+        class="btn gear"
+        aria-label="Project Settings…"
+        title={live ? 'Project Settings…' : REFUSALS.offline}
+        disabled={!live}
+        onclick={() => shell.open({ kind: 'project-settings', project: project.id })}><Icon name="settings" /></button
+      >
+    {/if}
     <button
       type="button"
       class="btn p"
@@ -101,6 +130,20 @@
 {/if}
 
 <style>
+  .icon {
+    display: inline-grid;
+    flex: none;
+    padding: 0;
+    border: 0;
+    background: none;
+    border-radius: 8px;
+  }
+  button.icon:disabled {
+    cursor: default;
+  }
+  .gear {
+    padding-inline: 6px;
+  }
   .end {
     display: flex;
     flex-wrap: wrap;

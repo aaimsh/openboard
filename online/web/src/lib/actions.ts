@@ -20,10 +20,10 @@ import type { TaskRecord } from './types/TaskRecord'
 import { findProject, pathOf, staffOnly, type Place, type Tab, type View } from './view'
 
 /** The Mac app's menus. */
-export type MenuName = 'File' | 'Go' | 'View' | 'Work Item' | 'Channel' | 'Page' | 'Account'
+export type MenuName = 'File' | 'Go' | 'View' | 'Project' | 'Work Item' | 'Channel' | 'Page' | 'Account'
 
 /** The workspace menu, on the workspace's name in the sidebar, has these. */
-export const PAGE_MENUS: readonly MenuName[] = ['File', 'Go', 'View', 'Channel', 'Page', 'Account']
+export const PAGE_MENUS: readonly MenuName[] = ['File', 'Go', 'View', 'Project', 'Channel', 'Page', 'Account']
 /** The open work item's menu, in its sheet, has these: the page under the sheet can't be used
  * while it is open, the workspace menu with it. */
 export const ITEM_MENUS: readonly MenuName[] = ['Work Item']
@@ -49,6 +49,9 @@ export type ActionId =
   | 'labels'
   | 'access'
   | 'layout'
+  | 'project-settings'
+  | 'change-icon'
+  | 'edit-theme'
   | 'pin'
   | 'archive-task'
   | 'channel-members'
@@ -82,6 +85,8 @@ export interface ActionContext {
 export interface ActionHost {
   go(address: string): void
   open(overlay: Overlay): void
+  /** Goes to the address, then opens what goes over it there. */
+  openAt(address: string, overlay: Overlay): void
   change(op: Op): boolean
   /** Opens Cmd-K. */
   search(): void
@@ -180,6 +185,28 @@ function tab(id: ActionId, name: string, keys: string, to: Tab): Action {
 
 function pinned(c: ActionContext) {
   return c.task === undefined ? undefined : pinOf(c.snap, c.task.id)
+}
+
+/** The project on screen, if this person manages it: they change its settings, icon and theme. */
+function managed(c: ActionContext): ProjectRecord | undefined {
+  const p = shown(c)
+  return p !== undefined && level(c.snap, p.id) >= Level.Manage ? p : undefined
+}
+
+/** One of the Project menu's settings, for the project on screen's managers (M6's). Cmd-K names the
+ * project, as the Mac app's does: "Project Settings for Website…". */
+function projectLook(id: ActionId, name: string, keys: string, named: string, run: Action['run']): Action {
+  return {
+    id,
+    name,
+    menu: 'Project',
+    keys: [keys],
+    palette: true,
+    changes: true,
+    available: (c) => managed(c) !== undefined,
+    paletteLabel: (c) => `${named} ${shown(c)?.name ?? 'the project'}…`,
+    run,
+  }
 }
 
 /** Edit or View, as it would act: View while the person edits the page, Edit while they read it. */
@@ -313,6 +340,21 @@ export const ACTIONS: readonly Action[] = [
     paletteLabel: otherLayout,
     run: (c, host) => host.setLayout(c.layout === 'kanban' ? 'list' : 'kanban'),
   },
+  projectLook('project-settings', 'Project Settings…', 'shift+s', 'Project Settings for', (c, host) =>
+    host.open({ kind: 'project-settings', project: managed(c)!.id }),
+  ),
+  // The picker opens under the project's icon in its header: from one of its pages, on its board
+  // (as the Mac app brings the project forward).
+  projectLook('change-icon', 'Change Icon…', 'shift+o', 'Change Icon of', (c, host) => {
+    const p = managed(c)!
+    const overlay: Overlay = { kind: 'change-icon', project: p.id }
+    if (c.view.kind === 'project') host.open(overlay)
+    else host.openAt(address(c, { kind: 'project', key: p.key, tab: 'board' }), overlay)
+  }),
+  // Beside the sidebar, over the project's tab or page, which shows the theme as it changes.
+  projectLook('edit-theme', 'Edit Theme…', 'shift+t', 'Edit Theme of', (c, host) =>
+    host.open({ kind: 'theme', project: managed(c)!.id }),
+  ),
   {
     id: 'pin',
     name: 'Pin or Unpin Work Item',

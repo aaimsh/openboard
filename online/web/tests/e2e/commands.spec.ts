@@ -172,6 +172,29 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
         await expect(main(page).locator('.board')).toHaveCount(listed ? 0 : 1)
       },
     },
+    'project-settings': {
+      from: board,
+      ran: async (page) => {
+        await expect(page.getByRole('dialog', { name: 'Project Settings' })).toBeVisible()
+        await page.keyboard.press('Escape')
+      },
+    },
+    // From one of the project's pages, on its board: the picker opens under its icon.
+    'change-icon': {
+      from: doc,
+      ran: async (page) => {
+        await expect(page).toHaveURL(url(board))
+        await expect(page.getByRole('dialog', { name: 'Change Icon' })).toBeVisible()
+        await page.keyboard.press('Escape')
+      },
+    },
+    'edit-theme': {
+      from: board,
+      ran: async (page) => {
+        await expect(page.getByRole('dialog', { name: 'Edit Theme' })).toBeVisible()
+        await page.keyboard.press('Escape')
+      },
+    },
     pin: {
       from: item,
       ran: async (page) => {
@@ -238,7 +261,9 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
         await expect(main(page).getByRole('button', { name: button, exact: true })).toBeEnabled()
       },
     },
-    settings: { from: board, ran: (page) => expect(page).toHaveURL(url('/w/acme/settings')) },
+    // From Home: on a project's tabs and pages, its managers' Project Settings… has the words too, and
+    // comes first (the Project menu is before the Account menu).
+    settings: { from: '/w/acme', ran: (page) => expect(page).toHaveURL(url('/w/acme/settings')) },
     account: { from: board, ran: (page) => expect(page).toHaveURL(url('/w/acme/account')) },
     'sign-out': {
       from: '/w/acme',
@@ -304,6 +329,9 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
         'edit-page': `${viewing ? 'Edit' : 'View'} Page`,
         'archive-page': `${shelved ? 'Restore' : 'Archive'} Page`,
         layout: `Show as ${listed ? 'Kanban' : 'List'}`,
+        'project-settings': 'Project Settings for Commands',
+        'change-icon': 'Change Icon of Commands',
+        'edit-theme': 'Edit Theme of Commands',
         pin: `${pinned ? 'Unpin' : 'Pin'} CMDS-1`,
         'archive-task': `${archived ? 'Restore' : 'Archive'} CMDS-1`,
         'channel-members': 'Members of #cmds-room',
@@ -644,6 +672,7 @@ test('the menus work by keyboard, keep keys to themselves, and the work item men
     /^File/,
     /^Go/,
     /^View/,
+    /^Project/,
     /^Channel/,
     /^Page/,
     /^Account/,

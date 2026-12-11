@@ -121,8 +121,10 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   links' `/join#TOKEN`, and `router.svelte.ts` following them without loading the page again
   (`closeItem` closes a work item's sheet: Back when the app opened it, else the address without
   it); `view.ts` a workspace's screens and their addresses, and `?item=WEB-12`, the work item open
-  over any of them; `auth.ts` what the sign-in screens ask the server; `shell.ts` the shell's words
-  (and the dialogs that keep the person from signing out), `toasts.ts` the toasts; `settings.ts`
+  over any of them (a project's key that changed while the page is open still finds it, and the
+  address follows the new key); `auth.ts` what the sign-in screens ask the server; `shell.ts` the
+  shell's words (and the dialogs that keep the person from signing out), `toasts.ts` the toasts;
+  `settings.ts`
   this browser's settings (Settings and the board's Display menu), kept in its storage: a value
   that is missing or not understood takes its default, and another tab's changes are read again;
   `prefs.svelte.ts` those settings as state the screens follow, and the look they give the page
@@ -143,7 +145,18 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   knows every project's key), what is wrong with the form; `structure.ts` the Labels and modules
   tab's rules: label colors in turn, renames, what deleting one costs, a module's pin (taken away
   only once the server has made it); `overview.ts` the Overview tab's rules (the progress bar's
-  parts, each a share of the whole) and its own icons; `people.ts` the owner's and
+  parts, each a share of the whole) and its own icons; `look.ts` a project's look as M6 made it:
+  its icon's tile and drawing, its header's tint, and its theme over the sidebar and behind the page
+  as Settings' Project themes say; `grain.svelte.ts` the grain over a theme, drawn once for light and
+  once for dark into an image the page keeps; `theme-preview.svelte.ts` the theme editor's colors,
+  shown everywhere the project's look shows while it is open; `project-settings.ts` Project
+  Settings' rules (what Save sends, why it refuses, who may change a project's look, when its
+  dialogs close); `icon-picker.ts` the icon picker's (Emoji searched by name or by category, the
+  Mac app's symbols); `theme-editor.ts` the theme editor's (handles, swatches, the wave and the
+  dial); `drawings.ts` the symbols' drawings (Lucide's, ISC) and `emoji-list.ts` the emoji and
+  their names (unicode-emoji-json's, MIT), made by `scripts/drawings.mjs` and `scripts/emoji.mjs`
+  (tests check they are up to date): the drawings load the first time an icon needs one, the emoji
+  with the picker; `people.ts` the owner's and
   admins' screens' rules: who sees them, and Members' rows (who can be changed there, to which
   roles, which projects each person sees); `invite.ts` the invite dialog's rules (a guest invite
   names a project, a guest is never a manager, a role picked for a project picks it) and Invites'
@@ -198,8 +211,9 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   writes them),
   `src/lib/types/` generated from the Rust types (never edit: `scripts/web-types.sh`),
   `src/screens/` the screens (`Shell.svelte` the signed-in page: the session, the shortcuts, the
-  sidebar, new pages (which open with their title chosen to type over), closing the tab and
-  signing out, which ask or wait while changes are on their way, the
+  sidebar, the theme of the project on screen over the sidebar and behind the page, new pages
+  (which open with their title chosen to type over), closing the tab and signing out, which ask
+  or wait while changes are on their way, the
   screens in `screens/shell/` (`Members.svelte` the owner's and admins' list of people,
   `Invites.svelte` the links that still work, `Audit.svelte` the audit log, `Account.svelte` the
   person's name, password and sessions, `Settings.svelte` this browser's settings, loaded the first
@@ -232,8 +246,13 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   first time one opens: `NewChannel.svelte`, `NewDm.svelte` whom to message,
   `ChannelMembers.svelte` a private channel's members, `EditChannel.svelte` a channel's name and
   topic; a page's dialogs, also a chunk of their own (`page-dialogs.ts`): `PageHistory.svelte` its
-  versions, newest first, with Restore, `MovePage.svelte` where it goes), `src/parts/` pieces they
-  share (`Menu.svelte` a menu of the table's
+  versions, newest first, with Restore, `MovePage.svelte` where it goes; a project's, too
+  (`project-dialogs.ts`): `ProjectSettings.svelte` its name, key, notes and icon, saved together,
+  and `ChangeIcon.svelte` the picker under its icon in its header, each pick saved at once, both
+  with `IconPicker.svelte`; and `ThemeEditor.svelte`, a chunk of its own: beside the sidebar,
+  shown live, saved when it closes), `src/parts/` pieces they
+  share (`Popover.svelte` a panel over a page that isn't dimmed, which a click beside it closes,
+  `ProjectGlyph.svelte` a project's icon on its colors, `Menu.svelte` a menu of the table's
   actions, as the workspace's name and the work item's ⋯ show them, `Suggestions.svelte` the list
   `@` offers above the text it writes into, under a work item's notes, or by the caret in a page's
   editor, `CardFace.svelte` what a card shows, `TaskChips.svelte` a work item's chips as Settings
@@ -270,7 +289,9 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   `settings.spec.ts` M6's Settings (each choice shown at once, in the browser's other tabs too, and
   kept), the board's Display menu, and the List layout; `overview.spec.ts` a project's Overview
   (its numbers following changes, the board filtered from it, modules pinned there and in Labels
-  and Modules, an empty project, and what a viewer sees).
+  and Modules, an empty project, and what a viewer sees); `look.spec.ts` a project's look:
+  Project Settings (what Save sends, refusals, the address following a new key), Change Icon, the
+  theme editor shown live and saved once, who may change them, and Settings' Project themes.
 
 ## Build and check
 

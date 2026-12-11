@@ -1,6 +1,8 @@
 <script lang="ts">
   import { action, PAGE_MENUS, type ActionContext, type ActionId } from '../lib/actions'
+  import { grain } from '../lib/grain.svelte'
   import { ariaShortcuts, IS_MAC } from '../lib/keys'
+  import { tintedGreys, type PageTint } from '../lib/look'
   import { workspacePath } from '../lib/route'
   import { isStaff } from '../lib/people'
   import { pageRows } from '../lib/page'
@@ -42,6 +44,8 @@
     inert?: boolean
     /** What the workspace menu's actions act on; null until the workspace is loaded. */
     context: ActionContext | null
+    /** The theme of the project on screen, when Settings say it tints the sidebar. */
+    tint?: PageTint['side']
     onaction: (id: ActionId) => void
     onNewProject: () => void
     /** Makes a workspace page. */
@@ -62,11 +66,17 @@
     now,
     inert = false,
     context,
+    tint = null,
     onaction,
     onNewProject,
     onNewPage,
     onSignOut,
   }: Props = $props()
+  // Over a theme, grey text and lines are the text color, partly transparent.
+  const GREYS = Object.entries(tintedGreys())
+    .map(([name, value]) => `${name}:${value}`)
+    .join(';')
+  const grainTile = $derived(tint !== null && tint.grain > 0 ? grain.url(tint.dark) : null)
   const search = action('search')
   // What the snapshot says wins: names and roles change while the page is open.
   const person = $derived((snap && meIn(snap)) ?? { ...user, role: workspace.role })
@@ -88,7 +98,16 @@
   } as const
 </script>
 
-<nav class="side" aria-label="Workspace" {inert}>
+<nav
+  class="side"
+  aria-label="Workspace"
+  {inert}
+  style={tint === null ? undefined : GREYS}
+  style:color-scheme={tint === null ? undefined : tint.dark ? 'dark' : 'light'}
+  style:background-image={tint?.background}
+  style:--grain={grainTile === null ? undefined : `url(${grainTile})`}
+  style:--grain-o={tint?.grain}
+>
   <!-- The workspace's name opens the workspace menu: every action of the page, in the Mac app's
        menus, with its shortcut. -->
   <div class="ws">

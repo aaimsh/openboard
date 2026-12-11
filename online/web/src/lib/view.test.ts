@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { GUEST, MEMBER, OWNER, SECRET, t0, uid, VIEWER, WEB, world } from './state/fixtures'
-import { findProject, findTask, itemHref, itemOf, launchPlace, pathOf, staffOnly, viewOf, type Place } from './view'
+import {
+  findProject,
+  findTask,
+  FormerKeys,
+  itemHref,
+  itemOf,
+  launchPlace,
+  pathOf,
+  rekeyed,
+  staffOnly,
+  viewOf,
+  type Place,
+} from './view'
 
 const CHANNEL = uid(300)
 const PAGE = uid(400)
@@ -159,5 +171,83 @@ describe('a work item’s address', () => {
     const snap = world(OWNER)
     snap.tasks[uid(12)]!.number = 0
     expect(findTask(snap, 'WEB-0'), 'an item the server hasn’t numbered yet has no address').toBeUndefined()
+  })
+})
+
+describe('a key changed while the page is open', () => {
+  /** WEB's key, as the page sees it change from WEB to `keys` in turn. */
+  function renamed(...keys: string[]) {
+    const former = new FormerKeys()
+    let snap = world(OWNER)
+    former.see(snap)
+    for (const key of keys) {
+      snap = world(OWNER)
+      snap.projects[uid(WEB)]!.key = key
+      former.see(snap)
+    }
+    return { snap, former }
+  }
+
+  it('finds the project and its work items by the keys it had, and the address says its key now', () => {
+    const { snap, former } = renamed('SITE')
+    expect(findProject(snap, 'WEB'), 'by the key alone, an old address finds nothing').toBeUndefined()
+    expect(former.project(snap, 'WEB')?.id).toBe(uid(WEB))
+    expect(former.project(snap, 'web')?.id, 'in any case').toBe(uid(WEB))
+    expect(former.task(snap, 'web-2')?.id).toBe(uid(12))
+    expect(rekeyed(snap, viewOf(['p', 'WEB', 'docs']), null, former)).toEqual({
+      view: { kind: 'project', key: 'SITE', tab: 'docs' },
+      item: null,
+    })
+    expect(rekeyed(snap, viewOf(['p', 'web']), 'WEB-2', former), 'the work item over it too').toEqual({
+      view: { kind: 'project', key: 'SITE', tab: 'board' },
+      item: 'SITE-2',
+    })
+    expect(rekeyed(snap, viewOf(['pinned']), 'web-1', former), 'over another screen').toEqual({
+      view: { kind: 'pinned' },
+      item: 'SITE-1',
+    })
+    expect(rekeyed(snap, viewOf(['p', 'SITE']), 'WEB-1', former)).toEqual({
+      view: { kind: 'project', key: 'SITE', tab: 'board' },
+      item: 'SITE-1',
+    })
+    expect(rekeyed(snap, viewOf(['p', 'SITE', 'labels']), 'SITE-1', former), 'nothing to change').toBeNull()
+    expect(rekeyed(snap, viewOf(['p', 'NOPE']), 'NOPE-1', former), 'nothing by that key ever').toBeNull()
+    expect(former.task(snap, 'WEB-9'), 'no such work item').toBeUndefined()
+    expect(rekeyed(snap, viewOf(['p', 'WEB']), 'WEB-9', former)).toEqual({
+      view: { kind: 'project', key: 'SITE', tab: 'board' },
+      item: 'WEB-9',
+    })
+  })
+
+  it('follows every key it had, and gives a key to the project that has it now', () => {
+    const { snap, former } = renamed('SITE', 'WWW')
+    expect(former.project(snap, 'WEB')?.id).toBe(uid(WEB))
+    expect(former.project(snap, 'SITE')?.id).toBe(uid(WEB))
+    const back = renamed('SITE', 'WEB')
+    expect(back.former.project(back.snap, 'WEB'), 'its key again: found as it is').toBeUndefined()
+    expect(back.former.project(back.snap, 'SITE')?.id).toBe(uid(WEB))
+    expect(rekeyed(back.snap, viewOf(['p', 'WEB']), null, back.former)).toBeNull()
+    // Another project took the old key.
+    const { snap: taken, former: seen } = renamed('SITE')
+    taken.projects[uid(SECRET)]!.key = 'WEB'
+    seen.see(taken)
+    expect(seen.project(taken, 'WEB'), 'the project that has it now is found by it').toBeUndefined()
+    expect(findProject(taken, 'WEB')?.id).toBe(uid(SECRET))
+    expect(rekeyed(taken, viewOf(['p', 'WEB']), 'WEB-1', seen)).toBeNull()
+  })
+
+  it('finds nothing the person can’t see, and no key the page never saw it have', () => {
+    const { snap, former } = renamed('SITE')
+    const guest = { ...snap, me: uid(GUEST) }
+    snap.projects[uid(SECRET)]!.key = 'HIDE'
+    former.see(snap)
+    expect(former.project(guest, 'SEC'), 'a project they can’t see').toBeUndefined()
+    expect(former.project(guest, 'WEB')?.id, 'one they can').toBe(uid(WEB))
+    // A page opened after the change never saw WEB: an old link finds nothing, as the server answers.
+    const fresh = new FormerKeys()
+    fresh.see(snap)
+    expect(fresh.project(snap, 'WEB')).toBeUndefined()
+    expect(rekeyed(snap, viewOf(['p', 'WEB']), 'WEB-1', fresh)).toBeNull()
+    expect(fresh.project(snap, ''), 'nor a key that is no key').toBeUndefined()
   })
 })

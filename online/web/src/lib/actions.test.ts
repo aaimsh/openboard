@@ -78,6 +78,9 @@ class Host implements ActionHost {
   open(overlay: Overlay) {
     this.calls.push(overlay)
   }
+  openAt(address: string, overlay: Overlay) {
+    this.calls.push(address, overlay)
+  }
   change(op: Op) {
     this.calls.push(op)
     return true
@@ -145,6 +148,9 @@ describe('the table of actions', () => {
       labels: ['5'],
       access: ['6'],
       layout: ['shift+l'],
+      'project-settings': ['shift+s'],
+      'change-icon': ['shift+o'],
+      'edit-theme': ['shift+t'],
       pin: ['p'],
       'archive-task': ['e'],
       'channel-members': ['shift+u'],
@@ -174,7 +180,7 @@ describe('the table of actions', () => {
 
   it("lists the page's actions in the workspace menu, in the Mac app's menus, and the work item's in its sheet", () => {
     const page = menu(at(OWNER), PAGE_MENUS)
-    expect(page.map((g) => g.menu)).toEqual(['File', 'Go', 'View', 'Channel', 'Page', 'Account'])
+    expect(page.map((g) => g.menu)).toEqual(['File', 'Go', 'View', 'Project', 'Channel', 'Page', 'Account'])
     expect(page.flatMap((g) => g.items.map((i) => i.action.id))).toEqual(
       ACTIONS.filter((a) => a.menu !== 'Work Item').map((a) => a.id),
     )
@@ -199,6 +205,9 @@ describe('the table of actions', () => {
       'Labels and Modules',
       'Members & Access',
       'Show as List',
+      'Project Settings…',
+      'Change Icon…',
+      'Edit Theme…',
       'Channel Members…',
       'Edit Channel…',
       'Edit or View Page',
@@ -218,7 +227,7 @@ describe('the table of actions', () => {
   })
 
   it("keeps the table in its menus' order, so Cmd-K lists commands that way, Sign Out last", () => {
-    const order = ['File', 'Go', 'View', 'Work Item', 'Channel', 'Page', 'Account']
+    const order = ['File', 'Go', 'View', 'Project', 'Work Item', 'Channel', 'Page', 'Account']
     const places = ACTIONS.map((a) => order.indexOf(a.menu))
     expect(places).toEqual([...places].sort((a, b) => a - b))
     expect(ACTIONS.at(-1)!.id).toBe('sign-out')
@@ -246,6 +255,9 @@ describe('the table of actions', () => {
       'labels',
       'access',
       'layout',
+      'project-settings',
+      'change-icon',
+      'edit-theme',
       'settings',
       'account',
       'sign-out',
@@ -326,6 +338,9 @@ describe('the table of actions', () => {
       'new-project',
       'new-page',
       'new-channel',
+      'project-settings',
+      'change-icon',
+      'edit-theme',
       'pin',
       'archive-task',
     ])
@@ -383,6 +398,46 @@ describe('the table of actions', () => {
     const archived = sheet(OWNER)
     const gone = { ...archived, task: { ...archived.task!, archived_at: '2026-12-06T10:00:00Z' } }
     expect(run('archive-task', gone)).toEqual([{ type: 'RestoreTask', id: uid(11) }])
+    expect(run('project-settings', c)).toEqual([{ kind: 'project-settings', project: uid(WEB) }])
+    expect(run('change-icon', c)).toEqual([{ kind: 'change-icon', project: uid(WEB) }])
+    expect(run('edit-theme', c)).toEqual([{ kind: 'theme', project: uid(WEB) }])
+  })
+
+  it("offers the Project menu to the project's managers, on its tabs and its pages, and names it in Cmd-K", () => {
+    const look: ActionId[] = ['project-settings', 'change-icon', 'edit-theme']
+    const offered = (c: ActionContext) => ready(c).filter((id) => look.includes(id))
+    expect(offered(at(OWNER))).toEqual(look)
+    expect(offered(at(OWNER, { view: { kind: 'project', key: 'WEB', tab: 'access' } }))).toEqual(look)
+    for (const who of [MEMBER, VIEWER, GUEST]) expect(offered(at(who)), `person ${who}`).toEqual([])
+    const manager = at(MEMBER)
+    manager.snap.project_members.push({ project_id: uid(WEB), user_id: uid(MEMBER), role: 'manager' })
+    expect(offered(manager), "a project's manager who isn't the owner or an admin").toEqual(look)
+    const archived = at(OWNER)
+    archived.snap.projects[uid(WEB)] = { ...archived.snap.projects[uid(WEB)]!, archived_at: '2026-12-06T10:00:00Z' }
+    expect(offered(archived), 'managers keep their level on an archived project').toEqual(look)
+    expect(offered(at(OWNER, { view: { kind: 'home' } })), 'no project on screen').toEqual([])
+    expect(offered(onPage(OWNER, PLAN)), 'one of its pages').toEqual(look)
+    expect(offered(onPage(OWNER, HANDBOOK)), "a workspace page is no project's").toEqual([])
+    expect(
+      look.map((id) => readiness(action(id), at(OWNER, { live: false }))),
+      'each changes the project, so waits for the connection',
+    ).toEqual(['offline', 'offline', 'offline'])
+
+    // From one of its pages, Change Icon goes to the board first: the picker opens under the icon in
+    // its header.
+    const page = onPage(OWNER, PLAN)
+    expect(run('project-settings', page)).toEqual([{ kind: 'project-settings', project: uid(WEB) }])
+    expect(run('change-icon', page)).toEqual(['/w/acme/p/WEB', { kind: 'change-icon', project: uid(WEB) }])
+    expect(run('edit-theme', page)).toEqual([{ kind: 'theme', project: uid(WEB) }])
+    expect(run('change-icon', at(OWNER, { view: { kind: 'project', key: 'web', tab: 'docs' } }))).toEqual([
+      { kind: 'change-icon', project: uid(WEB) },
+    ])
+
+    expect(look.map((id) => action(id).paletteLabel?.(at(OWNER)))).toEqual([
+      'Project Settings for Website…',
+      'Change Icon of Website…',
+      'Edit Theme of Website…',
+    ])
   })
 
   it("offers chat's actions where they make sense, and to whom", () => {

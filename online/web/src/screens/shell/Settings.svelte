@@ -16,6 +16,8 @@
     LAYOUTS,
     NEW_ITEMS,
     NEW_ITEMS_TITLES,
+    PROJECT_THEMES,
+    PROJECT_THEMES_TITLES,
     type CardField,
   } from '../../lib/settings'
   import { DONE_WINDOW_TITLES, DONE_WINDOWS } from '../../lib/state/query'
@@ -108,6 +110,20 @@
           value={s.density}
           onchange={(density) => prefs.set({ density })}
         />
+      </div>
+    </div>
+    <div class="set">
+      <span class="n" id="{id}-themes">Project themes</span>
+      <div class="c">
+        <Choices
+          name="{id}-themes"
+          labelledby="{id}-themes"
+          options={PROJECT_THEMES}
+          titles={PROJECT_THEMES_TITLES}
+          value={s.project_themes}
+          onchange={(project_themes) => prefs.set({ project_themes })}
+        />
+        <p class="note">Each project's colors, intensity and grain are set in its Project Settings.</p>
       </div>
     </div>
 

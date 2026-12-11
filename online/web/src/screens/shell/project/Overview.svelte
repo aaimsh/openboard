@@ -1,13 +1,15 @@
 <script lang="ts">
-  import { glyphColors, named } from '../../../lib/colors'
+  import { named } from '../../../lib/colors'
   import { PATHS } from '../../../lib/icons'
   import { filters } from '../../../lib/filters.svelte'
+  import { glyphColors } from '../../../lib/look'
   import { OVERVIEW_ICONS as ICONS, PROGRESS_TITLES, progressParts, share } from '../../../lib/overview'
   import { inAppTarget, workspacePath } from '../../../lib/route'
   import { shellContext } from '../../../lib/shell-context'
   import { overview, type Filter } from '../../../lib/state/query'
   import { REFUSALS } from '../../../lib/state/store'
   import { modulePin } from '../../../lib/structure'
+  import { themePreview } from '../../../lib/theme-preview.svelte'
   import type { ProjectRecord } from '../../../lib/types/ProjectRecord'
   import type { Snapshot } from '../../../lib/types/Snapshot'
   import type { TaskRecord } from '../../../lib/types/TaskRecord'
@@ -32,7 +34,8 @@
   const id = $props.id()
   const o = $derived(overview(snap, project.id, today))
   const parts = $derived(progressParts(o))
-  const color = $derived(glyphColors(project)[0])
+  // Its theme's first color (the theme editor's, while it is open).
+  const color = $derived(glyphColors(project, themePreview.themeOf(project))[0])
   const offline = $derived(live ? undefined : REFUSALS.offline)
 
   function tabHref(tab: Tab): string {

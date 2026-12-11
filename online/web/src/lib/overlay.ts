@@ -55,3 +55,8 @@ export type Overlay =
   /** A page's versions, newest first, to restore one; where a page goes. */
   | { kind: 'page-history'; doc: string }
   | { kind: 'move-page'; doc: string }
+  /** A project's settings, for its managers: its name, key, notes and icon; its icon alone, in the
+   * picker under its icon in its header; its theme, in the editor beside the sidebar. */
+  | { kind: 'project-settings'; project: string }
+  | { kind: 'change-icon'; project: string }
+  | { kind: 'theme'; project: string }
