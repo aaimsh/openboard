@@ -120,6 +120,7 @@ one fails.
 | W4 | Docs: page tree, editor with autosave, one editor at a time, live view, history, conflicts | M5 |
 | W5 | List view, Overview, pins, themes and icons, settings, manage projects, import | M6 |
 | W6 | API tokens, safe closing, installable app, `try.sh`, self-hosting guide, release; report | M7 |
+| W7 | Pages edited in place, like Notion: the formatted page is the editor (`/` for blocks, Markdown shortcuts, handles, `@`, tables, checklists); still stored as Markdown | |
 
 Each milestone ends with a report, as before: a test first for every rule, the hand run, and what
 couldn't be checked.
@@ -226,6 +227,25 @@ too.
 | 6.5 | What to try in the web app, W1 to W6 (`docs/try.md`; the demo already has W5's icons, themes and pins); the self-hosting guide for the finished web app, installing it as an app included; the Docker check and the release's image check that the manifest and icons are there; the release workflow (the server image and `ob` for Mac, Windows and Linux) | `try.sh` from an empty data folder as a user without privileges, then the guide's steps in Chromium and with `ob`; `scripts/compose-check.sh`; actionlint and shellcheck; the workflow can't run while Actions is off |
 | 6.6 | Arabic on the new screens; the speed targets and the first load's budget; screenshots; the W6 report | browser tests and the hand run |
 
+### W7 steps
+
+The page editor you approved on 2026-12-11 after its demo: editing a page edits the formatted page
+itself, as in Notion, instead of its Markdown beside a formatted copy. ProseMirror (and
+`prosemirror-tables`) replaces CodeMirror, in the chunk that loads when editing first starts.
+What stays: pages are stored as Markdown (the server, History, `ob` and the reading view don't
+change), and everything W4 wired around the editor (one editor at a time, the text others see as
+it is typed, saving after a pause, conflicts that keep both texts, offline, signing out and
+closing the tab). A block the person didn't touch keeps its Markdown as written, so opening a page
+and typing in one paragraph changes only that paragraph's text.
+
+| Step | What | Checked by |
+|---|---|---|
+| 7.1 | The editor's document: every block and mark the app's Markdown shows (headings, paragraphs with their line breaks, lists, checklists, quotes, code with its language, rules, tables, bold, italic, strikethrough, code, links), people and pages mentioned as one piece each (`@[Name](user:…)`, `@[Title](doc:…)`) and work items as `@WEB-12`; Markdown in, and out with each untouched block's own text, only changed blocks written again (a 256 KB page's text each key without writing it all) | unit tests: every construct in and out, the app's pages and the 256 KB page unchanged when nothing is typed, a changed block written as the app reads it again, escaping; planted faults |
+| 7.2 | Editing in place: the page's editor becomes the formatted page (its look is the reading view's), with the keys of a text box and Undo, Markdown shortcuts as typed (`#`, `-`, `1.`, `[ ]`, `>`, ```` ``` ````, `---`, `**`, `*`, `` ` ``), Backspace at a block's start making it text again, each block in the direction of its first letter (worked out again only for changed blocks), pasted Markdown read as Markdown; wired to the page as the editor is today | browser tests from `docs-edit.spec.ts` for in-place editing (typing seen by others and saved, one editor at a time, a lease running out, crossed saves, offline, signing out right after typing); planted faults |
+| 7.3 | The block menu on `/` (with Arabic words to find each block), `+` and the handle beside each block (drag to move, click to choose), the bar over chosen text (bold, italic, strikethrough, code, link), ticking a checklist's box, and `@` with the app's picker (people, work items, pages), writing mentions as today | unit tests for the menus' rules; browser tests by mouse and keyboard, in English and Arabic; planted faults |
+| 7.4 | Tables: made from `/`, Tab and Shift-Tab between cells, rows and columns added and removed (the handle's menu and keys), Markdown's pipe tables in and out, a table's direction from its first letter | unit tests in and out; browser tests; planted faults |
+| 7.5 | Arabic on the editor; the speed targets (a page of 256 KB opened to edit and typed in at its end and its top at the display's frame rate, for the person typing and someone reading; the first load's budget unchanged); the exit check in two browsers; screenshots; the W7 report | browser tests and the hand run |
+
 ## Risks
 
 - The screens are rebuilt from M2 to M7. The server, the rules and their tests don't change, so
@@ -233,3 +253,7 @@ too.
 - This environment has Chromium only; Firefox and WebKit run in GitHub Actions, which is off for
   the repository at the moment.
 - The browser's own shortcuts limit the shortcut scheme, as above.
+- W7's editor draws the whole page as it edits (the reading view draws it in runs it can skip). The
+  demo typed in a page of 256 KB in 3 to 7 ms a key; if the app's page misses frames, the editor
+  skips blocks out of sight too. Markdown written back must read as it did, or a page would change
+  where nobody typed: untouched blocks keep their own text, and tests read every block back.
