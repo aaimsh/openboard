@@ -132,7 +132,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   this browser's settings (Settings and the board's Display menu), kept in its storage: a value
   that is missing or not understood takes its default, and another tab's changes are read again;
   `prefs.svelte.ts` those settings as state the screens follow, and the look they give the page
-  (light or dark, the accent's colors, made by `colors.ts` as M6 made them); `board.ts` the
+  (light or dark, the accent's colors, made by `colors.ts` as M6 made them, and the theme color an
+  installed app's title bar takes); `board.ts` the
   board's rules: where a dropped card goes and what the server is told, the slot, scrolling near
   edges and with the wheel, the filters' choices, a new work item (at the top or bottom of its lane,
   as Settings say), the lanes Kanban shows, how many cards a long lane (or rows a List section)
@@ -291,7 +292,10 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   editor, `CardFace.svelte` what a card shows, `TaskChips.svelte` a work item's chips as Settings
   show them, on cards and List rows, `Choices.svelte` one of a few choices as radio buttons, in a
   row or a column), `src/fonts/` IBM Plex
-  Sans Arabic and IBM Plex Mono (OFL), served by the server itself.
+  Sans Arabic and IBM Plex Mono (OFL), served by the server itself. `public/` files sent as they
+  are: the tabs' icon (`favicon.svg`) and what installing the page as an app takes
+  (`manifest.webmanifest` and the PNGs in `icons/`), all written by `scripts/icons.mjs` from the
+  prototype's mark (it draws the PNGs itself, so they come out the same everywhere).
   `tests/spec/` the cases the Rust rules answer (`crates/ob-shared/tests/web_spec.rs`), which the
   ports must answer alike. `scripts/` compresses the build and checks its size budget. `tests/e2e/`
   the browser tests (Playwright), run against a real ob-server on a database of their own
@@ -326,7 +330,9 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   check in two browsers (what one types shows in the other's page within 2 s, one editor at a
   time, and a save that crossed another's after a dropped connection keeps both texts);
   `settings.spec.ts` M6's Settings (each choice shown at once, in the browser's other tabs too, and
-  kept), the board's Display menu, and the List layout; `overview.spec.ts` a project's Overview
+  kept; the theme color following Theme), the board's Display menu, and the List layout;
+  `install.spec.ts` the page installed as an app: the manifest and its icons as Chromium reads
+  them, and Chromium's own check that it can be installed; `overview.spec.ts` a project's Overview
   (its numbers following changes, the board filtered from it, modules pinned there and in Labels
   and Modules, an empty project, and what a viewer sees); `look.spec.ts` a project's look:
   Project Settings (what Save sends, refusals, the address following a new key), Change Icon, the

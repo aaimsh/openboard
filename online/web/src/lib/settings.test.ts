@@ -3,9 +3,11 @@ import {
   defaultSettings,
   hiddenNote,
   isDark,
+  PAGE_COLORS,
   readSettings,
   SETTINGS_KEY,
   SettingsStore,
+  themeColor,
   type Settings,
 } from './settings'
 
@@ -127,5 +129,14 @@ describe('this browser’s settings', () => {
     expect([isDark('system', true), isDark('system', false)]).toEqual([true, false])
     expect(isDark('light', true)).toBe(false)
     expect(isDark('dark', false)).toBe(true)
+  })
+
+  it('give the page’s theme color as its background, light or dark as Appearance draws it', () => {
+    // scripts/icons.test.ts checks these are app.css's.
+    expect(PAGE_COLORS).toEqual({ light: '#ffffff', dark: '#1c1c1f' })
+    // While the system is light, then while it is dark.
+    expect([themeColor('system', false), themeColor('system', true)]).toEqual(['#ffffff', '#1c1c1f'])
+    expect([themeColor('light', false), themeColor('light', true)]).toEqual(['#ffffff', '#ffffff'])
+    expect([themeColor('dark', false), themeColor('dark', true)]).toEqual(['#1c1c1f', '#1c1c1f'])
   })
 })

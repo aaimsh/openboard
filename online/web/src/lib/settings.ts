@@ -189,6 +189,15 @@ export function isDark(appearance: Appearance, systemDark: boolean): boolean {
   return appearance === 'system' ? systemDark : appearance === 'dark'
 }
 
+/** The page's background, light and dark (app.css `--bg`). */
+export const PAGE_COLORS = { light: '#ffffff', dark: '#1c1c1f' } as const
+
+/** The page's theme color while the system is light or dark, which browsers color an installed
+ * app's title bar with: its background, as Settings' Appearance draws it then. */
+export function themeColor(appearance: Appearance, systemDark: boolean): string {
+  return isDark(appearance, systemDark) ? PAGE_COLORS.dark : PAGE_COLORS.light
+}
+
 /** The storage a browser gives a page (`localStorage`), as far as the settings use it. */
 export interface KeptStorage {
   getItem(key: string): string | null

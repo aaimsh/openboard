@@ -2,7 +2,7 @@
 // reads `prefs.now` follows each change, made here, in Settings or the Display menu, or in another
 // tab of this browser.
 import { accentLook } from './colors'
-import { isDark, SettingsStore, type KeptStorage, type Settings } from './settings'
+import { isDark, SettingsStore, themeColor, type KeptStorage, type Settings } from './settings'
 
 function browserStorage(): KeptStorage | null {
   try {
@@ -38,10 +38,14 @@ class Prefs {
 
 export const prefs = new Prefs()
 
-/** Light or dark as Settings says, and the accent's colors, on the page's root. */
+/** Light or dark as Settings says, and the accent's colors, on the page's root; the theme color
+ * (index.html has one for a light system and one for a dark one) follows. */
 export function applyLook(root: HTMLElement, s: Settings): void {
   if (s.appearance === 'system') delete root.dataset.theme
   else root.dataset.theme = isDark(s.appearance, false) ? 'dark' : 'light'
+  for (const meta of root.ownerDocument.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
+    meta.content = themeColor(s.appearance, meta.media.includes('dark'))
+  }
   const look = accentLook(s.accent)
   root.style.setProperty('--acc', look.color)
   root.style.setProperty('--acc-ink', `light-dark(${look.ink[0]},${look.ink[1]})`)

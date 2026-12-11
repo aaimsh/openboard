@@ -28,6 +28,14 @@ const row = (l: Locator, title: string) => l.locator('.rows > li').filter({ hasT
 const displayButton = (page: Page) => page.getByRole('button', { name: 'Display', exact: true })
 const display = (page: Page) => page.getByRole('dialog', { name: 'Display' })
 const background = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor)
+/** The theme color the browser takes now (an installed app's title bar): the one for the system's
+ * light or dark. */
+const themeColor = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')]
+      .filter((meta) => meta.media === '' || matchMedia(meta.media).matches)
+      .map((meta) => meta.content),
+  )
 
 async function openDisplay(page: Page): Promise<Locator> {
   await displayButton(page).click()
@@ -79,22 +87,30 @@ test('Settings: each choice shows at once, in the browser’s other tabs too, an
   await expect(connection(other)).toContainText('Connected')
   await expect(card(lane(other, 'To Do'), 'Tune the strings')).toBeVisible()
 
-  // System follows the device's light or dark mode; Light and Dark don't.
+  // System follows the device's light or dark mode; Light and Dark don't. The theme color (an
+  // installed app's title bar) is the page's background each time.
+  await expect.poll(() => themeColor(page)).toEqual(['#ffffff'])
   await page.emulateMedia({ colorScheme: 'dark' })
   await expect.poll(() => background(page)).toBe('rgb(28, 28, 31)')
+  await expect.poll(() => themeColor(page)).toEqual(['#1c1c1f'])
   await choice(page, 'Theme', 'Light').check()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   await expect.poll(() => background(page)).toBe('rgb(255, 255, 255)')
+  await expect.poll(() => themeColor(page)).toEqual(['#ffffff'])
   await page.emulateMedia({ colorScheme: 'light' })
   await choice(page, 'Theme', 'Dark').check()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await expect.poll(() => background(page)).toBe('rgb(28, 28, 31)')
+  await expect.poll(() => themeColor(page)).toEqual(['#1c1c1f'])
   await expect(other.locator('html')).toHaveAttribute('data-theme', 'dark')
   await expect.poll(() => background(other)).toBe('rgb(28, 28, 31)')
+  await expect.poll(() => themeColor(other)).toEqual(['#1c1c1f'])
   await choice(page, 'Theme', 'System').check()
   await expect(page.locator('html')).not.toHaveAttribute('data-theme')
   await expect.poll(() => background(page)).toBe('rgb(255, 255, 255)')
+  await expect.poll(() => themeColor(page)).toEqual(['#ffffff'])
   await expect(other.locator('html')).not.toHaveAttribute('data-theme')
+  await expect.poll(() => themeColor(other)).toEqual(['#ffffff'])
 
   // The accent: the open row's colors, made from it as the Mac app made them.
   await expect(settingsLink(page)).toHaveCSS('background-color', 'rgb(226, 225, 251)')
