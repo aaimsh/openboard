@@ -215,6 +215,12 @@ export function keepLanes(before: LaneView[], now: LaneView[]): LaneView[] {
   return unchanged ? before : kept
 }
 
+/** The lanes Kanban shows: without the Backlog ones when Settings leave out the backlog column (the
+ * List shows every lane). */
+export function kanbanLanes(views: LaneView[], backlogColumn: boolean): LaneView[] {
+  return backlogColumn ? views : views.filter((v) => v.lane.status !== 'backlog')
+}
+
 // --- Filters ---
 
 /** A choice in a select: what it holds, and what it says. */
@@ -289,8 +295,9 @@ export interface NewTaskFields {
   dueComplete: boolean
 }
 
-/** The work item the form makes, with the id made here, or what is wrong with the form. */
-export function newTask(fields: NewTaskFields, project: string, id: string): NewTask | string {
+/** The work item the form makes, with the id made here, or what is wrong with the form. It goes to
+ * the top of its lane when `onTop` (Settings' "Add new work items to the"), else to the bottom. */
+export function newTask(fields: NewTaskFields, project: string, id: string, onTop: boolean): NewTask | string {
   const title = requiredText(fields.title)
   if (title === null) return 'A work item needs a title.'
   if (!fields.dueComplete) return 'Finish the due date, or clear it.'
@@ -307,7 +314,6 @@ export function newTask(fields: NewTaskFields, project: string, id: string): New
     module_id: null,
     label_ids: [],
     assignee_id: fields.assignee === '' ? null : fields.assignee,
-    // At the bottom of its lane, the desktop app's default since M6.
-    on_top: false,
+    on_top: onTop,
   }
 }

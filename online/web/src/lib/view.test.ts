@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { MEMBER, OWNER, SECRET, uid, VIEWER, WEB, world } from './state/fixtures'
-import { findProject, findTask, itemHref, itemOf, pathOf, staffOnly, viewOf, type Place } from './view'
+import { GUEST, MEMBER, OWNER, SECRET, t0, uid, VIEWER, WEB, world } from './state/fixtures'
+import { findProject, findTask, itemHref, itemOf, launchPlace, pathOf, staffOnly, viewOf, type Place } from './view'
 
 const CHANNEL = uid(300)
 const PAGE = uid(400)
@@ -14,6 +14,7 @@ describe('a workspace’s addresses', () => {
     expect(viewOf(['invites'])).toEqual({ kind: 'invites' })
     expect(viewOf(['audit'])).toEqual({ kind: 'audit' })
     expect(viewOf(['account'])).toEqual({ kind: 'account' })
+    expect(viewOf(['settings'])).toEqual({ kind: 'settings' })
     expect(viewOf(['p', 'WEB'])).toEqual({ kind: 'project', key: 'WEB', tab: 'board' })
     expect(viewOf(['p', 'WEB', 'docs'])).toEqual({ kind: 'project', key: 'WEB', tab: 'docs' })
     expect(viewOf(['p', 'WEB', 'archive'])).toEqual({ kind: 'project', key: 'WEB', tab: 'archive' })
@@ -36,6 +37,7 @@ describe('a workspace’s addresses', () => {
       ['invites', 'x'],
       ['audit', 'x'],
       ['account', 'x'],
+      ['settings', 'x'],
       ['p'],
       ['p', 'WEB', 'board'],
       ['p', 'WEB', 'archive', 'x'],
@@ -62,6 +64,7 @@ describe('a workspace’s addresses', () => {
       { kind: 'invites' },
       { kind: 'audit' },
       { kind: 'account' },
+      { kind: 'settings' },
       { kind: 'project', key: 'WEB', tab: 'board' },
       { kind: 'project', key: 'WEB', tab: 'docs' },
       { kind: 'project', key: 'WEB', tab: 'archive' },
@@ -80,8 +83,10 @@ describe('a workspace’s addresses', () => {
   it('keep the owner’s and admins’ screens apart', () => {
     const staff = (['members', 'invites', 'audit'] as const).map((kind) => staffOnly({ kind }))
     expect(staff).toEqual([true, true, true])
-    const others = (['home', 'assigned', 'pinned', 'account', 'not-found'] as const).map((kind) => staffOnly({ kind }))
-    expect(others).toEqual([false, false, false, false, false])
+    const others = (['home', 'assigned', 'pinned', 'account', 'settings', 'not-found'] as const).map((kind) =>
+      staffOnly({ kind }),
+    )
+    expect(others).toEqual([false, false, false, false, false, false])
     expect(staffOnly({ kind: 'project', key: 'WEB', tab: 'board' })).toBe(false)
     expect(staffOnly({ kind: 'channel', id: CHANNEL })).toBe(false)
     expect(staffOnly({ kind: 'doc', id: PAGE })).toBe(false)
@@ -101,6 +106,23 @@ describe('a workspace’s addresses', () => {
     expect(findProject(snap, 'wess')?.id).toBe(uid(WEB))
     // 'ß' is 'SS' in capitals, but no key has it.
     expect(findProject(snap, 'weß')).toBeUndefined()
+  })
+
+  it('open the last viewed project when the app opens, when Settings says so and it can be seen', () => {
+    const board = { kind: 'project', key: 'WEB', tab: 'board' }
+    expect(launchPlace(world(OWNER), 'last_project', uid(WEB))).toEqual(board)
+    expect(launchPlace(world(OWNER), 'last_project', uid(SECRET))).toEqual({ ...board, key: 'SEC' })
+    expect(launchPlace(world(OWNER), 'home', uid(WEB)), 'Home unless asked').toBeNull()
+    expect(launchPlace(world(OWNER), 'last_project', null), 'none viewed yet').toBeNull()
+    expect(launchPlace(world(GUEST), 'last_project', uid(SECRET)), 'one they can’t see (any more)').toBeNull()
+    // A project the page still holds while the server takes it away.
+    const leaving = { ...world(OWNER), me: uid(GUEST) }
+    expect(launchPlace(leaving, 'last_project', uid(WEB)), 'one they still see').toEqual(board)
+    expect(launchPlace(leaving, 'last_project', uid(SECRET)), 'one still held that they can’t see').toBeNull()
+    expect(launchPlace(world(OWNER), 'last_project', uid(77)), 'one deleted').toBeNull()
+    const archived = world(OWNER)
+    archived.projects[uid(WEB)] = { ...archived.projects[uid(WEB)]!, archived_at: t0 }
+    expect(launchPlace(archived, 'last_project', uid(WEB)), 'one archived since').toBeNull()
   })
 })
 

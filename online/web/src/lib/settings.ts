@@ -49,6 +49,18 @@ export const ACCENTS: readonly Accent[] = [
   'graphite',
 ]
 
+export const ACCENT_TITLES: Readonly<Record<Accent, string>> = {
+  indigo: 'Indigo',
+  blue: 'Blue',
+  purple: 'Purple',
+  pink: 'Pink',
+  red: 'Red',
+  orange: 'Orange',
+  green: 'Green',
+  teal: 'Teal',
+  graphite: 'Graphite',
+}
+
 /** Where the open project's theme shows (the Mac app's "Project theme"). */
 export type ProjectThemes = 'window' | 'sidebar' | 'off'
 export const PROJECT_THEMES: readonly ProjectThemes[] = ['window', 'sidebar', 'off']

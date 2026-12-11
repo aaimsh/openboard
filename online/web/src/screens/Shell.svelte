@@ -11,6 +11,7 @@
   import type { Overlay, PageConflict as Crossed } from '../lib/overlay'
   import { leaseEndedText, pageDialogStays } from '../lib/page'
   import { isStaff } from '../lib/people'
+  import { prefs } from '../lib/prefs.svelte'
   import { workspacePath } from '../lib/route'
   import { closeItem, go } from '../lib/router.svelte'
   import { Session } from '../lib/session'
@@ -26,7 +27,7 @@
   import { localDate } from '../lib/state/time'
   import { toasts } from '../lib/toasts'
   import type { Snapshot } from '../lib/types/Snapshot'
-  import { findProject, findTask, itemHref, itemOf, pathOf, staffOnly, viewOf } from '../lib/view'
+  import { findProject, findTask, itemHref, itemOf, launchPlace, pathOf, staffOnly, viewOf } from '../lib/view'
   import Banner from '../parts/Banner.svelte'
   import OverlayFrame from '../parts/Overlay.svelte'
   import Sidebar from '../parts/Sidebar.svelte'
@@ -137,7 +138,11 @@
     opener = null
     fallback = null
     if (!restore) return
-    void tick().then(() => back.find((e): e is HTMLElement => e instanceof HTMLElement && e.isConnected)?.focus())
+    // Without moving the page: what closing showed (a new work item at the bottom of a long list)
+    // stays in sight.
+    void tick().then(() =>
+      back.find((e): e is HTMLElement => e instanceof HTMLElement && e.isConnected)?.focus({ preventScroll: true }),
+    )
   }
 
   /** Shows the change at once and sends it, or tells the person why it can't be made. */
@@ -333,7 +338,7 @@
   const pageHolder = $derived(pageId === null ? null : (pages.lease(pageId)?.user_id ?? null))
   /** What the menus, the shortcuts and Cmd-K act on. */
   const context = $derived<ActionContext | null>(
-    snap === null ? null : { snap, slug, view, task, live, pageHolder, reading },
+    snap === null ? null : { snap, slug, view, task, live, pageHolder, reading, layout: prefs.now.layout },
   )
 
   /** The person chose what to keep of a page's save that crossed someone else's: their text, or both
@@ -358,6 +363,8 @@
   const channelScreen = new Lazy(() => import('./shell/Channel.svelte').then((m) => m.default))
   // So is a page's screen, with the renderer too.
   const pageScreen = new Lazy(() => import('./shell/Page.svelte').then((m) => m.default))
+  // So is Settings, seldom opened.
+  const settingsScreen = new Lazy(() => import('./shell/Settings.svelte').then((m) => m.default))
   // So are chat's dialogs, and a page's.
   const chatDialogs = new Lazy(() => import('./overlays/chat-dialogs'))
   const pageDialogs = new Lazy(() => import('./overlays/page-dialogs'))
@@ -372,6 +379,7 @@
     newPage,
     readPage,
     stopEditing: (doc) => pages.stop(doc),
+    setLayout: (layout) => prefs.set({ layout }),
   }
 
   /** Runs an action from a menu, a shortcut or Cmd-K, if it makes sense where the page is. One that
@@ -560,6 +568,25 @@
     return () => clearInterval(ticking)
   })
 
+  // Settings' "Open at launch": the app opened at Home goes on to the project viewed last, once the
+  // workspace has loaded (and only then: Home chosen later stays Home).
+  let launched = false
+  $effect(() => {
+    if (snap === null || launched) return
+    launched = true
+    const shown = snap
+    untrack(() => {
+      if (view.kind !== 'home' || item !== null) return
+      const place = launchPlace(shown, prefs.now.launch, prefs.now.last_project)
+      if (place !== null) go(workspacePath(slug, ...pathOf(place)), { replace: true })
+    })
+  })
+  // The project on screen is the one viewed last.
+  $effect(() => {
+    const id = project?.id
+    if (id !== undefined && id !== untrack(() => prefs.now.last_project)) prefs.set({ last_project: id })
+  })
+
   // The tab says where it is.
   $effect(() => {
     const name = snap?.workspace.name ?? workspace.name
@@ -571,6 +598,7 @@
       invites: 'Invites',
       audit: 'Audit log',
       account: 'Account',
+      settings: 'Settings',
       'not-found': 'Not found',
     }
     const tabs = {
@@ -686,6 +714,13 @@
     <Audit {snap} {now} />
   {:else if view.kind === 'account'}
     <Account {snap} {live} {now} />
+  {:else if view.kind === 'settings'}
+    {@const Settings = settingsScreen.get()}
+    {#if Settings === null}
+      <div class="body"><div class="pad"><p class="note">Loading…</p></div></div>
+    {:else}
+      <Settings />
+    {/if}
   {:else if view.kind === 'project' && project !== undefined}
     <Project {snap} {project} tab={view.tab} {slug} {today} {live} {reveal} />
   {:else if view.kind === 'channel' && channel !== undefined}

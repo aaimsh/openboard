@@ -33,6 +33,7 @@ function at(me: number, more: Partial<ActionContext> = {}): ActionContext {
     live: true,
     pageHolder: null,
     reading: false,
+    layout: 'kanban',
     ...more,
   }
 }
@@ -82,6 +83,8 @@ describe('Cmd-K', () => {
       'Commands: Archive',
       'Commands: Labels and Modules',
       'Commands: Members & Access',
+      'Commands: Show as List',
+      'Commands: Settings…',
       'Commands: Account…',
       'Commands: Sign Out',
     ])
@@ -104,8 +107,10 @@ describe('Cmd-K', () => {
       'Commands: Archive',
       'Commands: Labels and Modules',
       'Commands: Members & Access',
+      'Commands: Show as List',
       'Commands: Pin WEB-1',
       'Commands: Archive WEB-1',
+      'Commands: Settings…',
       'Commands: Account…',
       'Commands: Sign Out',
     ])
@@ -115,6 +120,7 @@ describe('Cmd-K', () => {
       'Commands: Go to Home',
       'Commands: Show Work Assigned to Me',
       'Commands: Show Pinned',
+      'Commands: Settings…',
       'Commands: Account…',
       'Commands: Sign Out',
     ])
@@ -134,6 +140,7 @@ describe('Cmd-K', () => {
     expect(shown(paletteItems(at(OWNER), 'SHOW'))).toEqual([
       'Commands: Show Work Assigned to Me',
       'Commands: Show Pinned',
+      'Commands: Show as List',
     ])
     expect(shown(paletteItems(at(OWNER), ' web '))).toEqual([
       'Commands: New Work Item in Website…',
@@ -151,6 +158,7 @@ describe('Cmd-K', () => {
     const over = { ...c, task: c.snap.tasks[uid(11)] }
     expect(shown(paletteItems(over, 'unpin'))).toEqual(['Commands: Pin WEB-1'])
     expect(shown(paletteItems(over, 'restore'))).toEqual(['Commands: Archive WEB-1'])
+    expect(shown(paletteItems(c, 'kanban'))).toEqual(['Commands: Show as List'])
   })
 
   it('lists seven work items at most, as the Mac app did', () => {

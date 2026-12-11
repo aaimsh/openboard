@@ -94,6 +94,7 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
   let archived = false
   let viewing = false
   let shelved = false
+  let listed = false
   const CHECKS: Record<ActionId, { from: string; ran: (page: Page) => Promise<void> }> = {
     'new-task': {
       from: board,
@@ -161,6 +162,15 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
     archive: { from: board, ran: (page) => expect(page).toHaveURL(url(`${board}/archive`)) },
     labels: { from: board, ran: (page) => expect(page).toHaveURL(url(`${board}/labels`)) },
     access: { from: board, ran: (page) => expect(page).toHaveURL(url(`${board}/access`)) },
+    // The board shows the other way: the List, a section per lane, or Kanban again.
+    layout: {
+      from: board,
+      ran: async (page) => {
+        listed = !listed
+        await expect(main(page).locator('.list')).toHaveCount(listed ? 1 : 0)
+        await expect(main(page).locator('.board')).toHaveCount(listed ? 0 : 1)
+      },
+    },
     pin: {
       from: item,
       ran: async (page) => {
@@ -227,6 +237,7 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
         await expect(main(page).getByRole('button', { name: button, exact: true })).toBeEnabled()
       },
     },
+    settings: { from: board, ran: (page) => expect(page).toHaveURL(url('/w/acme/settings')) },
     account: { from: board, ran: (page) => expect(page).toHaveURL(url('/w/acme/account')) },
     'sign-out': {
       from: '/w/acme',
@@ -251,7 +262,13 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
         await workspaceMenu(page).click()
         // The Page menu's says what it does now.
         const now =
-          a.id === 'edit-page' ? /^(Edit|View) Page/ : a.id === 'archive-page' ? /^(Archive|Restore) Page/ : null
+          a.id === 'edit-page'
+            ? /^(Edit|View) Page/
+            : a.id === 'archive-page'
+              ? /^(Archive|Restore) Page/
+              : a.id === 'layout'
+                ? /^Show as (List|Kanban)/
+                : null
         entry =
           now === null ? named(page.getByRole('menuitem'), a.name) : page.getByRole('menuitem').filter({ hasText: now })
       }
@@ -285,6 +302,7 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
         'new-page': 'New Page in Commands',
         'edit-page': `${viewing ? 'Edit' : 'View'} Page`,
         'archive-page': `${shelved ? 'Restore' : 'Archive'} Page`,
+        layout: `Show as ${listed ? 'Kanban' : 'List'}`,
         pin: `${pinned ? 'Unpin' : 'Pin'} CMDS-1`,
         'archive-task': `${archived ? 'Restore' : 'Archive'} CMDS-1`,
         'channel-members': 'Members of #cmds-room',
@@ -340,6 +358,8 @@ test('Cmd-K finds the work items, projects and modules the person can see, in an
     /^\s*Archive/,
     /^\s*Labels and Modules/,
     /^\s*Members & Access/,
+    /^\s*Show as List/,
+    /^\s*Settings…/,
     /^\s*Account…/,
     /^\s*Sign Out/,
   ])

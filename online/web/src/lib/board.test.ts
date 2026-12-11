@@ -10,6 +10,7 @@ import {
   edgeStep,
   FIRST_BATCH,
   indexAt,
+  kanbanLanes,
   keepLanes,
   labelChoices,
   laneAt,
@@ -317,6 +318,15 @@ describe('the board’s lanes', () => {
     expect(byName(kept, 'In Progress')).toBe(byName(now, 'In Progress'))
     expect(keepLanes(before, now.slice(1)).length, 'a lane went').toBe(3)
   })
+
+  it('leave out every Backlog lane in Kanban when Settings say so', () => {
+    const s = world(OWNER)
+    s.lanes[uid(105)] = lane(105, WEB, 'Someday', 'backlog', 'e')
+    const views = board(s, uid(WEB), {}, null)
+    expect(views.map((v) => v.lane.name)).toEqual(['Backlog', 'To Do', 'In Progress', 'Done', 'Someday'])
+    expect(kanbanLanes(views, true), 'the same lanes, unchanged').toBe(views)
+    expect(kanbanLanes(views, false).map((v) => v.lane.name)).toEqual(['To Do', 'In Progress', 'Done'])
+  })
 })
 
 describe('the board’s filters', () => {
@@ -397,7 +407,7 @@ describe('a new work item', () => {
   }
 
   it('carries what the form says, with the id made here, at the bottom of its lane', () => {
-    expect(newTask(fields, uid(WEB), 'made-here')).toEqual({
+    expect(newTask(fields, uid(WEB), 'made-here', false)).toEqual({
       id: 'made-here',
       project_id: uid(WEB),
       lane_id: uid(TODO),
@@ -414,17 +424,21 @@ describe('a new work item', () => {
     })
   })
 
+  it('goes to the top of its lane when Settings say so', () => {
+    expect(newTask(fields, uid(WEB), 'made-here', true)).toMatchObject({ id: 'made-here', on_top: true })
+  })
+
   it('leaves out the assignee and the due date when they are empty', () => {
-    const made = newTask({ ...fields, assignee: '', due: '' }, uid(WEB), 'id')
+    const made = newTask({ ...fields, assignee: '', due: '' }, uid(WEB), 'id', false)
     expect(made).toMatchObject({ assignee_id: null, due_date: null })
   })
 
   it('needs a title and a whole due date', () => {
-    expect(newTask({ ...fields, title: ' \n ' }, uid(WEB), 'id')).toBe('A work item needs a title.')
-    expect(newTask({ ...fields, due: '', dueComplete: false }, uid(WEB), 'id')).toBe(
+    expect(newTask({ ...fields, title: ' \n ' }, uid(WEB), 'id', false)).toBe('A work item needs a title.')
+    expect(newTask({ ...fields, due: '', dueComplete: false }, uid(WEB), 'id', false)).toBe(
       'Finish the due date, or clear it.',
     )
-    expect(newTask({ ...fields, due: '275760-09-13' }, uid(WEB), 'id')).toBe('Due dates are YYYY-MM-DD.')
-    expect(newTask({ ...fields, due: '2026-02-30' }, uid(WEB), 'id')).toBe('Due dates are YYYY-MM-DD.')
+    expect(newTask({ ...fields, due: '275760-09-13' }, uid(WEB), 'id', false)).toBe('Due dates are YYYY-MM-DD.')
+    expect(newTask({ ...fields, due: '2026-02-30' }, uid(WEB), 'id', false)).toBe('Due dates are YYYY-MM-DD.')
   })
 })

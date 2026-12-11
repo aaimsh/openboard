@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { glyphColors, named, PRIORITY_MARKS } from './colors'
+import { accentLook, glyphColors, mix, named, PRIORITY_MARKS } from './colors'
 import { project } from './state/fixtures'
 
 describe('colors', () => {
@@ -33,5 +33,23 @@ describe('colors', () => {
       low: ['▮', '#1c7ed6'],
       none: ['–', '#adb5bd'],
     })
+  })
+
+  it('give each accent its color, and the faint and darker ones made from it (M6’s)', () => {
+    // Indigo is the prototype's own.
+    expect(accentLook('indigo')).toEqual({
+      color: '#5b54e8',
+      ink: ['#4a43d4', '#a5a1ff'],
+      selected: ['#e2e1fb', '#35345a'],
+    })
+    // The others: text darker on light and lighter on dark; a selected row's background faint.
+    expect(accentLook('blue')).toEqual({
+      color: '#1c7ed6',
+      ink: ['#186bb6', '#82b8e8'],
+      selected: ['#d6e8f8', '#1c4063'],
+    })
+    expect(accentLook('graphite').color).toBe('#868e96')
+    expect(mix('#000000', '#ffffff', 0.5), 'half way, rounded').toBe('#808080')
+    expect(mix('#102030', '#102030', 0.3)).toBe('#102030')
   })
 })

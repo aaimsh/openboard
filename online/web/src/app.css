@@ -57,8 +57,8 @@ ul.plain,ol.plain{list-style:none;margin:0;padding:0}
 .side>.me{border-top:1px solid var(--line);padding:8px 10px;display:flex;align-items:center;gap:8px}
 .side>.me .t{flex:1;line-height:1.2}.side>.me small{color:var(--mute);display:block;font-size:11px}
 .side>.me small .pres{display:inline-block;width:7px;height:7px}
-/* Not the prototype's: Account, open, shows as the sidebar's rows do. */
-.side>.me a.x[aria-current=page]{background:var(--sel);color:var(--acc-ink)}
+/* Not the prototype's: Account and Settings, open, show as the sidebar's rows do. */
+.side>.me a.x[aria-current=page],.ws a.x[aria-current=page]{background:var(--sel);color:var(--acc-ink)}
 .av{width:22px;height:22px;border-radius:50%;display:inline-grid;place-items:center;color:#fff;font-size:10px;font-weight:700;flex:none}
 .av.l{width:30px;height:30px;font-size:12px}.av.off{filter:grayscale(1);opacity:.5}
 .glyph{border-radius:5px;flex:none;display:inline-grid;place-items:center;font-weight:700;color:#fff}
@@ -120,7 +120,7 @@ table.t select{border:1px solid var(--line);background:var(--bg);border-radius:6
 .board{display:flex;gap:12px;padding:16px 20px;height:100%;overflow-x:auto;align-items:flex-start}
 .lane{width:280px;flex:none;background:var(--panel);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;max-height:100%}
 .lane h3{margin:0;padding:10px 12px 6px;font-size:13px;display:flex;align-items:center;gap:6px}
-.lane h3 .st{font-size:10px;font-weight:600;color:var(--faint);border:1px solid var(--line);border-radius:4px;padding:0 4px;white-space:nowrap}
+.lane h3 .st,.list h3 .st{font-size:10px;font-weight:600;color:var(--faint);border:1px solid var(--line);border-radius:4px;padding:0 4px;white-space:nowrap}
 .lane h3 .cnt{margin-inline-start:auto}
 .cards{list-style:none;margin:0;padding:4px 8px 8px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;min-height:40px;position:relative}
 .card{background:var(--bg);border:1px solid var(--line);border-radius:9px;box-shadow:0 1px 1px rgb(0 0 0/.04);position:relative;flex:none}
@@ -132,7 +132,7 @@ table.t select{border:1px solid var(--line);background:var(--bg);border-radius:6
 .card[data-drag]{cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .card.flash{animation:flash 1.6s}
 @keyframes flash{0%,40%{box-shadow:0 0 0 3px var(--acc)}100%{box-shadow:0 0 0 0 transparent}}
-@media(prefers-reduced-motion:reduce){.card.flash{animation:none;box-shadow:0 0 0 3px var(--acc)}}
+@media(prefers-reduced-motion:reduce){.card.flash,.list li.flash{animation:none;box-shadow:0 0 0 3px var(--acc)}}
 .card .top{display:flex;align-items:center;gap:6px;margin-bottom:3px}
 .card .top .sp{flex:1}
 .card .ttl{font-size:13px;line-height:1.4;unicode-bidi:plaintext;text-align:start;overflow-wrap:anywhere}
@@ -146,6 +146,39 @@ table.t select{border:1px solid var(--line);background:var(--bg);border-radius:6
 .slot{border:1.5px dashed var(--faint);border-radius:9px;background:var(--hover);flex:none}
 .lifted{position:fixed;left:0;top:0;z-index:40;cursor:grabbing;will-change:transform}
 .lifted .card{box-shadow:var(--shadow);border-color:var(--faint)}
+
+/* Not the prototype's: M6's Settings and the board's Display menu, Compact cards, what a Done lane's
+   window hides, and the List layout (a section per lane, a row per work item, which the browser
+   skips out of sight as it does cards). */
+.filters .sp{flex:1}
+input[type=radio],input[type=checkbox]{accent-color:var(--acc)}
+.choices,.checks{display:flex;flex-wrap:wrap;gap:4px 16px}
+.checks.col{flex-direction:column;gap:2px}
+.choices label,.checks label,label.check{display:inline-flex;align-items:center;gap:6px}
+.choices input,.checks input,label.check input{margin:0}
+.disp svg.i{color:var(--mute)}.disp[aria-expanded=true]{background:var(--hover)}.disp[aria-expanded=true] svg.i{transform:rotate(180deg)}
+.pop{position:fixed;z-index:30;background:var(--bg);box-shadow:var(--shadow);border-radius:10px;overflow:auto;max-width:calc(100vw - 16px)}
+.display{width:280px;padding:12px;display:flex;flex-direction:column;gap:12px;font-size:13px}
+.display:focus{outline:none}
+.display .part{display:flex;flex-direction:column}.display .note{margin:0 0 4px}
+.hid{font-size:11px;color:var(--faint);margin:0;padding:0 12px 8px}
+.board.compact .cards{gap:4px}
+.board.compact .card>.open{padding:5px 8px;contain-intrinsic-block-size:auto 56px}
+.board.compact .card .top{margin-bottom:1px}.board.compact .card .props{margin-top:3px}
+.list{padding:16px 20px;display:flex;flex-direction:column;gap:20px;max-width:1100px}
+.list.compact{gap:12px}
+.list h3{margin:0 0 2px;padding:4px 6px 6px;font-size:13px;display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line)}
+.list h3 .x{margin-inline-start:auto;padding:2px}.list h3 .x:disabled{opacity:.45;cursor:not-allowed}
+.list section>.note{padding:4px 6px;margin:0}
+.list .hid{padding:4px 6px 0}
+.rows>li{content-visibility:auto;contain-intrinsic-block-size:auto 32px;border-radius:6px}
+.rows a{display:flex;align-items:center;gap:8px;min-height:32px;padding:3px 6px;border-radius:6px;color:inherit;text-decoration:none;font-size:13px}
+.list.compact .rows>li{contain-intrinsic-block-size:auto 24px}.list.compact .rows a{min-height:24px;padding:1px 6px}
+.rows a:hover{background:var(--hover)}.rows a:focus-visible{outline-offset:-2px}
+.rows .ref{min-width:56px;flex:none}
+.rows .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:plaintext}
+.rows .props{display:flex;gap:4px;flex:none;align-items:center}
+.list li.flash{animation:flash 1.6s}
 
 /* Overlays: one at a time */
 .scrim{position:absolute;inset:0;background:rgb(0 0 0/.25);display:flex;z-index:20}

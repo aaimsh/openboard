@@ -125,9 +125,12 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   (and the dialogs that keep the person from signing out), `toasts.ts` the toasts; `settings.ts`
   this browser's settings (Settings and the board's Display menu), kept in its storage: a value
   that is missing or not understood takes its default, and another tab's changes are read again;
-  `board.ts` the board's rules: where a dropped card goes and what the server is told, the slot,
-  scrolling near edges and with the wheel, the filters' choices, a new work item, how many cards a
-  long lane draws each frame; `drag.svelte.ts` dragging cards with the pointer, as the Mac app's
+  `prefs.svelte.ts` those settings as state the screens follow, and the look they give the page
+  (light or dark, the accent's colors, made by `colors.ts` as M6 made them); `board.ts` the
+  board's rules: where a dropped card goes and what the server is told, the slot, scrolling near
+  edges and with the wheel, the filters' choices, a new work item (at the top or bottom of its lane,
+  as Settings say), the lanes Kanban shows, how many cards a long lane (or rows a List section)
+  draws each frame; `drag.svelte.ts` dragging cards with the pointer, as the Mac app's
   `BoardDrag.swift` does (it measures the page and moves things; the rules stay in `board.ts`);
   `motion.ts` cards a change moves sliding to their new place, only those in sight, and none for
   people who ask their system for less motion; `search.ts` searching by halving, so the slot and the
@@ -196,7 +199,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   signing out, which ask or wait while changes are on their way, the
   screens in `screens/shell/` (`Members.svelte` the owner's and admins' list of people,
   `Invites.svelte` the links that still work, `Audit.svelte` the audit log, `Account.svelte` the
-  person's name, password and sessions, `Channel.svelte` a channel or direct message: its header
+  person's name, password and sessions, `Settings.svelte` this browser's settings, loaded the first
+  time it opens, `Channel.svelte` a channel or direct message: its header
   (a private channel's members, Edit),
   its messages drawn a screen at a time (virtua) with older pages coming in as it is scrolled up,
   the New line, the composer with what `@` suggests, editing and deleting one's own messages, who
@@ -206,8 +210,9 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   (their text shows as they type it) or why it can only be read, the editor beside the text
   formatted, with what `@` offers by the caret, and where it is mentioned; a page opens to edit for
   people who can edit it; loaded the first time a page opens) with
-  a project's tabs in `screens/shell/project/` (the board, `Docs.svelte` its pages and New page,
-  the archive,
+  a project's tabs in `screens/shell/project/` (the board: `Board.svelte` its filters, Kanban's
+  lanes (`Lane.svelte`) or the List (`List.svelte`, a section per lane in `ListSection.svelte`),
+  and `Display.svelte` the Display menu; `Docs.svelte` its pages and New page, the archive,
   labels and modules, `Access.svelte` who can do what in it and why),
   and the one thing open over the page, from `screens/overlays/` in `parts/Overlay.svelte`:
   `TaskSheet.svelte` the work item, which saves its fields when they are left and when it closes,
@@ -225,14 +230,16 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   share (`Menu.svelte` a menu of the table's
   actions, as the workspace's name and the work item's ⋯ show them, `Suggestions.svelte` the list
   `@` offers above the text it writes into, under a work item's notes, or by the caret in a page's
-  editor), `src/fonts/` IBM Plex
+  editor, `CardFace.svelte` what a card shows, `TaskChips.svelte` a work item's chips as Settings
+  show them, on cards and List rows, `Choices.svelte` one of a few choices as radio buttons),
+  `src/fonts/` IBM Plex
   Sans Arabic and IBM Plex Mono (OFL), served by the server itself.
   `tests/spec/` the cases the Rust rules answer (`crates/ob-shared/tests/web_spec.rs`), which the
   ports must answer alike. `scripts/` compresses the build and checks its size budget. `tests/e2e/`
   the browser tests (Playwright), run against a real ob-server on a database of their own
   (`tests/e2e/server.mjs`); `speed.spec.ts` measures the plan's speed targets on the demo's
-  projects, a board of 1,000 work items, a channel of 10,000 messages and a page of 256 KB edited
-  while someone reads it, `arabic.spec.ts` every screen in Arabic, chat's and pages' included, `guest.spec.ts` M3's exit check, a guest's whole path from
+  projects, a board of 1,000 work items (as Kanban and as the List), a channel of 10,000 messages
+  and a page of 256 KB edited while someone reads it, `arabic.spec.ts` every screen in Arabic, chat's and pages' included, `guest.spec.ts` M3's exit check, a guest's whole path from
   invite to reset link in two browsers, and M4's, a guest seeing and finding only their project's
   channel and their own conversations, in the page and from the server, `chat-session.spec.ts`
   people's chat sessions (`session.ts` and the store) run under Node against the server, without
@@ -253,7 +260,9 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   keeping pages in order: New page, History and Restore, Move, Archive and Restore, the Page menu's
   keys, and pages in Cmd-K and after `@` in the composer and notes; `docs-exit.spec.ts` M5's exit
   check in two browsers (what one types shows in the other's page within 2 s, one editor at a
-  time, and a save that crossed another's after a dropped connection keeps both texts).
+  time, and a save that crossed another's after a dropped connection keeps both texts);
+  `settings.spec.ts` M6's Settings (each choice shown at once, in the browser's other tabs too, and
+  kept), the board's Display menu, and the List layout.
 
 ## Build and check
 
@@ -303,7 +312,7 @@ and leaves it behind; `scripts/pg-dev.sh clean` drops them.
   10,000 messages scrolls at the display's frame rate, and a page of 256 KB edits at it, for the
   person typing and someone reading (`web/tests/e2e/speed.spec.ts`). On long lists, work only on
   what is in sight or what changed: the browser skips cards out of sight (`content-visibility`), a
-  long lane draws in batches, a channel draws only the messages in sight (virtua), a change touches
+  long lane (or a List section) draws in batches, a channel draws only the messages in sight (virtua), a change touches
   only the cards it changes, and a page's text is drawn a block at a time.
 - No inline scripts and nothing from other sites: the Content-Security-Policy allows only the
   server's own files. Browsers sign in with an HttpOnly cookie, so the page never holds a token.

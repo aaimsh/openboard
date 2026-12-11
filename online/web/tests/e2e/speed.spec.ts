@@ -374,6 +374,75 @@ test('a board of 1,000 work items draws in under 150 ms', async ({ browser, play
   expect(problems).toEqual([])
 })
 
+test('a board of 1,000 work items in the List layout draws in under 150 ms', async ({
+  browser,
+  playwright,
+  baseURL,
+}, info) => {
+  const o = await owner(playwright, baseURL!)
+  const { large: big } = await made(o, playwright, baseURL!)
+  const { page, problems } = await live(browser)
+  await openBoard(page, big.key, big.count)
+  await page.keyboard.press('Shift+L')
+  await expect(page.locator('.list .rows > li')).toHaveCount(big.count)
+
+  // As the board: drawn when the rows fill the screen (or all are drawn); a long section draws the
+  // rest over the next frames, which is noted too, with the longest frame meanwhile.
+  const shown: number[] = []
+  const filled: number[] = []
+  const longest: number[] = []
+  for (let n = 0; n < 6; n++) {
+    await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Home', exact: true }).click()
+    await expect(greeting(page)).toBeVisible()
+    const r = await page.evaluate(
+      async ({ key, count }) => {
+        let last = 0
+        let slowest = 0
+        const frame = () =>
+          new Promise<void>((done) =>
+            requestAnimationFrame(() =>
+              setTimeout(() => {
+                const now = performance.now()
+                if (last > 0) slowest = Math.max(slowest, now - last)
+                last = now
+                done()
+              }),
+            ),
+          )
+        const rows = () => document.querySelectorAll('.list .rows > li').length
+        const drawn = () => {
+          const list = document.querySelector('.list')
+          const box = list?.parentElement
+          return (
+            !!list &&
+            !!box &&
+            (rows() >= count || list.getBoundingClientRect().bottom >= box.getBoundingClientRect().bottom)
+          )
+        }
+        await frame()
+        const link = document.querySelector<HTMLAnchorElement>(`nav a[href="/w/acme/p/${key}"]`)!
+        const start = performance.now()
+        last = 0
+        link.click()
+        do await frame()
+        while (!drawn())
+        const shown = performance.now() - start
+        while (rows() < count) await frame()
+        return { shown, filled: performance.now() - start, slowest }
+      },
+      { key: big.key, count: big.count },
+    )
+    shown.push(r.shown)
+    filled.push(r.filled)
+    longest.push(r.slowest)
+  }
+  report(info, `The List of ${big.count} work items, from the click on it to drawn`, shown)
+  report(info, '...until every row is in the page', filled)
+  report(info, '...the longest frame meanwhile', longest)
+  for (const t of shown) expect(t, 'from the click to the List drawn').toBeLessThan(DRAW_MS)
+  expect(problems).toEqual([])
+})
+
 test('dragging a card across a board of 1,000 work items keeps the display’s frame rate', async ({
   browser,
   playwright,

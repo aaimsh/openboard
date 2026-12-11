@@ -2,6 +2,7 @@
   import { untrack } from 'svelte'
   import { defaultLane, newTask } from '../../lib/board'
   import { newId } from '../../lib/id'
+  import { prefs } from '../../lib/prefs.svelte'
   import { KIND_TITLES, PRIORITIES, PRIORITY_TITLES, TASK_KINDS } from '../../lib/state/model'
   import type { Op } from '../../lib/state/ops'
   import { assignable, lanes } from '../../lib/state/query'
@@ -44,7 +45,8 @@
     e.preventDefault()
     const dueComplete = !dueField.validity.badInput
     const fields = { title, notes, lane: laneId, kind, priority, assignee, due, dueComplete }
-    const made = newTask(fields, project.id, newId())
+    // At the top or bottom of its lane, as Settings say.
+    const made = newTask(fields, project.id, newId(), prefs.now.new_items === 'top')
     if (typeof made === 'string') {
       error = made
       return

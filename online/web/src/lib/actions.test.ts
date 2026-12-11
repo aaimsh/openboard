@@ -12,6 +12,7 @@ import {
 } from './actions'
 import { parseShortcut, Shortcuts } from './keys'
 import type { Overlay } from './overlay'
+import type { Layout } from './settings'
 import {
   chatWorld,
   DM_OWNER_MEMBER,
@@ -44,6 +45,7 @@ function at(me: number, more: Partial<ActionContext> = {}): ActionContext {
     live: true,
     pageHolder: null,
     reading: false,
+    layout: 'kanban',
     ...more,
   }
 }
@@ -95,6 +97,9 @@ class Host implements ActionHost {
   stopEditing(doc: string) {
     this.calls.push(`stop editing ${doc}`)
   }
+  setLayout(layout: Layout) {
+    this.calls.push(`show as ${layout}`)
+  }
 }
 
 function run(id: ActionId, c: ActionContext): (string | Overlay | Op)[] {
@@ -138,6 +143,7 @@ describe('the table of actions', () => {
       archive: ['3'],
       labels: ['4'],
       access: ['5'],
+      layout: ['shift+l'],
       pin: ['p'],
       'archive-task': ['e'],
       'channel-members': ['shift+u'],
@@ -146,6 +152,7 @@ describe('the table of actions', () => {
       'page-history': ['shift+h'],
       'move-page': ['shift+m'],
       'archive-page': ['shift+a'],
+      settings: ['g s'],
       account: ['g u'],
       'sign-out': ['alt+shift+q'],
     })
@@ -189,12 +196,14 @@ describe('the table of actions', () => {
       'Archive',
       'Labels and Modules',
       'Members & Access',
+      'Show as List',
       'Channel Members…',
       'Edit Channel…',
       'Edit or View Page',
       'Page History…',
       'Move Page…',
       'Archive or Restore Page',
+      'Settings…',
       'Account…',
       'Sign Out',
     ])
@@ -233,6 +242,8 @@ describe('the table of actions', () => {
       'archive',
       'labels',
       'access',
+      'layout',
+      'settings',
       'account',
       'sign-out',
     ])
@@ -249,6 +260,7 @@ describe('the table of actions', () => {
       'members',
       'invites',
       'audit',
+      'settings',
       'account',
       'sign-out',
     ])
@@ -267,9 +279,10 @@ describe('the table of actions', () => {
     expect(ready(archived)).not.toContain('new-page')
 
     expect(ready(sheet(MEMBER))).toEqual([
-      ...ready(at(MEMBER)).slice(0, -2),
+      ...ready(at(MEMBER)).slice(0, -3),
       'pin',
       'archive-task',
+      'settings',
       'account',
       'sign-out',
     ])
@@ -288,11 +301,11 @@ describe('the table of actions', () => {
     expect(ready(pinning), "a pin the server hasn't made yet can't be taken away").not.toContain('pin')
   })
 
-  it("gives the owner's and admins' actions to them only, as their screens are; Account is everyone's", () => {
+  it("gives the owner's and admins' actions to them only, as their screens are; Account and Settings are everyone's", () => {
     const staff: ActionId[] = ['invite', 'members', 'invites', 'audit']
     for (const who of [MEMBER, VIEWER, GUEST]) {
       expect(ready(at(who)).filter((id) => staff.includes(id)), `person ${who}`).toEqual([])
-      expect(ready(at(who)), `person ${who}`).toContain('account')
+      expect(ready(at(who)), `person ${who}`).toEqual(expect.arrayContaining(['settings', 'account', 'layout']))
     }
     const admin = at(MEMBER)
     admin.snap.people[uid(MEMBER)] = { ...admin.snap.people[uid(MEMBER)]!, role: 'admin' }
@@ -350,6 +363,9 @@ describe('the table of actions', () => {
     expect(run('invites', c)).toEqual(['/w/acme/invites'])
     expect(run('audit', c)).toEqual(['/w/acme/audit'])
     expect(run('account', c)).toEqual(['/w/acme/account'])
+    expect(run('settings', c)).toEqual(['/w/acme/settings'])
+    expect(run('layout', c)).toEqual(['show as list'])
+    expect(run('layout', { ...c, layout: 'list' })).toEqual(['show as kanban'])
     expect(run('board', { ...c, view: { kind: 'project', key: 'web', tab: 'archive' } }), 'the key as it is').toEqual([
       '/w/acme/p/WEB',
     ])
@@ -400,6 +416,24 @@ describe('the table of actions', () => {
     expect(run('edit-channel', c)).toEqual([{ kind: 'edit-channel', channel: uid(LEADS) }])
     expect(action('channel-members').paletteLabel?.(c)).toBe('Members of #leads…')
     expect(action('edit-channel').paletteLabel?.(c)).toBe('Edit #leads…')
+  })
+
+  it('shows a board as a list or as Kanban, where a board is on screen, and says which it will do', () => {
+    const layout = action('layout')
+    expect(layout.available(at(VIEWER)), 'anyone who sees the board').toBe(true)
+    expect(readiness(layout, at(OWNER, { live: false })), 'offline too: it changes only this browser').toBe('ready')
+    for (const view of [
+      { kind: 'home' },
+      { kind: 'project', key: 'WEB', tab: 'docs' },
+      { kind: 'project', key: 'NOPE', tab: 'board' },
+      { kind: 'settings' },
+    ] as View[]) {
+      expect(layout.available(at(OWNER, { view })), JSON.stringify(view)).toBe(false)
+    }
+    expect(layout.menuLabel!(at(OWNER))).toBe('Show as List')
+    expect(layout.paletteLabel!(at(OWNER))).toBe('Show as List')
+    expect(layout.menuLabel!(at(OWNER, { layout: 'list' }))).toBe('Show as Kanban')
+    expect(layout.paletteLabel!(at(OWNER, { layout: 'list' }))).toBe('Show as Kanban')
   })
 
   it("names the project and the work item where the page can't be seen: in Cmd-K, and in the item's menu", () => {

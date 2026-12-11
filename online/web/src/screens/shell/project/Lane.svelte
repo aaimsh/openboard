@@ -3,8 +3,9 @@
   import { drawnCards, FIRST_BATCH, laneItems, nextLimit, showsStatus } from '../../../lib/board'
   import type { CardDrag } from '../../../lib/drag.svelte'
   import { ListGlide } from '../../../lib/motion'
+  import { hiddenNote, type CardFields } from '../../../lib/settings'
   import { STATUS_TITLES } from '../../../lib/state/model'
-  import { refFor, type LaneView } from '../../../lib/state/query'
+  import { refFor, type DoneWindow, type LaneView } from '../../../lib/state/query'
   import type { Snapshot } from '../../../lib/types/Snapshot'
   import { itemHref } from '../../../lib/view'
   import CardFace from '../../../parts/CardFace.svelte'
@@ -15,6 +16,10 @@
     snap: Snapshot
     projectKey: string
     today: string
+    /** What Settings show on cards. */
+    show: CardFields
+    /** How much of a Done lane's finished work shows. */
+    doneWindow: DoneWindow
     /** The person can edit the project... */
     canEdit: boolean
     /** ...and the page is live, so they can now. */
@@ -25,7 +30,7 @@
     onadd: (lane: string) => void
   }
 
-  let { view, snap, projectKey, today, canEdit, editable, drag, reveal, onadd }: Props = $props()
+  let { view, snap, projectKey, today, show, doneWindow, canEdit, editable, drag, reveal, onadd }: Props = $props()
   const id = $derived(view.lane.id)
   const done = $derived(view.lane.status === 'done')
   // Each lane follows only its own part of a drag, so a moving slot redraws one lane.
@@ -95,6 +100,7 @@
             labels={snap.labels}
             modules={snap.modules}
             {projectKey}
+            {show}
             {done}
             {today}
             href={item.task.number > 0 ? itemHref(refFor(projectKey, item.task.number)) : undefined}
@@ -103,6 +109,7 @@
       </li>
     {/each}
   </ol>
+  {#if view.hidden > 0}<p class="hid">{hiddenNote(view.hidden, doneWindow)}</p>{/if}
   {#if canEdit}
     <button type="button" class="addc" disabled={!editable} onclick={() => onadd(id)}
       ><Icon name="plus" /> Add work item</button

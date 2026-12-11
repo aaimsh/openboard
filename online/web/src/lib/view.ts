@@ -7,6 +7,7 @@
 //   /invites           Invites (the owner and admins only)
 //   /audit             the audit log (the owner and admins only)
 //   /account           the person's own account
+//   /settings          this browser's settings
 //   /p/WEB             the board of the project with key WEB
 //   /p/WEB/docs        its pages
 //   /p/WEB/archive     its archive
@@ -22,6 +23,7 @@
 //
 // A work item opens over whichever screen is open: `?item=WEB-12` after any of them. An item that
 // isn't there, or that the person can't see, is Not found in the same way.
+import type { Launch } from './settings'
 import type { ProjectRecord } from './types/ProjectRecord'
 import type { Snapshot } from './types/Snapshot'
 import type { TaskRecord } from './types/TaskRecord'
@@ -41,6 +43,7 @@ export type View =
   | { kind: 'invites' }
   | { kind: 'audit' }
   | { kind: 'account' }
+  | { kind: 'settings' }
   | { kind: 'project'; key: string; tab: Tab }
   | { kind: 'channel'; id: string }
   | { kind: 'doc'; id: string }
@@ -50,7 +53,7 @@ export type View =
 export type Place = Exclude<View, { kind: 'not-found' }>
 
 const TABS: Readonly<Record<string, Tab>> = { docs: 'docs', archive: 'archive', labels: 'labels', access: 'access' }
-const SCREENS = ['assigned', 'pinned', 'members', 'invites', 'audit', 'account'] as const
+const SCREENS = ['assigned', 'pinned', 'members', 'invites', 'audit', 'account', 'settings'] as const
 const STAFF_ONLY: ReadonlySet<View['kind']> = new Set(['members', 'invites', 'audit'])
 
 export function viewOf(path: readonly string[]): View {
@@ -79,6 +82,7 @@ export function pathOf(view: Place): string[] {
     case 'invites':
     case 'audit':
     case 'account':
+    case 'settings':
       return [view.kind]
     case 'project':
       return view.tab === 'board' ? ['p', view.key] : ['p', view.key, view.tab]
@@ -99,6 +103,15 @@ export function staffOnly(view: View): boolean {
 export function findProject(snap: Snapshot, key: string): ProjectRecord | undefined {
   const wanted = key.replace(/[a-z]/g, (c) => c.toUpperCase())
   return Object.values(snap.projects).find((p) => p.key === wanted && level(snap, p.id) > Level.None)
+}
+
+/** Where the app goes when it opens at Home (Settings' "Open at launch"): the project viewed last,
+ * if Settings says so and the person can still see it, not archived; else it stays at Home (null). */
+export function launchPlace(snap: Snapshot, launch: Launch, last: string | null): Place | null {
+  if (launch !== 'last_project' || last === null || !Object.hasOwn(snap.projects, last)) return null
+  const project = snap.projects[last]!
+  if (project.archived_at !== null || level(snap, last) === Level.None) return null
+  return { kind: 'project', key: project.key, tab: 'board' }
 }
 
 /** The work item the address opens over its screen (`?item=WEB-12`), as written. */

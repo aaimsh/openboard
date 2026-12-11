@@ -97,6 +97,14 @@
         >{name}</b
       ><Icon name="chev" />
     </Menu>
+    <!-- How the app looks and works in this browser, beside the workspace's name as in the Mac app. -->
+    <a
+      class="x"
+      href={href({ kind: 'settings' })}
+      title="Settings"
+      aria-label="Settings"
+      aria-current={current(view.kind === 'settings')}><Icon name="settings" /></a
+    >
   </div>
   {#if snap !== null}
     <button

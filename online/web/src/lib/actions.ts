@@ -6,6 +6,7 @@
 import type { Overlay } from './overlay'
 import { isStaff } from './people'
 import { workspacePath } from './route'
+import type { Layout } from './settings'
 import { Level } from './state/access'
 import { canEditChannel, canMakeChannels, channelById } from './state/chat'
 import { canCreate, level as pageLevel, levelUnarchived, visibleDoc } from './state/docs'
@@ -46,6 +47,7 @@ export type ActionId =
   | 'archive'
   | 'labels'
   | 'access'
+  | 'layout'
   | 'pin'
   | 'archive-task'
   | 'channel-members'
@@ -54,6 +56,7 @@ export type ActionId =
   | 'page-history'
   | 'move-page'
   | 'archive-page'
+  | 'settings'
   | 'account'
   | 'sign-out'
 
@@ -70,6 +73,8 @@ export interface ActionContext {
   pageHolder: string | null
   /** This person picked View on the page on screen: they read it rather than edit it. */
   reading: boolean
+  /** How boards show in this browser (Settings, the Display menu). */
+  layout: Layout
 }
 
 /** What actions act through: the signed-in page. */
@@ -88,6 +93,8 @@ export interface ActionHost {
   readPage(reading: boolean): void
   /** What was typed in a page is saved, then the page is let go. */
   stopEditing(doc: string): void
+  /** Boards show so in this browser from now on. */
+  setLayout(layout: Layout): void
 }
 
 export interface Action {
@@ -178,6 +185,11 @@ function pinned(c: ActionContext) {
 function editOrView(c: ActionContext): string {
   if (pageEditable(c) === undefined) return 'Edit or View Page'
   return c.reading ? 'Edit Page' : 'View Page'
+}
+
+/** Kanban or List, as it would act on the board. */
+function otherLayout(c: ActionContext): string {
+  return c.layout === 'kanban' ? 'Show as List' : 'Show as Kanban'
 }
 
 /** Archive or Restore, as it would act on the page on screen. */
@@ -283,6 +295,21 @@ export const ACTIONS: readonly Action[] = [
   tab('archive', 'Archive', '3', 'archive'),
   tab('labels', 'Labels and Modules', '4', 'labels'),
   tab('access', 'Members & Access', '5', 'access'),
+  {
+    id: 'layout',
+    name: 'Kanban or List',
+    menu: 'View',
+    keys: ['shift+l'],
+    palette: true,
+    // A setting of this browser's, so it waits for nothing.
+    changes: false,
+    // Where a board is on screen, which shows the other way at once (Settings keeps it for every
+    // board).
+    available: (c) => c.view.kind === 'project' && c.view.tab === 'board' && shown(c) !== undefined,
+    menuLabel: otherLayout,
+    paletteLabel: otherLayout,
+    run: (c, host) => host.setLayout(c.layout === 'kanban' ? 'list' : 'kanban'),
+  },
   {
     id: 'pin',
     name: 'Pin or Unpin Work Item',
@@ -421,6 +448,7 @@ export const ACTIONS: readonly Action[] = [
       host.change({ type: 'ArchiveDoc', id: page.id })
     },
   },
+  goTo('settings', 'Settings…', 'g s', 'settings', 'Account'),
   goTo('account', 'Account…', 'g u', 'account', 'Account'),
   {
     id: 'sign-out',

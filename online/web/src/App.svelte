@@ -2,8 +2,10 @@
   import { api, ApiError } from './lib/api'
   import type { Back, Meta } from './lib/auth'
   import type { Me } from './lib/me'
+  import { applyLook, prefs } from './lib/prefs.svelte'
   import { parseRoute, workspacePath } from './lib/route'
   import { followAddresses, go, here } from './lib/router.svelte'
+  import { SETTINGS_KEY } from './lib/settings'
   import Toasts from './parts/Toasts.svelte'
   import Join from './screens/Join.svelte'
   import Link from './screens/Link.svelte'
@@ -34,6 +36,17 @@
   )
 
   $effect(() => followAddresses())
+
+  // Light or dark and the accent color as this browser's Settings say, on every screen.
+  $effect(() => applyLook(document.documentElement, prefs.now))
+  // Settings changed in another tab of this browser show here too.
+  $effect(() => {
+    const changed = (e: StorageEvent) => {
+      if (e.key === SETTINGS_KEY || e.key === null) prefs.reread()
+    }
+    addEventListener('storage', changed)
+    return () => removeEventListener('storage', changed)
+  })
 
   async function load() {
     try {
