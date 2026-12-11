@@ -168,6 +168,7 @@ describe('the table of actions', () => {
       'archive-page': ['shift+a'],
       settings: ['g s'],
       account: ['g u'],
+      'new-api-token': ['n t'],
       'sign-out': ['alt+shift+q'],
     })
   })
@@ -227,6 +228,7 @@ describe('the table of actions', () => {
       'Archive or Restore Page',
       'Settings…',
       'Account…',
+      'New API Token…',
       'Sign Out',
     ])
     const item = menu(sheet(OWNER), ITEM_MENUS)
@@ -275,6 +277,7 @@ describe('the table of actions', () => {
       'delete-project',
       'settings',
       'account',
+      'new-api-token',
       'sign-out',
     ])
     expect(ready(at(OWNER, { view: { kind: 'home' } })), 'no project on screen').toEqual([
@@ -294,6 +297,7 @@ describe('the table of actions', () => {
       'manage-projects',
       'settings',
       'account',
+      'new-api-token',
       'sign-out',
     ])
     expect(ready(at(OWNER, { view: { kind: 'project', key: 'NOPE', tab: 'board' } })), 'a project not there').toEqual(
@@ -311,11 +315,12 @@ describe('the table of actions', () => {
     expect(ready(archived)).not.toContain('new-page')
 
     expect(ready(sheet(MEMBER))).toEqual([
-      ...ready(at(MEMBER)).slice(0, -3),
+      ...ready(at(MEMBER)).slice(0, -4),
       'pin',
       'archive-task',
       'settings',
       'account',
+      'new-api-token',
       'sign-out',
     ])
     expect(ready(sheet(VIEWER)), 'viewers pin, and archive nothing').toEqual(
@@ -333,11 +338,13 @@ describe('the table of actions', () => {
     expect(ready(pinning), "a pin the server hasn't made yet can't be taken away").not.toContain('pin')
   })
 
-  it("gives the owner's and admins' actions to them only, as their screens are; Account and Settings are everyone's", () => {
+  it("gives the owner's and admins' actions to them only, as their screens are; Account, API tokens and Settings are everyone's", () => {
     const staff: ActionId[] = ['invite', 'import', 'members', 'invites', 'audit']
     for (const who of [MEMBER, VIEWER, GUEST]) {
       expect(ready(at(who)).filter((id) => staff.includes(id)), `person ${who}`).toEqual([])
-      expect(ready(at(who)), `person ${who}`).toEqual(expect.arrayContaining(['settings', 'account', 'layout']))
+      expect(ready(at(who)), `person ${who}`).toEqual(
+        expect.arrayContaining(['settings', 'account', 'new-api-token', 'layout']),
+      )
     }
     const admin = at(MEMBER)
     admin.snap.people[uid(MEMBER)] = { ...admin.snap.people[uid(MEMBER)]!, role: 'admin' }
@@ -363,6 +370,7 @@ describe('the table of actions', () => {
       'delete-project',
       'pin',
       'archive-task',
+      'new-api-token',
     ])
     const guest = at(GUEST, { live: false })
     expect(readiness(action('new-project'), guest), "what can't be done at all isn't waiting").toBe('unavailable')
@@ -414,6 +422,9 @@ describe('the table of actions', () => {
     expect(run('pin', c)).toEqual([{ type: 'Pin', project_id: uid(WEB), kind: 'task', item_id: uid(11) }])
     expect(run('archive-task', c)).toEqual([{ type: 'ArchiveTask', id: uid(11) }])
     expect(run('sign-out', c)).toEqual(['sign out'])
+    // New API Token… opens over Account, which lists the tokens (the Mac app's, M7).
+    expect(run('new-api-token', c)).toEqual(['/w/acme/account', { kind: 'new-token' }])
+    expect(run('new-api-token', { ...c, view: { kind: 'account' } })).toEqual([{ kind: 'new-token' }])
 
     const pinned = sheet(OWNER)
     pinned.snap.pins = { [uid(700)]: pin(700, WEB, 11, 'task', 'a') }

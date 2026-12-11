@@ -309,6 +309,15 @@ test('every action has its menu item, which shows its shortcut, its shortcut, an
     // comes first (the Project menu is before the Account menu).
     settings: { from: '/w/acme', ran: (page) => expect(page).toHaveURL(url('/w/acme/settings')) },
     account: { from: board, ran: (page) => expect(page).toHaveURL(url('/w/acme/account')) },
+    // Over Account, which lists the tokens.
+    'new-api-token': {
+      from: board,
+      ran: async (page) => {
+        await expect(page.getByRole('dialog', { name: 'New API Token' })).toBeVisible()
+        await expect(page).toHaveURL(url('/w/acme/account'))
+        await page.keyboard.press('Escape')
+      },
+    },
     'sign-out': {
       from: '/w/acme',
       ran: async (page) => {
@@ -439,6 +448,7 @@ test('Cmd-K finds the work items, projects and modules the person can see, in an
     /^\s*Show as List/,
     /^\s*Settings…/,
     /^\s*Account…/,
+    /^\s*New API Token…/,
     /^\s*Sign Out/,
   ])
   await page.keyboard.press('Escape')

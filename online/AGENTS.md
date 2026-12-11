@@ -173,7 +173,11 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   rows; `project-access.ts` a project's Members & access tab's rules (the add row offers the first
   person who can be added; a guest picked as manager is added as editor, and told so);
   `audit.ts` the audit log read a page at a time, and who each row names; `account.ts` Account's
-  rules (the name Save sends, when a password can be sent, a session's last use);
+  rules (the name Save sends, when a password can be sent, a session's last use); `tokens.ts` API
+  tokens' rules (a name as the server takes it, what New API Token… offers and asks for, the lines
+  that sign `ob` in to this server, Account's rows: an expired token stays listed) and
+  `token-list.svelte.ts` the person's tokens, read each time Account opens (one made heads the
+  list, one revoked leaves it, once the server answers);
   `clipboard.ts` copying a link, the older way where the page can't use the Clipboard API (a
   plain-http server); `markdown.ts` notes, messages and pages as HTML
   (markdown-it with HTML off: each block's direction from its first letter, checklists, links that
@@ -228,8 +232,9 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   or wait while changes are on their way, the
   screens in `screens/shell/` (`Members.svelte` the owner's and admins' list of people,
   `Invites.svelte` the links that still work, `Audit.svelte` the audit log, `Account.svelte` the
-  person's name, password and sessions, `Settings.svelte` this browser's settings (and Data's
-  Import… for the owner and admins), loaded the first time it opens, `Pinned.svelte` the person's
+  person's name, password, sessions and API tokens, loaded the first time it opens,
+  `Settings.svelte` this browser's settings (and Data's Import… for the owner and admins), loaded
+  the first time it opens, `Pinned.svelte` the person's
   pins by project, each dragged or moved with Alt and the arrows among its project's pins, and
   Unpin, loaded the first time it opens, `Channel.svelte` a channel or direct message: its header
   (a private channel's members, Edit),
@@ -270,14 +275,17 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   project the person can see, the active ones dragged into the workspace's order, archived,
   restored and deleted by their managers, `DeleteProject.svelte` the question before a project goes
   with everything in it, `Import.svelte` an export file merged into the workspace or replacing every
-  project in it), `src/parts/` pieces they
+  project in it; and API tokens', a chunk of their own (`token-dialogs.ts`): `NewToken.svelte` its
+  name, what it may do and when it expires, `TokenReady.svelte` the new token shown once, with Copy
+  and the lines that sign `ob` in, even when New API Token was closed before the server answered,
+  `RevokeToken.svelte` the question before a token stops working), `src/parts/` pieces they
   share (`Popover.svelte` a panel over a page that isn't dimmed, which a click beside it closes,
   `ProjectGlyph.svelte` a project's icon on its colors, `Menu.svelte` a menu of the table's
   actions, as the workspace's name and the work item's ⋯ show them, `Suggestions.svelte` the list
   `@` offers above the text it writes into, under a work item's notes, or by the caret in a page's
   editor, `CardFace.svelte` what a card shows, `TaskChips.svelte` a work item's chips as Settings
-  show them, on cards and List rows, `Choices.svelte` one of a few choices as radio buttons),
-  `src/fonts/` IBM Plex
+  show them, on cards and List rows, `Choices.svelte` one of a few choices as radio buttons, in a
+  row or a column), `src/fonts/` IBM Plex
   Sans Arabic and IBM Plex Mono (OFL), served by the server itself.
   `tests/spec/` the cases the Rust rules answer (`crates/ob-shared/tests/web_spec.rs`), which the
   ports must answer alike. `scripts/` compresses the build and checks its size budget. `tests/e2e/`

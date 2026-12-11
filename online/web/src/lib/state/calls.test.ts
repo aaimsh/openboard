@@ -4,6 +4,36 @@ import { callRequest, importText, type Call } from './calls'
 import { OWNER, uid, world } from './fixtures'
 import { canImport } from './query'
 
+describe('API tokens', () => {
+  // ob-client's m7_tests: api_token_calls_ask_the_workspace_and_a_missing_expiry_means_never.
+  it('are asked of the workspace, and a token that never expires says so with null', () => {
+    const ws = uid(9)
+    const cases: [Call, string, string, unknown][] = [
+      [{ type: 'ApiTokens' }, 'GET', `/workspaces/${ws}/api-tokens`, undefined],
+      [
+        { type: 'MakeApiToken', name: 'Claude on my laptop', scope: 'write', expires_in_days: 90 },
+        'POST',
+        `/workspaces/${ws}/api-tokens`,
+        { name: 'Claude on my laptop', scope: 'write', expires_in_days: 90 },
+      ],
+      // The server reads null as "never"; leaving it out would mean its default, 90 days.
+      [
+        { type: 'MakeApiToken', name: 'Reports', scope: 'read', expires_in_days: null },
+        'POST',
+        `/workspaces/${ws}/api-tokens`,
+        { name: 'Reports', scope: 'read', expires_in_days: null },
+      ],
+      [{ type: 'RevokeApiToken', id: uid(5) }, 'DELETE', `/workspaces/${ws}/api-tokens/${uid(5)}`, undefined],
+    ]
+    for (const [call, method, path, body] of cases) {
+      const req = callRequest(call, ws)
+      expect([req.method, req.path, req.body], JSON.stringify(call)).toEqual([method, path, body])
+    }
+    const never = callRequest(cases[2]![0], ws).body as Record<string, unknown>
+    expect(Object.hasOwn(never, 'expires_in_days')).toBe(true)
+  })
+})
+
 describe('importing an OpenBoard file', () => {
   it('goes to the workspace with its mode and who sees new projects', () => {
     const file = { format: 'openboard', version: 8, projects: [] }

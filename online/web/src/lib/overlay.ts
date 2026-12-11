@@ -2,6 +2,8 @@
 // page under it can't be used until it closes. (A work item's sheet has an address of its own,
 // `?item=WEB-12`, and shows when nothing else is open.)
 import type { ImportJob } from './import.svelte'
+import type { ApiTokenRecord } from './types/ApiTokenRecord'
+import type { MadeApiToken } from './types/MadeApiToken'
 
 /** Someone saved a work item's notes while this person's save was on its way. */
 export interface NotesConflict {
@@ -69,3 +71,9 @@ export type Overlay =
   | { kind: 'delete-project'; project: string; fromManage: boolean }
   /** An export file picked to import: Merge or Replace All, then what came in. */
   | { kind: 'import'; job: ImportJob }
+  /** API tokens, Account's: a new one (its name, what it may do, when it expires); the new token,
+   * shown this once (the server keeps only its hash), with how to sign `ob` in; revoking one,
+   * asked first. */
+  | { kind: 'new-token' }
+  | { kind: 'token-made'; made: MadeApiToken }
+  | { kind: 'revoke-token'; token: ApiTokenRecord }

@@ -13,6 +13,8 @@
   import { me as meIn } from '../../lib/state/query'
   import { REFUSALS } from '../../lib/state/store'
   import { toasts } from '../../lib/toasts'
+  import { NO_TOKENS, tokenRow, TOKENS_NOTE } from '../../lib/tokens'
+  import type { ApiTokenRecord } from '../../lib/types/ApiTokenRecord'
   import type { PersonRecord } from '../../lib/types/PersonRecord'
   import type { SessionInfo } from '../../lib/types/SessionInfo'
   import type { Snapshot } from '../../lib/types/Snapshot'
@@ -39,6 +41,12 @@
   let ending = $state<string[]>([])
   let table = $state<HTMLElement>()
   let sessionsHeading: HTMLElement
+  // The person's API tokens (M7's), read again each time the screen opens.
+  const tokens = shell.tokens
+  const tokenRows = $derived(tokens.list?.map((t) => tokenRow(t, now)) ?? null)
+  let newToken: HTMLButtonElement
+  let tokenTable = $state<HTMLElement>()
+  let tokensHeading: HTMLElement
 
   function message(e: unknown): string {
     return e instanceof ApiError ? e.message : String(e)
@@ -108,11 +116,23 @@
     ;(stays ?? left[Math.min(index, left.length - 1)] ?? sessionsHeading).focus()
   }
 
-  untrack(() => void readSessions())
+  /** Revoke asks first. Once the token is revoked, the keyboard goes to the next Revoke, or the one
+   * before, or to the API Tokens heading. */
+  function revokeToken(token: ApiTokenRecord, button: HTMLElement) {
+    const buttons = [...(tokenTable?.querySelectorAll<HTMLElement>('button.revoke') ?? [])]
+    const index = buttons.indexOf(button)
+    const next = buttons[index + 1] ?? buttons[index - 1] ?? tokensHeading
+    shell.open({ kind: 'revoke-token', token }, next)
+  }
+
+  untrack(() => {
+    void readSessions()
+    void tokens.read()
+  })
 </script>
 
 <!-- The prototype's Account, with M3's choices: the password checked before it is sent, the
-     server's reason shown under it, and the sessions read from the server. -->
+     server's reason shown under it, and the sessions read from the server; and M7's API Tokens. -->
 <div class="head"><h1>Account</h1></div>
 <div class="body">
   <div class="pad account">
@@ -190,6 +210,58 @@
         </tbody>
       </table>
     {/if}
+    <div class="tokens-head">
+      <h3 id="{id}-tokens" tabindex="-1" bind:this={tokensHeading}>API Tokens</h3>
+      <button
+        type="button"
+        class="btn s"
+        disabled={!live}
+        title={offline}
+        bind:this={newToken}
+        onclick={() => shell.open({ kind: 'new-token' }, newToken)}>New API Token…</button
+      >
+    </div>
+    <p class="note">{TOKENS_NOTE}</p>
+    {#if tokens.failed !== null}
+      <div class="row">
+        <span class="err" role="alert">{tokens.failed}</span>
+        <button type="button" class="btn s" onclick={() => tokens.read()}>Try again</button>
+      </div>
+    {/if}
+    {#if tokenRows === null}
+      {#if tokens.failed === null}<p class="muted">Loading…</p>{/if}
+    {:else if tokenRows.length === 0}
+      <p class="muted">{NO_TOKENS}</p>
+    {:else}
+      <table class="t tokens" aria-labelledby="{id}-tokens" bind:this={tokenTable}>
+        <thead>
+          <tr><th>Token</th><th>Last used</th><th>Expires</th><td></td></tr>
+        </thead>
+        <tbody>
+          {#each tokenRows as row (row.token.id)}
+            {@const busy = tokens.revoking.includes(row.token.id)}
+            <tr>
+              <td>
+                <div class="name"><bdi>{row.token.name}</bdi></div>
+                <div class="muted about">{row.about}</div>
+              </td>
+              <td class="muted">{row.used}</td>
+              <td class={[row.expired && 'expired', row.token.expires_at === null && 'muted']}>{row.expires}</td>
+              <td>
+                <button
+                  type="button"
+                  class="btn s d revoke"
+                  aria-label="{busy ? 'Revoking' : 'Revoke'} {row.token.name}"
+                  title={offline}
+                  disabled={!live || busy}
+                  onclick={(e) => revokeToken(row.token, e.currentTarget)}>{busy ? 'Revoking…' : 'Revoke'}</button
+                >
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    {/if}
   </div>
 </div>
 
@@ -211,5 +283,30 @@
   }
   .row .err {
     margin: 0;
+  }
+  .tokens-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 24px 0 0;
+  }
+  .tokens-head h3 {
+    margin: 0;
+  }
+  /* The name gets the room; what the token may do and when it was made go under it. */
+  .tokens .name {
+    overflow-wrap: anywhere;
+  }
+  .tokens .about {
+    font-size: 12px;
+  }
+  .tokens th,
+  .tokens td:nth-child(2),
+  .tokens td:nth-child(3) {
+    white-space: nowrap;
+  }
+  .expired {
+    color: var(--red);
   }
 </style>

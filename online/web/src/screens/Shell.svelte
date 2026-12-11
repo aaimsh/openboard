@@ -33,6 +33,7 @@
   import { localDate } from '../lib/state/time'
   import { themePreview } from '../lib/theme-preview.svelte'
   import { toasts } from '../lib/toasts'
+  import { Tokens } from '../lib/token-list.svelte'
   import type { Snapshot } from '../lib/types/Snapshot'
   import {
     findProject,
@@ -59,7 +60,6 @@
   import PageUnsaved from './overlays/PageUnsaved.svelte'
   import Palette from './overlays/Palette.svelte'
   import TaskSheet from './overlays/TaskSheet.svelte'
-  import Account from './shell/Account.svelte'
   import Assigned from './shell/Assigned.svelte'
   import Audit from './shell/Audit.svelte'
   import Home from './shell/Home.svelte'
@@ -475,15 +475,20 @@
     if (text !== null) toasts.show(text)
   }
 
-  setShellContext({ change, open, call, chat, pages })
+  // The person's API tokens, as Account lists them (read each time it opens) and its dialogs change
+  // them.
+  const tokens = new Tokens(call)
+
+  setShellContext({ change, open, call, chat, pages, tokens })
 
   // A channel's page is its own chunk, with the Markdown renderer and the list that draws only the
   // messages in sight: most visits never open one.
   const channelScreen = new Lazy(() => import('./shell/Channel.svelte').then((m) => m.default))
   // So is a page's screen, with the renderer too.
   const pageScreen = new Lazy(() => import('./shell/Page.svelte').then((m) => m.default))
-  // So is Settings, seldom opened, and Pinned, with dragging its rows.
+  // So is Settings, seldom opened, and Account, with its API tokens, and Pinned, with dragging its rows.
   const settingsScreen = new Lazy(() => import('./shell/Settings.svelte').then((m) => m.default))
+  const accountScreen = new Lazy(() => import('./shell/Account.svelte').then((m) => m.default))
   const pinnedScreen = new Lazy(() => import('./shell/Pinned.svelte').then((m) => m.default))
   // So are chat's dialogs, and a page's.
   const chatDialogs = new Lazy(() => import('./overlays/chat-dialogs'))
@@ -493,6 +498,8 @@
   const themeEditor = new Lazy(() => import('./overlays/ThemeEditor.svelte').then((m) => m.default))
   // And Manage Projects, a project's Delete question and Import.
   const manageDialogs = new Lazy(() => import('./overlays/manage-dialogs'))
+  // And API tokens': New API Token, the new token shown once, and Revoke's question.
+  const tokenDialogs = new Lazy(() => import('./overlays/token-dialogs'))
 
   // The table of actions (lib/actions.ts) gives the menus, the shortcuts and Cmd-K; this runs them.
   const host: ActionHost = {
@@ -879,7 +886,12 @@
   {:else if view.kind === 'audit'}
     <Audit {snap} {now} />
   {:else if view.kind === 'account'}
-    <Account {snap} {live} {now} />
+    {@const Account = accountScreen.get()}
+    {#if Account === null}
+      <div class="body"><div class="pad"><p class="note">Loading…</p></div></div>
+    {:else}
+      <Account {snap} {live} {now} />
+    {/if}
   {:else if view.kind === 'settings'}
     {@const Settings = settingsScreen.get()}
     {#if Settings === null}
@@ -1030,6 +1042,17 @@
     {#key overlay.job}
       <dialogs.Import job={overlay.job} workspace={snap.workspace.name} {live} onclose={close} />
     {/key}
+  {/if}
+{:else if overlay?.kind === 'new-token' || overlay?.kind === 'token-made' || overlay?.kind === 'revoke-token'}
+  {@const dialogs = tokenDialogs.get()}
+  {#if dialogs === null}
+    <OverlayFrame name="Loading" late onclose={close}><p class="note">Loading…</p></OverlayFrame>
+  {:else if overlay.kind === 'new-token'}
+    <dialogs.NewToken {live} onclose={close} />
+  {:else if overlay.kind === 'token-made'}
+    <dialogs.TokenReady made={overlay.made} {now} onclose={close} />
+  {:else}
+    <dialogs.RevokeToken token={overlay.token} {live} onclose={close} />
   {/if}
 {:else if task !== undefined && context !== null}
   {#key task.id}

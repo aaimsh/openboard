@@ -1,7 +1,7 @@
 // Requests whose answer the page needs, not only "accepted" (ob_client::calls): a new invite or
 // reset link (shown once: the server keeps only its hash), the audit log, the person's sessions,
 // a new password, messages found or mentioning a work item or a page, a page's history, an import
-// and what it brought. Nothing is
+// and what it brought, the person's API tokens (a new one's secret shown once too). Nothing is
 // shown before the answer, so they don't go through the store's changes shown at once; the live
 // session sends them in the same queue as the changes, so an invite naming a project made a moment
 // ago arrives after that project, and a search finds the message just sent.
@@ -11,6 +11,7 @@ import type { InviteProjectRecord } from '../types/InviteProjectRecord'
 import type { MessageRecord } from '../types/MessageRecord'
 import type { JsonValue } from '../types/serde_json/JsonValue'
 import type { Snapshot } from '../types/Snapshot'
+import type { TokenScope } from '../types/TokenScope'
 import type { Visibility } from '../types/Visibility'
 import type { WorkspaceRole } from '../types/WorkspaceRole'
 import { isolated } from './text'
@@ -40,6 +41,13 @@ export type Call =
    * or replacing them all; new projects open to every member or private. The answer is an
    * `ImportSummary`, and every page of the workspace reloads. */
   | { type: 'Import'; mode: ImportMode; visibility: Visibility; file: JsonValue }
+  /** The person's API tokens in the workspace that aren't revoked, newest first. */
+  | { type: 'ApiTokens' }
+  /** A new API token for the person, in the workspace. The answer, a `MadeApiToken`, carries its
+   * secret this once. `expires_in_days` null: it never expires. */
+  | { type: 'MakeApiToken'; name: string; scope: TokenScope; expires_in_days: number | null }
+  /** Ends one of the person's API tokens at once. */
+  | { type: 'RevokeApiToken'; id: string }
 
 /** What an import does with the workspace's projects. */
 export type ImportMode = 'merge' | 'replace'
@@ -92,6 +100,17 @@ export function callRequest(call: Call, ws: string): CallRequest {
         path: `/workspaces/${ws}/import?mode=${call.mode}&visibility=${call.visibility}`,
         body: call.file,
       }
+    case 'ApiTokens':
+      return { method: 'GET', path: `/workspaces/${ws}/api-tokens` }
+    case 'MakeApiToken':
+      // `null` is "never"; a missing one would be the server's default.
+      return {
+        method: 'POST',
+        path: `/workspaces/${ws}/api-tokens`,
+        body: { name: call.name, scope: call.scope, expires_in_days: call.expires_in_days },
+      }
+    case 'RevokeApiToken':
+      return { method: 'DELETE', path: `/workspaces/${ws}/api-tokens/${call.id}` }
   }
 }
 

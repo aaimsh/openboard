@@ -1,7 +1,7 @@
 // The Account screen's rules: the name Save sends, when a password can be sent (M3's people.rs
 // account), and each session's last use.
 import { describe, expect, it } from 'vitest'
-import { lastUsed, nameToSave, passwordProblem } from './account'
+import { lastUsed, nameToSave, PASSWORD_NOTE, passwordProblem } from './account'
 import type { SessionInfo } from './types/SessionInfo'
 
 describe('the name', () => {
@@ -16,6 +16,13 @@ describe('the name', () => {
 })
 
 describe('the password', () => {
+  it('says what a new one signs out, and that API tokens keep working (M7)', () => {
+    expect(PASSWORD_NOTE).toBe(
+      'Changing your password signs out your other sessions. API tokens keep working until they expire or you ' +
+        'revoke them below.',
+    )
+  })
+
   it('needs the current one, and a new one of at least 10 characters', () => {
     expect(passwordProblem('', 'a new one 123')).toBe('Type your current password.')
     expect(passwordProblem('the old one', '123456789')).toBe('Use at least 10 characters.')

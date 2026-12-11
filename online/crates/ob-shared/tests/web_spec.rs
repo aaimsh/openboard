@@ -1,8 +1,8 @@
 //! The rules the web app ports to TypeScript, written out as cases for its tests
 //! (`web/tests/spec/`), so they check that it answers as this crate does: the access rule, search
 //! folding and scoring, order keys, project keys, chat's names, messages, mentions and live frames,
-//! and pages' titles, text and times. `scripts/web-types.sh` runs this with `OB_SPEC_DIR` set;
-//! without it, it does nothing.
+//! pages' titles, text and times, and API tokens' names and lifetimes. `scripts/web-types.sh` runs
+//! this with `OB_SPEC_DIR` set; without it, it does nothing.
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
@@ -18,6 +18,7 @@ use ob_shared::docs::{doc_content, doc_title};
 use ob_shared::fold::fold;
 use ob_shared::position::{key_between, spread};
 use ob_shared::rules::keys::{normalized_key, parse_ref, suggested_key, unique_key};
+use ob_shared::rules::tokens::{DEFAULT_TOKEN_DAYS, MAX_TOKEN_DAYS, MAX_TOKEN_NAME, token_days, token_name};
 use ob_shared::search::score::{TaskText, module_matches, project_matches, query_words, score_task};
 use ob_shared::wire::Live;
 use serde_json::{Value, json};
@@ -36,6 +37,7 @@ fn export_spec() {
         ("search.json", search()),
         ("chat.json", chat()),
         ("docs.json", docs()),
+        ("tokens.json", tokens()),
     ] {
         std::fs::write(dir.join(name), one_case_a_line(&cases) + "\n").unwrap();
     }
@@ -668,4 +670,48 @@ fn docs() -> Value {
     })
     .collect();
     json!({ "titles": titles, "contents": contents, "times": times })
+}
+
+/// API tokens: names as the server stores them or refuses them, and the lifetimes it takes (the
+/// dialog's choices among them).
+fn tokens() -> Value {
+    let names: Vec<Value> = [
+        "  Claude on my laptop ",
+        "",
+        "   ",
+        "two\nlines",
+        "a\rb",
+        "Laptop\n",
+        "\r\nCI\r\n",
+        "\u{85}Night agent\u{a0}",
+        "\u{feff}x",
+        "x\u{2028}y",
+        "tab\there",
+        "وكيل المساء",
+        &"ع".repeat(MAX_TOKEN_NAME),
+        &"ع".repeat(MAX_TOKEN_NAME + 1),
+        &"😀".repeat(MAX_TOKEN_NAME),
+        &"😀".repeat(MAX_TOKEN_NAME + 1),
+        &"x".repeat(MAX_TOKEN_NAME + 1),
+        &format!("  {}  ", "a".repeat(MAX_TOKEN_NAME)),
+        &"e\u{301}".repeat(MAX_TOKEN_NAME / 2),
+        &"e\u{301}".repeat(MAX_TOKEN_NAME / 2 + 1),
+    ]
+    .into_iter()
+    .map(|name| match token_name(name) {
+        Ok(stored) => json!([name, stored, null]),
+        Err(e) => json!([name, null, e.message]),
+    })
+    .collect();
+    let days: Vec<Value> = [None, Some(-1), Some(0), Some(1), Some(30), Some(90), Some(365), Some(366)]
+        .into_iter()
+        .map(|d| json!([d, token_days(d).is_ok()]))
+        .collect();
+    json!({
+        "max_name": MAX_TOKEN_NAME,
+        "default_days": DEFAULT_TOKEN_DAYS,
+        "max_days": MAX_TOKEN_DAYS,
+        "names": names,
+        "days": days,
+    })
 }

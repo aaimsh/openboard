@@ -5,6 +5,7 @@ import type { Call } from './state/calls'
 import type { ShownMessage, Thread } from './state/chat'
 import type { Editing, LiveText } from './state/docs'
 import type { Op } from './state/ops'
+import type { Tokens } from './token-list.svelte'
 import type { DocLease } from './types/DocLease'
 
 export interface ShellContext {
@@ -22,6 +23,8 @@ export interface ShellContext {
   chat: ChatContext
   /** Pages beside the snapshot: who is editing which, and what they type. */
   pages: PagesContext
+  /** The person's API tokens in this workspace, as Account lists them and its dialogs change them. */
+  tokens: Tokens
 }
 
 export interface ChatContext {

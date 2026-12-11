@@ -1,7 +1,7 @@
 // Every action of the signed-in page, once: its name, its menu, its shortcuts, whether Cmd-K offers
 // it, where it makes sense, and what it does. The workspace menu, the work item's menu, the
 // shortcuts and Cmd-K are all made from this table, so an action can't have one without the
-// others (the Mac app's `actions.rs`, with M2's to M6's actions). Closing isn't an action here:
+// others (the Mac app's `actions.rs`, with M2's to M7's actions). Closing isn't an action here:
 // whatever is open over the page closes with Esc and its × button.
 import { canReorder } from './manage-projects'
 import type { Overlay } from './overlay'
@@ -67,6 +67,7 @@ export type ActionId =
   | 'archive-page'
   | 'settings'
   | 'account'
+  | 'new-api-token'
   | 'sign-out'
 
 /** Where the page is, and who is looking. */
@@ -563,6 +564,23 @@ export const ACTIONS: readonly Action[] = [
   },
   goTo('settings', 'Settings…', 'g s', 'settings', 'Account'),
   goTo('account', 'Account…', 'g u', 'account', 'Account'),
+  {
+    id: 'new-api-token',
+    name: 'New API Token…',
+    menu: 'Account',
+    // N for the new things, as New Page, New Channel and New Direct Message.
+    keys: ['n t'],
+    palette: true,
+    // Making it is all the dialog does: it waits while offline, as Account's button.
+    changes: true,
+    // Everyone's: a guest's agent works on what the guest can (M7's).
+    available: () => true,
+    // Over Account, which lists the person's tokens (the Mac app's, M7).
+    run: (c, host) => {
+      if (c.view.kind === 'account') host.open({ kind: 'new-token' })
+      else host.openAt(address(c, { kind: 'account' }), { kind: 'new-token' })
+    },
+  },
   {
     id: 'sign-out',
     name: 'Sign Out',

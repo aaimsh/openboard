@@ -1,5 +1,5 @@
 // The Account screen (M3's people.rs account): the person's name, their password, and where they
-// are signed in.
+// are signed in. Its API tokens (M7's) are tokens.ts's.
 import { ago } from './sheet'
 import { requiredText } from './state/rules'
 import type { SessionInfo } from './types/SessionInfo'
@@ -7,7 +7,10 @@ import type { SessionInfo } from './types/SessionInfo'
 /** The shortest password the server takes (ob-server's MIN_PASSWORD_LEN). */
 export const MIN_PASSWORD = 10
 
-export const PASSWORD_NOTE = 'Changing your password signs out your other sessions.'
+/** M7's: API tokens are for agents, which a new password doesn't stop. */
+export const PASSWORD_NOTE =
+  'Changing your password signs out your other sessions. API tokens keep working until they expire or you revoke ' +
+  'them below.'
 export const PASSWORD_CHANGED = 'Password changed. Your other sessions are signed out.'
 export const SESSION_ENDED = 'Session revoked. That computer is signed out at its next request.'
 

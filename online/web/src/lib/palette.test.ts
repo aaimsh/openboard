@@ -94,6 +94,7 @@ describe('Cmd-K', () => {
       'Commands: Delete Website…',
       'Commands: Settings…',
       'Commands: Account…',
+      'Commands: New API Token…',
       'Commands: Sign Out',
     ])
     const c = at(OWNER)
@@ -128,6 +129,7 @@ describe('Cmd-K', () => {
       'Commands: Archive WEB-1',
       'Commands: Settings…',
       'Commands: Account…',
+      'Commands: New API Token…',
       'Commands: Sign Out',
     ])
     // A guest: none of the owner's and admins' commands, and no project's away from one.
@@ -138,6 +140,7 @@ describe('Cmd-K', () => {
       'Commands: Show Pinned',
       'Commands: Settings…',
       'Commands: Account…',
+      'Commands: New API Token…',
       'Commands: Sign Out',
     ])
   })
@@ -149,6 +152,7 @@ describe('Cmd-K', () => {
       'Commands: New Page in Website (offline)',
       'Commands: New Channel… (offline)',
       'Commands: New Direct Message…',
+      'Commands: New API Token… (offline)',
     ])
   })
 

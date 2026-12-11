@@ -160,7 +160,7 @@ table.t select{border:1px solid var(--line);background:var(--bg);border-radius:6
 .filters .sp{flex:1}
 input[type=radio],input[type=checkbox]{accent-color:var(--acc)}
 .choices,.checks{display:flex;flex-wrap:wrap;gap:4px 16px}
-.checks.col{flex-direction:column;gap:2px}
+.checks.col,.choices.col{flex-direction:column;gap:2px}
 .choices label,.checks label,label.check{display:inline-flex;align-items:center;gap:6px}
 .choices input,.checks input,label.check input{margin:0}
 .disp svg.i{color:var(--mute)}.disp[aria-expanded=true]{background:var(--hover)}.disp[aria-expanded=true] svg.i{transform:rotate(180deg)}

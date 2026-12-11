@@ -8,14 +8,16 @@
     titles: Readonly<Record<T, string>>
     value: T
     onchange: (value: T) => void
+    /** One under another, for choices that say more than a word. */
+    column?: boolean
   }
 
-  let { name, labelledby, options, titles, value, onchange }: Props = $props()
+  let { name, labelledby, options, titles, value, onchange, column = false }: Props = $props()
 </script>
 
-<!-- One of a few choices (Settings, the Display menu), as radio buttons: the arrow keys move
-     between them, and a choice shows at once. -->
-<div class="choices" role="radiogroup" aria-labelledby={labelledby}>
+<!-- One of a few choices (Settings, the Display menu, the New API Token dialog), as radio buttons:
+     the arrow keys move between them, and a choice shows at once. -->
+<div class={['choices', column && 'col']} role="radiogroup" aria-labelledby={labelledby}>
   {#each options as option (option)}
     <label
       ><input type="radio" {name} value={option} checked={option === value} onchange={() => onchange(option)} />
