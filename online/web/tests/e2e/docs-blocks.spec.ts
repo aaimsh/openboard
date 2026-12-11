@@ -44,6 +44,19 @@ const action = (page: Page, name: string) => menu(page).getByRole('menuitem', { 
 const bar = (page: Page) => page.getByRole('toolbar', { name: 'Format' })
 const button = (page: Page, name: string) => bar(page).getByRole('button', { name, exact: true })
 
+/** `part` drawn on the bar, all of it: once a style of the app's for another `.bar` squeezed the bar to
+ * 6 px, its buttons spilling out under it, white on white, though still there to click. */
+async function onTheBar(part: Locator) {
+  // Both at once: the bar moves when its size changes (over the text or under it).
+  const [at, on] = await part.evaluate((element) =>
+    [element, element.closest('[role="toolbar"]')!].map((e) => e.getBoundingClientRect().toJSON() as DOMRect),
+  )
+  expect(at.x, 'from its start').toBeGreaterThanOrEqual(on.x)
+  expect(at.y, 'from its top').toBeGreaterThanOrEqual(on.y)
+  expect(at.x + at.width, 'to its end').toBeLessThanOrEqual(on.x + on.width)
+  expect(at.y + at.height, 'to its bottom').toBeLessThanOrEqual(on.y + on.height)
+}
+
 async function named(rows: Locator, names: string[]) {
   await expect(rows).toHaveCount(names.length)
   for (const [n, name] of names.entries()) await expect(rows.nth(n)).toHaveAccessibleName(name)
@@ -413,6 +426,7 @@ test('the bar over chosen text marks it, and links it; Cmd-K links chosen text, 
   expect(barBox.y + barBox.height).toBeLessThanOrEqual(text.y + 1)
   for (const name of ['Bold', 'Italic', 'Strikethrough', 'Code', 'Link']) {
     await expect(button(page, name)).toHaveAttribute('aria-pressed', 'false')
+    await onTheBar(button(page, name))
   }
   await expect(button(page, 'Bold')).toHaveAttribute('title', 'Bold (Ctrl+B)')
   // A click marks it, the text still chosen; again, it goes.
@@ -437,10 +451,14 @@ test('the bar over chosen text marks it, and links it; Cmd-K links chosen text, 
   await page.keyboard.press('Control+k')
   const field = bar(page).getByRole('textbox', { name: 'Link address' })
   await expect(field).toBeFocused()
+  await onTheBar(field)
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await field.fill('not a link')
   await field.press('Enter')
   await expect(bar(page).getByRole('alert')).toHaveText('Type a web or email address')
+  // Under the field, the bar as wide as the field: what it says wraps there.
+  await onTheBar(bar(page).getByRole('alert'))
+  expect((await bar(page).boundingBox())!.width).toBeLessThanOrEqual((await field.boundingBox())!.width + 8)
   await expect(field).toHaveAttribute('aria-invalid', 'true')
   await field.fill('ink.example/pens')
   await field.press('Enter')

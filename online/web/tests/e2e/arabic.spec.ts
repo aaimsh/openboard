@@ -872,6 +872,117 @@ test('pages with Arabic titles, text and names: the sidebar, a project’s Docs 
   expect(problems).toEqual([])
 })
 
+test('the page’s editor in Arabic: blocks from the right, `/` finding kinds by Arabic words, the handle and its menu on the right, the bar over Arabic words, harakat in the app’s font', async ({
+  browser,
+  browserName,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  const notebook = await call<DocRecord>(o, 'POST', `/workspaces/${o.ws}/docs`, {
+    title: 'دفتر الحديقة',
+    content: `## خطة الحديقة\n\nنزرع النعناع مع Omar في الربيع.\n\n- [ ] سقي الأحواض\n\n${HARAKAT}`,
+  })
+  const page = await signedIn(browser, OWNER.email)
+  const problems = await watch(page)
+  await page.goto(`/w/acme/d/${notebook.id}`)
+  const editor = page.getByRole('textbox', { name: 'Page text' })
+  const blocks = editor.locator(':scope > *')
+  await expect(blocks).toHaveCount(4)
+
+  // Each block from the right, the English name in its place in the sentence.
+  await fromTheRight(blocks.nth(0))
+  await fromTheRight(blocks.nth(1))
+  await leftToRight(blocks.nth(1), ['الربيع', 'Omar', 'النعناع', 'نزرع'])
+  // A checklist's item: its words from the right, its box before them, in the list's indent there.
+  const list = (await blocks.nth(2).boundingBox())!
+  const item = blocks.nth(2).getByRole('listitem')
+  await fromTheRight(item.locator('p'))
+  const itemAt = (await item.boundingBox())!
+  const tick = (await item.locator('.check').boundingBox())!
+  expect(itemAt.x + itemAt.width, 'indented from the right').toBeLessThan(list.x + list.width - 10)
+  expect(tick.x, 'the box right of the words').toBeGreaterThanOrEqual(itemAt.x + itemAt.width - 1)
+  expect(tick.x + tick.width, 'the box in the indent').toBeLessThanOrEqual(list.x + list.width + 1)
+  await fromTheRight(blocks.nth(3))
+  if (browserName === 'chromium') {
+    const plex: [string, boolean][] = [['IBM Plex Sans Arabic', true]]
+    expect(await fontsOf(page, 'main .pm > p:last-child'), 'harakat drawn whole').toEqual(plex)
+  }
+
+  // `/` and Arabic words: the kinds they find, the line turned into the one picked, from the right.
+  await blocks.nth(3).click()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('/عنوان')
+  const kinds = page.getByRole('listbox', { name: 'Blocks' }).getByRole('option')
+  await expect(kinds).toHaveCount(3)
+  await page.keyboard.type(' فرعي')
+  await expect(kinds).toHaveCount(1)
+  await expect(kinds).toHaveAccessibleName('Heading 2')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('الأدوات')
+  await expect(blocks.nth(4)).toHaveJSProperty('tagName', 'H2')
+  await fromTheRight(blocks.nth(4))
+
+  // The handle on the block's right, its grip by the text and + past it (as on an English block's
+  // left); the menu along that side, under its grip.
+  await blocks.nth(4).hover({ position: { x: 4, y: 4 } })
+  const handle = page.locator('.handle')
+  await expect(handle).toHaveClass(/\bshow\b/)
+  const heading = (await blocks.nth(4).boundingBox())!
+  const grip = handle.getByRole('button', { name: 'Block menu' })
+  const gripAt = (await grip.boundingBox())!
+  expect(gripAt.x).toBeGreaterThanOrEqual(heading.x + heading.width - 1)
+  const plusAt = (await handle.getByRole('button', { name: 'Add a block' }).boundingBox())!
+  expect(gripAt.x + gripAt.width, 'the grip between the text and +').toBeLessThanOrEqual(plusAt.x + 1)
+  await grip.click()
+  const menu = page.getByRole('menu', { name: 'Block' })
+  await expect(menu).toBeVisible()
+  const menuAt = (await menu.boundingBox())!
+  expect(Math.abs(menuAt.x + menuAt.width - (gripAt.x + gripAt.width))).toBeLessThan(2)
+  expect(menuAt.y).toBeGreaterThanOrEqual(gripAt.y + gripAt.height)
+  await menu.getByRole('menuitemradio', { name: 'Heading 3' }).click()
+  await expect(blocks.nth(4)).toHaveJSProperty('tagName', 'H3')
+
+  // The bar over Arabic words chosen: bold, over them. First the line's first word, by the page's edge,
+  // the first time the bar shows on this page: its buttons side by side there too (its place, worked
+  // out from its size, once squeezed it into a column by the edge).
+  const choose = (word: string) =>
+    blocks.nth(1).evaluate((block, word) => {
+      const node = [...block.childNodes].find((n) => n.textContent?.includes(word))!
+      const range = document.createRange()
+      range.setStart(node, node.textContent!.indexOf(word))
+      range.setEnd(node, node.textContent!.indexOf(word) + word.length)
+      getSelection()!.removeAllRanges()
+      getSelection()!.addRange(range)
+      const at = range.getBoundingClientRect()
+      return at.x + at.width / 2
+    }, word)
+  const bar = page.getByRole('toolbar', { name: 'Format' })
+  const bold = bar.getByRole('button', { name: 'Bold', exact: true })
+  const words = (await blocks.nth(1).boundingBox())!
+  /** The bar over the words chosen, whose middle is at `middle` (kept in the page by its edge). */
+  const overThem = async (middle: number) => {
+    const at = (await bar.boundingBox())!
+    expect(at.y + at.height, 'over the words').toBeLessThanOrEqual(words.y + 1)
+    expect(at.x, 'over their middle').toBeLessThanOrEqual(middle)
+    expect(at.x + at.width, 'over their middle').toBeGreaterThanOrEqual(middle)
+  }
+  const first = await choose('نزرع')
+  await expect(bar).toBeVisible()
+  const link = (await bar.getByRole('button', { name: 'Link', exact: true }).boundingBox())!
+  expect(Math.abs(link.y - (await bold.boundingBox())!.y), 'side by side').toBeLessThan(1)
+  await overThem(first)
+  await overThem(await choose('النعناع'))
+  await bold.click()
+  await expect(blocks.nth(1).locator('strong')).toHaveText('النعناع')
+
+  await expect
+    .poll(async () => (await call<DocRecord>(o, 'GET', `/docs/${notebook.id}`)).content)
+    .toBe(`## خطة الحديقة\n\nنزرع **النعناع** مع Omar في الربيع.\n\n- [ ] سقي الأحواض\n\n${HARAKAT}\n\n### الأدوات`)
+  expect(problems).toEqual([])
+})
+
 test('the List, the Overview, Project Settings, Pinned, Manage Projects, the delete question, Import and Cmd-K, with Arabic names', async ({
   browser,
   playwright,

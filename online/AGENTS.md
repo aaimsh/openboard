@@ -341,13 +341,13 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   `speed.spec.ts` measures the plan's speed targets on the demo's
   projects, a board of 1,000 work items (as Kanban and as the List), a channel of 10,000 messages
   and a page of 256 KB edited while someone reads it, `arabic.spec.ts` every screen in Arabic
-  (chat's, pages', M6's and API tokens' included: names that mix Arabic and Latin letters keep
-  their order in sentences), `guest.spec.ts` M3's exit check, a guest's whole path from invite to
-  reset link in two browsers, and M4's, a guest seeing and finding only their project's channel
-  and their own conversations, in the page and from the server, `chat-session.spec.ts`
-  people's chat sessions (`session.ts` and the store) run under Node against the server, without
-  a page (`sessions.ts` runs them for pages), `docs-session.spec.ts` M5's exit check the same way,
-  two people's sessions on one page
+  (chat's, pages', the page's editor, M6's and API tokens' included: names that mix Arabic and
+  Latin letters keep their order in sentences), `guest.spec.ts` M3's exit check, a guest's whole
+  path from invite to reset link in two browsers, and M4's, a guest seeing and finding only their
+  project's channel and their own conversations, in the page and from the server,
+  `chat-session.spec.ts` people's chat sessions (`session.ts` and the store) run under Node against
+  the server, without a page (`sessions.ts` runs them for pages), `docs-session.spec.ts` M5's exit
+  check the same way, two people's sessions on one page
   (what one types reaches the other within 2 s, one editor at a time, a save that crossed another
   keeps both texts), `sign-in.spec.ts` signing in and out, and closing the tab or signing out while
   a change is on its way, and `chat.spec.ts` the sidebar's channels and a channel's page,
@@ -360,19 +360,21 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   (spaced as one text, nothing cut off at their edges, a wide table scrolling, its words whole);
   `docs-edit.spec.ts` editing a page in place: typing seen by others and saved after a pause,
   Markdown formatted as it is typed, Backspace making a block text again, pasted and copied
-  Markdown, one editor at a time, View and Edit, the title, `@` by the caret (a work item drawn as
-  its chip), Arabic paragraphs, Undo, a lease running out, crossed saves, text that can't be
-  saved, offline, and signing out or closing the tab right after typing; `docs-blocks.spec.ts`
-  a page's blocks as in Notion: `/` in English and Arabic, the handle beside each block (adding,
-  dragging, its menu and Cmd-/), a box ticked with a click, and the bar over chosen text (marks, a
-  link, Cmd-K); `docs-tables.spec.ts` a page's tables: made with `/`, filled in by keys, rows and
-  columns from the table's menu (its grip or Cmd-/) by the cell it is for, an Arabic table from
-  the right, a wide one scrolling in its box, Markdown's tables pasted and copied, and what is
-  pasted in a cell; `docs-manage.spec.ts`
+  Markdown, one editor at a time, View and Edit (the text staying where it reads as they swap), the
+  title, `@` by the caret (a work item drawn as its chip), Arabic paragraphs, Undo, a lease running
+  out, crossed saves, text that can't be saved, offline, and signing out or closing the tab right
+  after typing; `docs-blocks.spec.ts` a page's blocks as in Notion: `/` in English and Arabic, the
+  handle beside each block (adding, dragging, its menu and Cmd-/), a box ticked with a click, and
+  the bar over chosen text (marks, a link, Cmd-K, all of it drawn on the bar); `docs-tables.spec.ts`
+  a page's tables: made with `/`, filled in by keys, rows and columns from the table's menu (its
+  grip or Cmd-/) by the cell it is for, an Arabic table from the right, a wide one scrolling in its
+  box, Markdown's tables pasted and copied, and what is pasted in a cell; `docs-manage.spec.ts`
   keeping pages in order: New page, History and Restore, Move, Archive and Restore, the Page menu's
   keys, and pages in Cmd-K and after `@` in the composer and notes; `docs-exit.spec.ts` M5's exit
   check in two browsers (what one types shows in the other's page within 2 s, one editor at a
-  time, and a save that crossed another's after a dropped connection keeps both texts);
+  time, and a save that crossed another's after a dropped connection keeps both texts) and W7's
+  (what one makes in place with `/`, a table, a block's menu and the bar shows formatted in the
+  other's page within 2 s, and the blocks nobody touched keep their Markdown);
   `settings.spec.ts` M6's Settings (each choice shown at once, in the browser's other tabs too, and
   kept; the theme color following Theme), the board's Display menu, and the List layout;
   `install.spec.ts` the page installed as an app: the manifest and its icons as Chromium reads

@@ -77,7 +77,7 @@
 </script>
 
 <div
-  class="bar"
+  class="textbar"
   role="toolbar"
   aria-label="Format"
   style:left="{at.x}px"
@@ -91,33 +91,35 @@
   }}
 >
   {#if linking}
-    <form class="link" onsubmit={submit}>
-      <input
-        bind:this={field}
-        bind:value={typed}
-        type="text"
-        inputmode="url"
-        dir="ltr"
-        spellcheck="false"
-        autocomplete="off"
-        aria-label="Link address"
-        placeholder="Paste or type a link"
-        aria-invalid={wrong}
-        aria-describedby={wrong ? `${id}-wrong` : undefined}
-        oninput={() => (wrong = false)}
-        onkeydown={(e) => {
-          if (e.key !== 'Escape') return
-          e.preventDefault()
-          oncancel(true)
-        }}
-      />
-      {#if marks.link !== null}
-        <button type="button" class="b" title="Remove link" aria-label="Remove link" onclick={() => onlink(null)}
-          ><Icon name="x" /></button
-        >
-      {/if}
-    </form>
-    {#if wrong}<p class="wrong" id="{id}-wrong" role="alert">Type a web or email address</p>{/if}
+    <div class="linking">
+      <form class="link" onsubmit={submit}>
+        <input
+          bind:this={field}
+          bind:value={typed}
+          type="text"
+          inputmode="url"
+          dir="ltr"
+          spellcheck="false"
+          autocomplete="off"
+          aria-label="Link address"
+          placeholder="Paste or type a link"
+          aria-invalid={wrong}
+          aria-describedby={wrong ? `${id}-wrong` : undefined}
+          oninput={() => (wrong = false)}
+          onkeydown={(e) => {
+            if (e.key !== 'Escape') return
+            e.preventDefault()
+            oncancel(true)
+          }}
+        />
+        {#if marks.link !== null}
+          <button type="button" class="b" title="Remove link" aria-label="Remove link" onclick={() => onlink(null)}
+            ><Icon name="x" /></button
+          >
+        {/if}
+      </form>
+      {#if wrong}<p class="wrong" id="{id}-wrong" role="alert">Type a web or email address</p>{/if}
+    </div>
   {:else}
     {#each MARKS as mark (mark.name)}
       <button
@@ -147,14 +149,16 @@
 </div>
 
 <style>
-  /* The demo's: dark, over the text. */
-  .bar {
+  /* The demo's: dark, over the text. As wide as what is on it wherever it goes, so that its place,
+     worked out from its size, doesn't change its size (by the page's edge it would wrap, taller). */
+  .textbar {
     position: absolute;
     z-index: 40;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 2px;
+    width: max-content;
     max-width: calc(100% - 16px);
     padding: 3px;
     border-radius: 8px;
@@ -218,8 +222,9 @@
   .link input[aria-invalid='true'] {
     box-shadow: inset 0 0 0 1px var(--red);
   }
+  /* Under the field, as wide as it: what it says doesn't widen the bar. */
   .wrong {
-    flex-basis: 100%;
+    contain: inline-size;
     margin: 2px 6px 3px;
     font-size: 12px;
   }

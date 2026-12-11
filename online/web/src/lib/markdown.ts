@@ -407,7 +407,8 @@ md.core.ruler.before('text_join', 'checklists', (state) => {
     mark.content = box.done
       ? '<span class="check" role="img" aria-label="Done">☑</span>'
       : '<span class="check" role="img" aria-label="Not done">☐</span>'
-    box.text.content = box.text.content.slice(box.length)
+    // The space after it goes too: the box keeps its own room, as the page's editor draws it.
+    box.text.content = box.text.content.slice(box.length).replace(/^\s+/, '')
     tokens[i + 2]!.children!.unshift(mark)
     tokens[i]!.attrSet('class', 'task')
   }

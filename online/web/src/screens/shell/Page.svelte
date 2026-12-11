@@ -692,13 +692,15 @@
     min-width: 160px;
     max-width: 520px;
   }
+  /* As tall as the Edit and View buttons beside it: the page doesn't move as it goes from one to the
+     other. */
   .ttl {
     width: 100%;
     font: inherit;
     color: inherit;
     border: 1px solid var(--line);
     border-radius: 6px;
-    padding: 2px 8px;
+    padding: 1px 8px;
     background: var(--bg);
   }
   .save {

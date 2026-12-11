@@ -56,8 +56,8 @@ describe('notes in Markdown', () => {
   it('show checklists as boxes in place of bullets, and skip the box when finding the direction', () => {
     expect(html('- [ ] Buy milk\n- [x] كتابة')).toBe(
       '<ul dir="ltr">\n' +
-        '<li class="task" dir="ltr"><span class="check" role="img" aria-label="Not done">☐</span> Buy milk</li>\n' +
-        '<li class="task" dir="rtl"><span class="check" role="img" aria-label="Done">☑</span> كتابة</li>\n' +
+        '<li class="task" dir="ltr"><span class="check" role="img" aria-label="Not done">☐</span>Buy milk</li>\n' +
+        '<li class="task" dir="rtl"><span class="check" role="img" aria-label="Done">☑</span>كتابة</li>\n' +
         '</ul>\n',
     )
     expect(html('- [x] كتابة\n- [X] done'), 'the box is no letter').toContain('<ul dir="rtl">')

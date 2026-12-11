@@ -77,6 +77,32 @@ async function heldSaves(page: Page, doc: string) {
   }
 }
 
+/** Where each run of text in `root` starts, by its first letter, with the text. */
+const places = (root: Locator) =>
+  root.evaluate((element) => {
+    const out: [string, number, number][] = []
+    const walk = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+    for (let node = walk.nextNode(); node !== null; node = walk.nextNode()) {
+      const at = node.textContent!.search(/\S/)
+      if (at < 0) continue
+      const range = document.createRange()
+      range.setStart(node, at)
+      range.setEnd(node, at + 1)
+      const box = range.getBoundingClientRect()
+      out.push([node.textContent!.trim(), box.left, box.top])
+    }
+    return out
+  })
+
+/** The same text in the same places, to within a pixel. */
+function samePlaces(seen: [string, number, number][], were: [string, number, number][]) {
+  expect(seen.map(([words]) => words)).toEqual(were.map(([words]) => words))
+  for (const [n, [words, x, y]] of were.entries()) {
+    expect(Math.abs(seen[n]![1] - x), `${words}: across`).toBeLessThan(1)
+    expect(Math.abs(seen[n]![2] - y), `${words}: down`).toBeLessThan(1)
+  }
+}
+
 async function named(rows: Locator, names: string[]) {
   await expect(rows).toHaveCount(names.length)
   for (const [n, name] of names.entries()) await expect(rows.nth(n)).toHaveAccessibleName(name)
@@ -182,6 +208,42 @@ test('a page opens to edit, formatted as it reads: what is typed reaches others 
   expect((await stored(o, pad.id)).content).toBe(`${typed}\n\nIlse was here.`)
   expect(maya.problems).toEqual([])
   expect(other.problems).toEqual([])
+})
+
+test('as a page opens to edit, and as Edit and View swap, its text stays where it reads', async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  const o = await owner(playwright, baseURL!)
+  const tove = await join(o, playwright, baseURL!, { name: 'Tove Stillwater', email: 'tove.stillwater@example.com' })
+  const shelf = await made(o, { title: 'Still shelf' })
+  const content = [
+    '# Still page',
+    'Some **bold**, *slanted*, `coded` and [linked](https://example.com) words, for ' +
+      `${personMention(tove.id, 'Tove Stillwater')} on ${docMention(shelf.id, 'Still shelf')}.`,
+    '## Lists\n\n- ink\n  - nested pens\n- paper\n\n1. buy\n2. pay\n\n- [ ] post\n- [x] sent',
+    '> Quoted line',
+    '| Bed | Rows |\n|:--|--:|\n| north | 4 |',
+    '```sh\nlet ink = 1\n```',
+    '---',
+    '### نص عربي\n\nنزرع النعناع مع Omar في الربيع.\n\n- [ ] سقي الأحواض',
+  ].join('\n\n')
+  const still = await made(o, { title: 'Still page', content })
+  const { page, problems } = await opened(browser, OWNER.email)
+  await page.goto(`/w/acme/d/${still.id}`)
+  await expect(editor(page)).toContainText('سقي الأحواض')
+  await page.evaluate(() => document.fonts.ready)
+  const editing = await places(editor(page))
+  // Once, the reader drew a space after a checklist's box, and the title's field made the header
+  // 2 px taller: the text moved as the page went from one to the other.
+  await tabs(page).getByRole('button', { name: 'View' }).click()
+  await expect(editor(page)).toHaveCount(0)
+  samePlaces(await places(text(page)), editing)
+  await tabs(page).getByRole('button', { name: 'Edit' }).click()
+  await expect(editor(page)).toBeVisible()
+  samePlaces(await places(editor(page)), editing)
+  expect(problems).toEqual([])
 })
 
 test('Markdown typed is formatted as it is typed, Backspace at a block’s start makes it text again, and pasted or copied text is Markdown', async ({
