@@ -6,7 +6,7 @@
 // can see.
 //
 // markdown-it is large, so the screens load this module when they first show notes or messages.
-import MarkdownIt, { type Env, type StateCore, type Token } from 'markdown-it'
+import MarkdownIt, { type Env, type MarkdownIt as Markdown, type StateCore, type Token } from 'markdown-it'
 import { KIND_COLORS } from './colors'
 import { iconHtml } from './icons'
 import { parseUuid, startsWord } from './state/chat-rules'
@@ -37,18 +37,26 @@ export interface MentionedTask {
   href: string
 }
 
-const md = new MarkdownIt({ html: false, linkify: true, breaks: true, typographer: false })
-md.disable('image')
-// Bare addresses become links only with their scheme, and only web ones (as the prototype's):
-// markdown-it leaves `example.com` alone, and without the `mailto:` scheme `a@example.com` and
-// `mailto:a@example.com` stay text too (validateLink refuses `ftp:` and `//` addresses).
-md.linkify.add('mailto:', null)
 // Links to people and pages (`user:<id>`, `doc:<id>`) are read too, for mentions; their ids stay
 // as written (not percent-encoded), so they read as the server reads them (`ob_shared::chat`).
 const MENTION_LINK = /^(user|doc):/
-md.validateLink = (url) => /^(https?:|mailto:)/i.test(url) || MENTION_LINK.test(url)
-const normalizeLink = md.normalizeLink.bind(md)
-md.normalizeLink = (url) => (MENTION_LINK.test(url) ? url : normalizeLink(url))
+
+/** markdown-it reading Markdown as the app does, for the page and for the page's editor
+ * (`page-doc.ts`) alike: HTML and images as their text, a line break where a line ends. */
+export function markdownIt(): Markdown {
+  const md = new MarkdownIt({ html: false, linkify: true, breaks: true, typographer: false })
+  md.disable('image')
+  // Bare addresses become links only with their scheme, and only web ones (as the prototype's):
+  // markdown-it leaves `example.com` alone, and without the `mailto:` scheme `a@example.com` and
+  // `mailto:a@example.com` stay text too (validateLink refuses `ftp:` and `//` addresses).
+  md.linkify.add('mailto:', null)
+  md.validateLink = (url) => /^(https?:|mailto:)/i.test(url) || MENTION_LINK.test(url)
+  const normalizeLink = md.normalizeLink.bind(md)
+  md.normalizeLink = (url) => (MENTION_LINK.test(url) ? url : normalizeLink(url))
+  return md
+}
+
+const md = markdownIt()
 
 /** Renders `text`, read by `reader`. */
 export function renderMarkdown(text: string, reader: Reader): string {
@@ -377,21 +385,30 @@ function readerOf(state: StateCore): Reader {
 
 const BOX = /^\[([ xX])\](?=\s|$)/
 
-md.core.ruler.push('checklists', (state) => {
+/** A checklist item's box: the list item opened at `tokens[i]` starts with a paragraph whose text
+ * starts with `[ ]`, `[x]` or `[X]` as written (`\[ ]` is text), then a space or its end. Read
+ * before markdown-it joins the letters escaped to the text around them (`text_join`). */
+export function checklistBox(
+  tokens: readonly Token[],
+  i: number,
+): { done: boolean; text: Token; length: number } | null {
+  if (tokens[i]?.type !== 'list_item_open' || tokens[i + 1]?.type !== 'paragraph_open') return null
+  const first = tokens[i + 2]?.children?.[0]
+  const box = first?.type === 'text' ? BOX.exec(first.content) : null
+  return box === null || first === undefined ? null : { done: box[1] !== ' ', text: first, length: box[0].length }
+}
+
+md.core.ruler.before('text_join', 'checklists', (state) => {
   const tokens = state.tokens
   for (let i = 0; i < tokens.length; i++) {
-    if (tokens[i]!.type !== 'list_item_open') continue
-    const inline = tokens[i + 2]
-    const first = inline?.type === 'inline' ? inline.children?.[0] : undefined
-    const box = first?.type === 'text' ? BOX.exec(first.content) : null
-    if (box === null || first === undefined) continue
-    const done = box[1] !== ' '
+    const box = checklistBox(tokens, i)
+    if (box === null) continue
     const mark = new state.Token('html_inline', '', 0)
-    mark.content = done
+    mark.content = box.done
       ? '<span class="check" role="img" aria-label="Done">☑</span>'
       : '<span class="check" role="img" aria-label="Not done">☐</span>'
-    first.content = first.content.slice(box[0].length)
-    inline!.children!.unshift(mark)
+    box.text.content = box.text.content.slice(box.length)
+    tokens[i + 2]!.children!.unshift(mark)
     tokens[i]!.attrSet('class', 'task')
   }
 })
@@ -406,37 +423,49 @@ md.core.ruler.push('checklists', (state) => {
 
 const escape = md.utils.escapeHtml
 
-md.core.ruler.push('mentions', (state) => {
-  const reader = readerOf(state)
-  for (const block of state.tokens) {
-    if (block.type !== 'inline' || block.children === null) continue
-    const children = block.children
-    if (!children.some(isMentionLink)) continue
-    const out: Token[] = []
-    for (let i = 0; i < children.length; i++) {
-      const open = children[i]!
-      if (!isMentionLink(open)) {
-        out.push(open)
-        continue
+/** Reads the mentions in each block's text as tokens `made` (a chip here, a node in the editor),
+ * each with the name it was written with as its `meta.written`; what isn't one shows as its text. */
+export function mentionsRule(
+  made: (state: StateCore, kind: 'user' | 'doc', id: string, name: string) => Token,
+): (state: StateCore) => void {
+  return (state) => {
+    for (const block of state.tokens) {
+      if (block.type !== 'inline' || block.children === null) continue
+      const children = block.children
+      if (!children.some(isMentionLink)) continue
+      const out: Token[] = []
+      for (let i = 0; i < children.length; i++) {
+        const open = children[i]!
+        if (!isMentionLink(open)) {
+          out.push(open)
+          continue
+        }
+        const close = closing(children, i)
+        const inside = children.slice(i + 1, close)
+        i = close
+        const href = String(open.attrGet('href'))
+        const scheme = MENTION_LINK.exec(href)![1]
+        const id = parseUuid(href.slice(scheme!.length + 1))
+        const at = id === null ? null : atBefore(out)
+        if (at === null || id === null) {
+          out.push(...inside)
+          continue
+        }
+        at.content = at.content.slice(0, -1)
+        out.push(made(state, scheme === 'user' ? 'user' : 'doc', id, inside.map(written).join('')))
       }
-      const close = closing(children, i)
-      const inside = children.slice(i + 1, close)
-      i = close
-      const href = String(open.attrGet('href'))
-      const scheme = MENTION_LINK.exec(href)![1]
-      const id = parseUuid(href.slice(scheme!.length + 1))
-      const at = id === null ? null : atBefore(out)
-      if (at === null || id === null) {
-        out.push(...inside)
-        continue
-      }
-      at.content = at.content.slice(0, -1)
-      const name = inside.map(written).join('')
-      out.push(chip(state, name, scheme === 'user' ? personChip(reader, id, name) : pageChip(reader, id)))
+      block.children = out.filter((t) => t.type !== 'text' || t.content !== '')
     }
-    block.children = out.filter((t) => t.type !== 'text' || t.content !== '')
   }
-})
+}
+
+md.core.ruler.push(
+  'mentions',
+  mentionsRule((state, kind, id, name) => {
+    const reader = readerOf(state)
+    return chip(state, name, kind === 'user' ? personChip(reader, id, name) : pageChip(reader, id))
+  }),
+)
 
 function isMentionLink(token: Token): boolean {
   return token.type === 'link_open' && MENTION_LINK.test(String(token.attrGet('href') ?? ''))
@@ -527,8 +556,9 @@ md.core.ruler.push('links', (state) => {
         token.attrSet('target', '_blank')
         token.attrSet('rel', 'noopener noreferrer')
       }
-      // An address shown as itself reads left to right, wherever it stands.
-      if (token.markup === 'linkify') token.attrSet('dir', 'ltr')
+      // An address shown as itself (`https://…` or `<https://…>`) reads left to right, wherever it
+      // stands.
+      if (token.markup === 'linkify' || token.markup === 'autolink') token.attrSet('dir', 'ltr')
     }
   }
 })

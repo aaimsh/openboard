@@ -63,6 +63,11 @@ describe('notes in Markdown', () => {
     expect(html('- [x] كتابة\n- [X] done'), 'the box is no letter').toContain('<ul dir="rtl">')
     expect(html('- [X] Done too')).toContain('aria-label="Done"')
     expect(html('- [] not a box\n- [x]no space')).not.toContain('class="check"')
+    expect(html('- \\[ ] written as text\n- [x\\] too'), 'a bracket escaped is text').not.toContain('class="check"')
+    expect(html('- \\[ ] text'), 'shown as written').toContain('<li dir="ltr">[ ] text</li>')
+    expect(html('- # [ ] a heading\n- > [ ] a quote'), 'a box starts an item’s paragraph').not.toContain(
+      'class="check"',
+    )
   })
 
   it('lead only to web and mail addresses; other sites open in a new tab', () => {
@@ -81,6 +86,10 @@ describe('notes in Markdown', () => {
       ],
       ['http://x.test/p', 'href="http://x.test/p" target="_blank" rel="noopener noreferrer" dir="ltr"'],
     ])
+    expect(html('<https://example.com/a> and <mailto:a@b.test>'), 'an address in <…> reads left to right too').toBe(
+      '<p dir="ltr"><a href="https://example.com/a" target="_blank" rel="noopener noreferrer" dir="ltr">' +
+        'https://example.com/a</a> and <a href="mailto:a@b.test" dir="ltr">mailto:a@b.test</a></p>\n',
+    )
     expect(out, 'the rest shows as written').toContain('[run](javascript:alert(1))')
     expect(out).toContain('[file](file:///etc/hosts)')
     expect(out).toContain('<code>https://code.test</code>')

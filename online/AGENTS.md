@@ -191,7 +191,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   tables in a box that scrolls them when wide; a page's text a block at a time, so a key makes only
   its block's HTML again, in runs that stay as the text changes (`Chunker`), each an element the
   browser skips while it is out of sight), loaded the first time notes, a channel or a page show,
-  by `notes.svelte.ts`, the channel page and the page;
+  by `notes.svelte.ts`, the channel page and the page (its markdown-it, checklist boxes and
+  mentions are `page-doc.ts`'s too);
   `reader.ts` what the person can see, for Markdown; `icons.ts` the icons, for `parts/Icon.svelte`
   (which also draws a path of a screen's own, so an icon only a lazy screen uses loads with it)
   and HTML made in code; `lazy.svelte.ts` a screen's code loaded when first opened, tried again
@@ -203,7 +204,12 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   (CodeMirror 6, in a chunk of its own loaded when a page is first edited): a text box's keys with
   Undo, each line in the direction of its first letter (a checklist item's after its box, as the
   formatted text beside it), and Backspace, Delete and Return of its own
-  (CodeMirror's bring in its support for code, a fifth more to download);
+  (CodeMirror's bring in its support for code, a fifth more to download); `page-doc.ts` a page as a
+  document to edit in place (W7): the blocks and marks a page shows as ProseMirror's model, read
+  from its Markdown as `markdown.ts` reads it, and written back with each block not changed as it
+  was read, to the letter, and a changed one afresh, in Markdown that reads back as that block
+  (`canonical` makes a block what its Markdown will read back as: no spaces inside bold's edges,
+  lists side by side with different bullets, and so on);
   `channel-forms.ts` chat's dialogs' rules (what a new channel or an edit sends, or which field is
   wrong; where a direct message opens, and where the page goes when a new one crossed the other
   person's or was refused; when a dialog closes because what it is about went); `actions.ts` the
