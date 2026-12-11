@@ -204,25 +204,34 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   ProseMirror, in a chunk of its own with its style sheet, loaded when a page is first edited):
   the page formatted as it reads, edited in place with a text box's keys and Undo, on the page's
   Markdown (each change written back, as `page-doc.ts` writes it), people and pages mentioned as
-  their chips, pasted Markdown read as Markdown (a code editor's plain text too), copied text
-  written as Markdown, a checklist's box ticked with a click; `page-rules.ts` what typing does
+  their chips, pasted Markdown read as Markdown (a code editor's plain text too; in a table's
+  cell, cells go over its cells and anything else is a line), copied text written as Markdown
+  (cells chosen as a table of them), a checklist's box ticked with a click, a table's menu under
+  the cell it is for; `page-rules.ts` what typing does
   there beyond letters (Markdown typed at a block's start or around words makes what it stands
   for, Backspace right after takes it back, Backspace at a block's start makes it text again,
-  Return and Tab in lists, Return after ```, Notion's keys: Cmd-B, Cmd-I, Shift-Cmd-S and Cmd-E
-  mark text, Cmd-Return ticks a box, Cmd-D duplicates a block, Shift-Cmd-Up and Down move it);
+  Return and Tab in lists, Return after ```, a table's keys: Tab and Shift-Tab from cell to
+  cell, Return and Shift-Return to the cell under and over, a row more after the last, Cmd-Return
+  a row under; Notion's keys: Cmd-B, Cmd-I, Shift-Cmd-S and Cmd-E mark text, Cmd-Return ticks a
+  box, Cmd-D duplicates a block, Shift-Cmd-Up and Down move it);
   `page-menus.ts` the editor's menus as rules without the editor (what `/` offers, found by
   English or Arabic words, which no long word after a `/` slows; where the bar over chosen text
   goes; the address a link typed there goes to), which the page uses before the editor's code is
   there; `page-commands.ts` what the menus do to the document: a line turned into another kind
   of block (lists parted or joined around it), a divider or `@` put in, a block added, duplicated,
-  moved, deleted or dragged beside a block of its level (a list's item among items), a box ticked,
-  the chosen text marked or linked (never a mention's); `page-handles.ts` the handle beside each
+  moved, deleted or dragged beside a block of its level (a list's item among items), a table made
+  (three columns: the header's row and two rows), a row or a column added beside the cell its menu
+  is for or that cell's row or column deleted, the caret from cell to cell, each table kept as
+  Markdown has it (its first row the header's, each column lined up one way), a box ticked, the
+  chosen text marked or linked (never a mention's); `page-handles.ts` the handle beside each
   block (`+` and the grip: by the block the mouse is over, on the side it reads from; the grip
-  drags it, with a line where it would go, and opens its menu, the block shown as chosen);
+  drags it, with a line where it would go, and opens its menu, the block shown as chosen, and a
+  table's cell its menu is for);
   `page-blocks.ts` what the editor draws on blocks beyond their text, as the formatted page draws
-  it: each block's direction (the block's own, worked out again only when it changes), a checklist
-  item's box, the work items its text names (a mention as a chip around its id, which stays text
-  to edit), worked out again only for the blocks a change touched; `page-doc.ts` a page as a
+  it: each block's direction (the block's own, worked out again only when it changes), a table in
+  its box that scrolls it when wide (an empty cell wide enough to click in), a checklist item's
+  box, the work items its text names (a mention as a chip around its id, which stays text to
+  edit), worked out again only for the blocks a change touched; `page-doc.ts` a page as a
   document to edit in place (W7): the blocks and marks a page shows as ProseMirror's model, read
   from its Markdown as `markdown.ts` reads it, and written back with each block not changed as it
   was read, to the letter, and a changed one afresh, in Markdown that reads back as that block
@@ -314,7 +323,8 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   actions, as the workspace's name and the work item's ⋯ show them, `Suggestions.svelte` the list
   `@` offers above the text it writes into, under a work item's notes, or by the caret in a page's
   editor, `BlockKinds.svelte` what `/` offers by the caret in a page's editor, `BlockMenu.svelte` a
-  block's menu there (turn into, duplicate, move, delete), `TextBar.svelte` the bar over chosen
+  block's menu there (turn into, duplicate, move, delete; a table's rows and columns instead of
+  turn into), `TextBar.svelte` the bar over chosen
   text there (bold, italic, strikethrough, code, and a link's field), `CardFace.svelte` what a card
   shows, `TaskChips.svelte` a work item's chips as Settings
   show them, on cards and List rows, `Choices.svelte` one of a few choices as radio buttons, in a
@@ -355,7 +365,10 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   saved, offline, and signing out or closing the tab right after typing; `docs-blocks.spec.ts`
   a page's blocks as in Notion: `/` in English and Arabic, the handle beside each block (adding,
   dragging, its menu and Cmd-/), a box ticked with a click, and the bar over chosen text (marks, a
-  link, Cmd-K); `docs-manage.spec.ts`
+  link, Cmd-K); `docs-tables.spec.ts` a page's tables: made with `/`, filled in by keys, rows and
+  columns from the table's menu (its grip or Cmd-/) by the cell it is for, an Arabic table from
+  the right, a wide one scrolling in its box, Markdown's tables pasted and copied, and what is
+  pasted in a cell; `docs-manage.spec.ts`
   keeping pages in order: New page, History and Restore, Move, Archive and Restore, the Page menu's
   keys, and pages in Cmd-K and after `@` in the composer and notes; `docs-exit.spec.ts` M5's exit
   check in two browsers (what one types shows in the other's page within 2 s, one editor at a

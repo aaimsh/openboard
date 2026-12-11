@@ -16,6 +16,7 @@ export type KindId =
   | 'checklist'
   | 'quote'
   | 'code'
+  | 'table'
   | 'rule'
   | 'mention'
 
@@ -47,6 +48,7 @@ export const KINDS: readonly Kind[] = [
   },
   { id: 'quote', label: 'Quote', glyph: '❝', hint: '>', words: 'blockquote citation اقتباس' },
   { id: 'code', label: 'Code', glyph: '</>', hint: '```', words: 'snippet block كود شيفرة برمجة' },
+  { id: 'table', label: 'Table', glyph: '▦', hint: '', words: 'grid rows cells spreadsheet جدول صفوف خلايا' },
   { id: 'rule', label: 'Divider', glyph: '—', hint: '---', words: 'rule line separator hr فاصل خط' },
   {
     id: 'mention',
@@ -57,8 +59,9 @@ export const KINDS: readonly Kind[] = [
   },
 ]
 
-/** What a block's menu can turn a block into (a divider and a mention are put in by `/` alone). */
-export const TURN_INTO: readonly Kind[] = KINDS.filter((k) => k.id !== 'rule' && k.id !== 'mention')
+/** What a block's menu can turn a block into (a table, a divider and a mention are put in by `/`
+ * alone). */
+export const TURN_INTO: readonly Kind[] = KINDS.filter((k) => k.id !== 'table' && k.id !== 'rule' && k.id !== 'mention')
 
 const FOUND = new Map(KINDS.map((k) => [k.id, fold(`${k.label} ${k.words}`).split(/\s+/)]))
 

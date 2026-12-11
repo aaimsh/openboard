@@ -2,14 +2,16 @@
 // mouse is over, on the side the block reads from; `+` adds a line after the block (Alt: before
 // it) with `/` typed, which opens the block menu; the grip drags the block to another place, and a
 // click on it opens the block's menu. A block is a list's item, or a block of the page
-// (`page-commands.ts`). While its menu is open, the block shows as chosen and keeps the handle.
+// (`page-commands.ts`). While its menu is open, the block shows as chosen and keeps the handle (a
+// table's cell its menu is for shows as chosen too).
 // A block dragged by its grip goes beside a block of its level (`dropBeside`), where a line shows
 // while it is dragged; the editor's own dragging (of chosen text) is left as it is.
 import type { Node, Slice } from 'prosemirror-model'
 import { NodeSelection, Plugin, PluginKey, type EditorState, type Transaction } from 'prosemirror-state'
+import { TableMap } from 'prosemirror-tables'
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
 import { PATHS } from './icons'
-import { added, blockAround, blockAt, dropBeside, dropped, type Block } from './page-commands'
+import { added, blockAround, blockAt, dropBeside, dropped, menuCell, type Block } from './page-commands'
 import { schema } from './page-doc'
 
 const N = schema.nodes
@@ -91,9 +93,16 @@ export function handles(options: HandleOptions): Plugin<Picked> {
       decorations(state: EditorState) {
         const { pos } = key.getState(state)!
         const node = pos === null ? null : state.doc.nodeAt(pos)
-        return node === null || pos === null
-          ? null
-          : DecorationSet.create(state.doc, [Decoration.node(pos, pos + node.nodeSize, { class: 'picked' })])
+        if (node === null || pos === null) return null
+        const shown = [Decoration.node(pos, pos + node.nodeSize, { class: 'picked' })]
+        // A table's menu is for one of its cells, which shows as chosen too.
+        if (node.type === N.table) {
+          const { row, column } = menuCell(state, pos)
+          const map = TableMap.get(node)
+          const cell = pos + 1 + map.map[row * map.width + column]!
+          shown.push(Decoration.node(cell, cell + state.doc.nodeAt(cell)!.nodeSize, { class: 'picked-cell' }))
+        }
+        return DecorationSet.create(state.doc, shown)
       },
     },
     view(view) {

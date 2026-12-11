@@ -3,10 +3,11 @@
 // it. The page stays Markdown: the editor shows what its text reads as (`page-doc.ts`), and each
 // change is written back, the blocks it didn't touch as they were written. What typing does is in
 // `page-rules.ts`; each block's direction and a checklist item's box (a click ticks it) in
-// `page-blocks.ts`; the handle beside each block in `page-handles.ts`; what the menus do in
-// `page-commands.ts`. Mentions show as the formatted page shows them. Pasted Markdown is read as
-// Markdown, and what is copied goes as Markdown. The menus are the page's (`/`'s, `@`'s, a block's,
-// the bar over chosen text): what they show takes the keys it uses before the editor does.
+// `page-blocks.ts`; the handle beside each block in `page-handles.ts`; what the menus do, and the
+// keys in tables, in `page-commands.ts`. Mentions show as the formatted page shows them. Pasted
+// Markdown is read as Markdown, and what is copied goes as Markdown. The menus are the page's
+// (`/`'s, `@`'s, a block's, the bar over chosen text): what they show takes the keys it uses before
+// the editor does. A table's first row is always its header's, as Markdown has it.
 import './page-editor.css'
 import { dropCursor } from 'prosemirror-dropcursor'
 import { gapCursor } from 'prosemirror-gapcursor'
@@ -14,7 +15,14 @@ import { history } from 'prosemirror-history'
 import { Fragment, Node, Slice, type Mark } from 'prosemirror-model'
 import { keymap } from 'prosemirror-keymap'
 import { EditorState, NodeSelection, Plugin, TextSelection, type Transaction } from 'prosemirror-state'
-import { tableEditing } from 'prosemirror-tables'
+import {
+  __pastedCells as pastedCells,
+  cellAround,
+  CellSelection,
+  handlePaste as tablePaste,
+  TableMap,
+  tableEditing,
+} from 'prosemirror-tables'
 import { StepMap } from 'prosemirror-transform'
 import { EditorView, type EditorProps, type NodeView } from 'prosemirror-view'
 import { mentionChip, type Reader } from './markdown'
@@ -30,13 +38,17 @@ import {
   kindOf,
   linesOf,
   linked,
+  menuCell,
   movedBlock,
   slashed,
+  tableActed,
+  tableShapes,
   ticked,
   toggled,
   turnedInto,
   type Chosen,
   type MarkName,
+  type TableAction,
 } from './page-commands'
 import { readPage, schema, writePage } from './page-doc'
 import { gripBox, handles, pickedAt, picking } from './page-handles'
@@ -93,18 +105,21 @@ export interface Typing {
   cell: boolean
 }
 
-/** What a block's menu does to it, other than turn it into another kind. */
-export type BlockAction = 'duplicate' | 'up' | 'down' | 'delete'
+/** What a block's menu does to it, other than turn it into another kind; a table's, to a row or a
+ * column, by the cell it is for. */
+export type BlockAction = 'duplicate' | 'up' | 'down' | 'delete' | TableAction
 
 /** A block, as its menu shows it: what kind it is (null for a divider or a table), whether it can be
  * turned into another (it has lines), whether it is the first or last of its list or of the page,
- * and whether it reads from the right (its menu opens that way). */
+ * whether it reads from the right (its menu opens that way, and a table's columns run that way);
+ * and a table's rows and columns, and the cell its menu is for (the caret's, else its first). */
 export interface BlockInfo {
   kind: KindId | null
   turnable: boolean
   first: boolean
   last: boolean
   rtl: boolean
+  table: { row: number; column: number; rows: number; columns: number } | null
 }
 
 /** The bar over chosen text: which marks are on all of it, and its link; where the text is drawn. */
@@ -231,9 +246,11 @@ function inOneBlock(slice: Slice): Node | null {
 export function copiedText(slice: Slice): string {
   try {
     const block = inOneBlock(slice)
+    // Cells chosen in a table come as their rows: a table of them, its first row its header's.
+    const rows = slice.content.firstChild?.type === N.table_row
     const doc =
       block === null
-        ? N.doc.createChecked(null, slice.content)
+        ? N.doc.createChecked(null, rows ? N.table.create(null, slice.content) : slice.content)
         : block.type.spec.code === true
           ? null
           : N.doc.create(null, N.paragraph.create(null, block.content))
@@ -248,6 +265,40 @@ export function copiedText(slice: Slice): string {
 /** Markdown pasted, as the blocks it reads as, to go into the page (their text written afresh). */
 export function pastedSlice(text: string): Slice {
   return Slice.maxOpen(Node.fromJSON(schema, readPage(text).toJSON()).content)
+}
+
+/** What a slice says, on one line, as a table's cell holds it: its blocks' text one after another,
+ * with a space between them and for each line break, marks and mentions kept. */
+export function oneLine(slice: Slice): Slice {
+  const parts: Node[] = []
+  let gap = false
+  slice.content.descendants((node) => {
+    if (node.isTextblock) {
+      gap = parts.length > 0
+      return true
+    }
+    if (!node.isInline) return true
+    if (gap) parts.push(schema.text(' '))
+    gap = false
+    if (node.type === N.hard_break) parts.push(schema.text(' '))
+    else if (node.isText) parts.push(schema.text(node.text!.replace(/\s*\n\s*/g, ' '), node.marks))
+    else parts.push(node)
+    return false
+  })
+  return new Slice(Fragment.from(parts), 0, 0)
+}
+
+/** What is pasted into a table, while the selection is in its cells: cells copied go over its
+ * cells from there (`cells`: prosemirror-tables pastes them); anything else is pasted as a line
+ * (`oneLine`) where the caret is, or in each chosen cell. Null where the selection isn't in a
+ * cell, or goes on past its cell. */
+export function tablePasted(state: EditorState, slice: Slice): { slice: Slice; cells: boolean } | null {
+  const { selection } = state
+  const cells = pastedCells(slice) !== null
+  if (selection instanceof CellSelection) return { slice: cells ? slice : oneLine(slice), cells: true }
+  const $cell = cellAround(selection.$from)
+  if ($cell === null || selection.to > $cell.pos + $cell.nodeAfter!.nodeSize) return null
+  return cells ? { slice, cells } : { slice: oneLine(slice), cells }
 }
 
 /** Whether a document has anything plain text doesn't: a block other than a paragraph, a mark, a
@@ -280,12 +331,16 @@ const clipboard: EditorProps = {
   // Pasted as plain text (Shift), the editor's own way: each line a paragraph, as written.
   clipboardTextParser: ((text: string, _$context: unknown, plain: boolean) =>
     plain ? undefined : pastedSlice(text)) as EditorProps['clipboardTextParser'],
-  handlePaste(view, event) {
+  handlePaste(view, event, given) {
     const data = event.clipboardData
-    if (data === null || view.state.selection.$from.parent.type.spec.code === true) return false
-    const text = data.getData('text/plain')
-    if (!markdownPasted(data.getData('text/html'), text)) return false
-    const slice = pastedSlice(text)
+    if (view.state.selection.$from.parent.type.spec.code === true) return false
+    const text = data?.getData('text/plain') ?? ''
+    const markdown = data !== null && markdownPasted(data.getData('text/html'), text)
+    let slice = markdown ? pastedSlice(text) : given
+    const table = tablePasted(view.state, slice)
+    if (table?.cells === true) return tablePaste(view, event, table.slice)
+    if (table === null && !markdown) return false
+    slice = table?.slice ?? slice
     const single = slice.openStart === 0 && slice.openEnd === 0 && slice.content.childCount === 1
     const tr = single
       ? view.state.tr.replaceSelectionWith(slice.content.firstChild!)
@@ -349,11 +404,18 @@ export function blockInfo(state: EditorState, pos: number): Omit<BlockInfo, 'rtl
   const block = blockAt(state.doc, pos)
   if (block === null) return null
   const $pos = state.doc.resolve(pos)
+  let table: BlockInfo['table'] = null
+  if (block.node.type === N.table) {
+    const { row, column } = menuCell(state, pos)
+    const map = TableMap.get(block.node)
+    table = { row, column, rows: map.height, columns: map.width }
+  }
   return {
     kind: kindOf(state.doc, block),
     turnable: linesOf(block) !== null,
     first: $pos.index() === 0,
     last: $pos.index() === $pos.parent.childCount - 1,
+    table,
   }
 }
 
@@ -368,18 +430,30 @@ export function acted(state: EditorState, pos: number, what: KindId | BlockActio
       return movedBlock(state, pos, 1)
     case 'delete':
       return deletedBlock(state, pos)
+    case 'row-above':
+    case 'row-below':
+    case 'column-before':
+    case 'column-after':
+    case 'delete-row':
+    case 'delete-column':
+      return tableActed(state, pos, what)
     default:
       return turnedInto(state, pos, what)
   }
 }
 
-/** The caret put in the block at `pos` when it isn't there: at the end of its first line, or the
- * block chosen when it has none (a divider, a table). Null when it is there, or no block starts
- * there. */
+/** The caret put in the block at `pos` when it isn't there: at the end of its first line, a table's
+ * in its first cell (the one its menu is for, then), or the block chosen when it has no line (a
+ * divider). Null when it is there, or no block starts there. */
 export function caretInto(state: EditorState, pos: number): Transaction | null {
   const block = blockAt(state.doc, pos)
   const { from, to } = state.selection
   if (block === null || (from >= pos && to <= pos + block.node.nodeSize)) return null
+  if (block.node.type === N.table) {
+    // Its first row's first cell's line: where it ends.
+    const cell = block.node.firstChild!.firstChild!
+    return state.tr.setSelection(TextSelection.create(state.doc, pos + 2 + cell.nodeSize - 2))
+  }
   const lines = linesOf(block)
   const selection = lines === null ? NodeSelection.create(state.doc, pos) : TextSelection.create(state.doc, lines.to)
   return state.tr.setSelection(selection)
@@ -438,10 +512,29 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): PageE
   const chips = new Chips(options.reader)
   let editable = options.editable
 
-  /** The menu of the block at `pos`: shown as chosen, the handle beside it, the menu by its grip. */
+  /** Where a table's menu opens, under the cell it is for (the menu leaves it in sight): the part of
+   * the cell its box shows, if the page shows that part. */
+  function cellBox(pos: number): Box | null {
+    const table = view.state.doc.nodeAt(pos)
+    if (table === null || table.type !== N.table) return null
+    const { row, column } = menuCell(view.state, pos)
+    const map = TableMap.get(table)
+    const cell = view.nodeDOM(pos + 1 + map.map[row * map.width + column]!)
+    const wrap = view.nodeDOM(pos)
+    if (!(cell instanceof HTMLElement) || !(wrap instanceof HTMLElement)) return null
+    const box = cell.getBoundingClientRect()
+    const sight = wrap.getBoundingClientRect()
+    const left = Math.max(box.left, sight.left)
+    const right = Math.min(box.right, sight.right)
+    const shown = left < right && box.bottom > 0 && box.top < window.innerHeight
+    return shown ? { left, right, top: box.top, bottom: box.bottom } : null
+  }
+
+  /** The menu of the block at `pos`: shown as chosen, the handle beside it, the menu by its grip (a
+   * table's under the cell it is for, while that shows). */
   function menuFor(pos: number) {
     view.dispatch(picking(view.state.tr, pos))
-    let at: Box | null = gripBox(view)
+    let at: Box | null = cellBox(pos) ?? gripBox(view)
     if (at === null) {
       try {
         at = view.coordsAtPos(view.state.selection.head)
@@ -482,6 +575,7 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): PageE
         gapCursor(),
         new Plugin({ props: clipboard }),
         handles({ mac: options.mac, onmenu: menuFor, text: copiedText }),
+        tableShapes(),
         // Last, as its guide says: it takes keys and the mouse in tables broadly.
         tableEditing(),
       ],

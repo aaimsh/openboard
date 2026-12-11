@@ -4,10 +4,12 @@
 // italic, struck-through text and code; Backspace right after takes it back. Backspace at a block's
 // start makes it text again; Return goes on with a list (a checklist's new item unticked) and
 // leaves it from an empty item; Shift-Return breaks the line, and leaves code; Tab and Shift-Tab
-// move a list's item in and out. Cmd-B, Cmd-I, Shift-Cmd-S and Cmd-E mark text bold, italic,
-// struck through and code (Notion's keys), Cmd-Return ticks a checklist's box, Cmd-D duplicates
-// the block the caret is in, and Shift-Cmd-Up and Down move it (`page-commands.ts`). The rest are
-// the keys of any text box, with Undo and Redo.
+// move a list's item in and out. In a table, Tab and Shift-Tab go from cell to cell (a row added
+// after the last), Return and Shift-Return down and up a column (a cell has one line), and
+// Cmd-Return adds a row. Cmd-B, Cmd-I, Shift-Cmd-S and Cmd-E mark text bold, italic, struck
+// through and code (Notion's keys), Cmd-Return ticks a checklist's box, Cmd-D duplicates the block
+// the caret is in, and Shift-Cmd-Up and Down move it (`page-commands.ts`). The rest are the keys
+// of any text box, with Undo and Redo.
 import {
   baseKeymap,
   chainCommands,
@@ -24,7 +26,7 @@ import { Fragment, type MarkType, type Node } from 'prosemirror-model'
 import { liftListItem, sinkListItem, splitListItem } from 'prosemirror-schema-list'
 import { TextSelection, type Command, type EditorState, type Plugin, type Transaction } from 'prosemirror-state'
 import { canJoin, findWrapping, liftTarget } from 'prosemirror-transform'
-import { chosenBlock, duplicate, markKey, movedBlock, tick } from './page-commands'
+import { cellDown, chosenBlock, duplicate, markKey, movedBlock, nextCell, rowBelow, tick } from './page-commands'
 import { schema } from './page-doc'
 
 const N = schema.nodes
@@ -295,15 +297,15 @@ export function pageKeys(mac: boolean): Record<string, Command> {
     'Mod-e': markKey('code'),
     // Markdown has no underline: the browser's own would come and go.
     'Mod-u': () => true,
-    'Mod-Enter': tick,
+    'Mod-Enter': chainCommands(rowBelow, tick),
     'Mod-d': duplicate,
     'Shift-Mod-ArrowUp': moveKey(-1),
     'Shift-Mod-ArrowDown': moveKey(1),
-    Enter: chainCommands(newItem, codeFence, ENTER),
-    'Shift-Enter': chainCommands(exitCode, lineBreak, newItem, ENTER),
+    Enter: chainCommands(cellDown(1), newItem, codeFence, ENTER),
+    'Shift-Enter': chainCommands(exitCode, cellDown(-1), lineBreak, newItem, ENTER),
     Backspace: chainCommands(undoInputRule, deleteSelection, toText, joinBackward, selectNodeBackward),
-    Tab: indent,
-    'Shift-Tab': outdent,
+    Tab: chainCommands(nextCell(1), indent),
+    'Shift-Tab': chainCommands(nextCell(-1), outdent),
   }
   if (!mac) keys['Mod-y'] = redo
   return keys

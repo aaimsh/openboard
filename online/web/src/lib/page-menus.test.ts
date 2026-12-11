@@ -50,6 +50,10 @@ describe('the block menu on /', () => {
     expect(ids('divider')).toEqual(['rule'])
     expect(ids('quote')).toEqual(['quote'])
     expect(ids('mention')).toEqual(['mention'])
+    expect(ids('table')).toEqual(['table'])
+    expect(ids('rows')).toEqual(['table'])
+    expect(ids('co'), 'not a table’s cells').toEqual(['code'])
+    expect(ids('جدول')).toEqual(['table'])
     expect(ids('zzz')).toEqual([])
     expect(ids('قائمة')).toEqual(['bullets', 'numbers', 'checklist'])
     expect(ids('قائمه'), 'as search folds ة').toEqual(['bullets', 'numbers', 'checklist'])
@@ -82,7 +86,7 @@ describe('the block menu on /', () => {
     expect(moved(moved(menu, -1), 1).selected).toBe(0)
   })
 
-  it('turns a block into the kinds of text it can be, not a divider or a mention', () => {
+  it('turns a block into the kinds of text it can be, not a table, a divider or a mention', () => {
     expect(TURN_INTO.map((k) => k.id)).toEqual([
       'text',
       'h1',

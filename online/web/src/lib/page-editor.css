@@ -17,6 +17,8 @@ img.ProseMirror-separator{display:inline!important;border:none!important;margin:
 @keyframes pm-blink{to{visibility:hidden}}
 .ProseMirror-focused .ProseMirror-gapcursor{display:block}
 .pm td,.pm th{vertical-align:top;position:relative}
+/* An empty cell keeps room to click and type in (page-blocks.ts marks it). */
+.pm .blank{min-width:4em}
 .pm .selectedCell::after{z-index:2;position:absolute;content:"";inset:0;background:var(--sel);opacity:.7;pointer-events:none}
 
 /* The formatted page shows a tight list's items, and a table's cells, as their text alone: the
@@ -39,7 +41,8 @@ img.ProseMirror-separator{display:inline!important;border:none!important;margin:
 .pm .ref-link{color:var(--acc-ink)}
 /* The handle beside each block (page-handles.ts): + adds a block after it, the grip drags it or
    opens its menu. It shows by the block the mouse is over, on the side the block reads from; not
-   where nothing hovers (a phone). The block whose menu is open shows as chosen. */
+   where nothing hovers (a phone). The block whose menu is open shows as chosen (a table's cell
+   its menu is for, more so). */
 .handle{position:absolute;z-index:5;display:flex;gap:1px;opacity:0;pointer-events:none;transition:opacity .12s;user-select:none}
 .handle.show{opacity:1;pointer-events:auto}.handle.rtl{flex-direction:row-reverse}
 .handle button{display:grid;place-items:center;width:22px;height:24px;padding:0;border:0;border-radius:5px;background:none;color:var(--faint)}
@@ -47,6 +50,8 @@ img.ProseMirror-separator{display:inline!important;border:none!important;margin:
 .handle .grip{width:18px;cursor:grab}.handle .grip:active{cursor:grabbing}.handle .grip svg.i{stroke-width:3}
 @media (hover:none){.handle{display:none}}
 .pm .picked{background:var(--sel);border-radius:4px;box-shadow:0 0 0 3px var(--sel)}
+.pm .picked-cell{box-shadow:inset 0 0 0 2px var(--acc)}
+.pm .table-wrap.picked{background:none;box-shadow:none}.pm .table-wrap.picked>table{background:var(--sel)}
 /* A checklist item's box ticks with a click. */
 .pm[contenteditable=true] .check{cursor:pointer}
 .drop-line{position:absolute;z-index:6;height:2px;border-radius:1px;background:var(--acc);pointer-events:none;display:none}

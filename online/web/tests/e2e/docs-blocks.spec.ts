@@ -100,6 +100,7 @@ test('/ offers the kinds of block the words after it find, in English or Arabic,
     'Checklist',
     'Quote',
     'Code',
+    'Table',
     'Divider',
     'Mention',
   ])

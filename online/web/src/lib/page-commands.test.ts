@@ -1,9 +1,12 @@
-import { EditorState, NodeSelection, TextSelection, type Transaction } from 'prosemirror-state'
+import { EditorState, NodeSelection, TextSelection, type Command, type Transaction } from 'prosemirror-state'
+import { CellSelection, TableMap, tableEditing } from 'prosemirror-tables'
 import { describe, expect, test } from 'vitest'
 import {
   added,
   blockAround,
   blockAt,
+  cellDown,
+  cellOf,
   chosenBlock,
   chosenMarks,
   deletedBlock,
@@ -15,17 +18,24 @@ import {
   linesOf,
   linked,
   markKey,
+  menuCell,
   movedBlock,
+  nextCell,
+  rowBelow,
   slashed,
+  tableActed,
+  tableShapes,
   tick,
   ticked,
   toggled,
   turnedInto,
   type Block,
+  type TableAction,
 } from './page-commands'
 import { freshPage, readPage, schema, writePage } from './page-doc'
 import { slashQuery, type KindId } from './page-menus'
 
+const N = schema.nodes
 const M = schema.marks
 const RAFA = '3f2a0000-0000-4000-8000-00000000000a'
 
@@ -132,6 +142,23 @@ describe('picking a kind on /', () => {
     expect(slash('- one\n- /d‸', 'rule')).toBe('- one\n\n---\n\n‸')
     expect(slash('Ink /d‸\n\nNext', 'rule')).toBe('Ink\n\n---\n\n‸\n\nNext')
     expect(slash('- one /d‸\n- two', 'rule')).toBe('- one\n- two\n\n---\n\n‸')
+  })
+
+  test('puts a table in the line’s place when it is empty, else after its block; the caret in its first cell', () => {
+    const table = '| ‸ |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |'
+    expect(slash('/t‸', 'table')).toBe(table)
+    expect(slash('One\n\n/tab‸\n\nTwo', 'table')).toBe(`One\n\n${table}\n\nTwo`)
+    expect(slash('Plan /tab‸\n\nTwo', 'table'), 'the line kept').toBe(`Plan\n\n${table}\n\nTwo`)
+    expect(slash('- one\n- /tab‸\n- three', 'table'), 'out of its list').toBe(`- one\n\n${table}\n\n- three`)
+    expect(slash('- one /tab‸\n- two', 'table'), 'after the list').toBe(`- one\n- two\n\n${table}`)
+    expect(slash('> Ink /tab‸', 'table'), 'after the quote').toBe(`> Ink\n\n${table}`)
+    // A line after it when it ends the page, to write on after it (not written while empty).
+    const last = editing('One\n\n/t‸')
+    const made = last.apply(slashed(last, last.selection.$head.start(), 'table')!).doc
+    expect(made.childCount).toBe(3)
+    expect(made.lastChild!.type).toBe(N.paragraph)
+    const middle = editing('/t‸\n\nTwo')
+    expect(middle.apply(slashed(middle, 1, 'table')!).doc.childCount, 'none before a block').toBe(2)
   })
 
   test('writes @ for a mention, for what @ offers', () => {
@@ -309,6 +336,170 @@ describe('a block dragged by its grip', () => {
     expect(dropped(state, b, a, true), 'after the block before it').toBeNull()
     expect(dropped(state, b, c, false), 'before the block after it').toBeNull()
     expect(writePage(state.apply(dropped(state, b, c, true)!).doc), 'each as written').toBe('A\n\nC\n\nB\n')
+  })
+})
+
+describe('a table’s rows and columns', () => {
+  /** What `what` makes of the first table in `markdown`, by the cell the caret is in. */
+  function acted(markdown: string, what: TableAction): string | null {
+    const state = editing(markdown)
+    return after(state, tableActed(state, nth(state, 'table'), what))
+  }
+
+  /** Each row's cells: header or not, and lined up how. */
+  function cells(state: EditorState): string[][] {
+    const rows: string[][] = []
+    state.doc.descendants((node) => {
+      if (node.type === N.table_row) rows.push([])
+      else if (node.type === N.table_header || node.type === N.table_cell) {
+        rows.at(-1)!.push(`${node.type === N.table_header ? 'th' : 'td'} ${String(node.attrs.align)}`)
+      }
+      return !node.isTextblock
+    })
+    return rows
+  }
+
+  const table = '| A | B |\n| --- | ---: |\n| c‸ | d |'
+
+  test('knows the cell the caret is in, and the cell a table’s menu is for', () => {
+    const state = editing(`Ink\n\n${table}`)
+    expect(cellOf(state)).toEqual({ table: 5, row: 1, column: 0 })
+    expect(menuCell(state, 5)).toEqual({ table: 5, row: 1, column: 0 })
+    expect(cellOf(editing('Ink‸'))).toBeNull()
+    expect(menuCell(editing(`Ink‸\n\n${table.replace('‸', '')}`), 5), 'its first, from elsewhere').toEqual({
+      table: 5,
+      row: 0,
+      column: 0,
+    })
+  })
+
+  test('adds a row or a column beside the caret’s cell, the caret in the new one', () => {
+    expect(acted(table, 'row-above')).toBe('| A | B |\n| --- | ---: |\n| ‸ |  |\n| c | d |')
+    expect(acted(table, 'row-below')).toBe('| A | B |\n| --- | ---: |\n| c | d |\n| ‸ |  |')
+    expect(acted(table, 'column-before')).toBe('|  | A | B |\n| --- | --- | ---: |\n| ‸ | c | d |')
+    expect(acted(table, 'column-after')).toBe('| A |  | B |\n| --- | --- | ---: |\n| c | ‸ | d |')
+    expect(acted(`Ink‸\n\n${table.replace('‸', '')}`, 'row-below'), 'by its first cell').toBe(
+      'Ink\n\n| A | B |\n| --- | ---: |\n| ‸ |  |\n| c | d |',
+    )
+  })
+
+  test('deletes the caret’s row or column, the caret to the cell in its place; not a table’s only one', () => {
+    expect(acted('| A | B |\n| --- | ---: |\n| c‸ | d |\n| e | f |', 'delete-row')).toBe(
+      '| A | B |\n| --- | ---: |\n| e‸ | f |',
+    )
+    expect(acted(table, 'delete-row'), 'the last row: the one over it').toBe('| A‸ | B |\n| --- | ---: |')
+    expect(acted(table, 'delete-column')).toBe('| B |\n| ---: |\n| d‸ |')
+    expect(acted('| A |\n| --- |\n| b‸ |', 'delete-column'), 'the last column: the table stays').toBeNull()
+    expect(acted('| A‸ | B |\n| --- | --- |', 'delete-row'), 'the only row').toBeNull()
+    expect(tableActed(editing('Ink‸'), 0, 'row-below'), 'no table').toBeNull()
+  })
+
+  test('keeps the first row the header’s, and each column lined up as the first of its cells that is', () => {
+    const state = editing('| A‸ | B |\n| :---: | --- |\n| c | d |')
+    const over = state.apply(tableActed(state, 0, 'row-above')!)
+    expect(shown(over)).toBe('| ‸ |  |\n| :---: | --- |\n| A | B |\n| c | d |')
+    expect(cells(over)).toEqual([
+      ['th center', 'th null'],
+      ['td center', 'td null'],
+      ['td center', 'td null'],
+    ])
+    const gone = state.apply(tableActed(state, 0, 'delete-row')!)
+    expect(shown(gone)).toBe('| c‸ | d |\n| :---: | --- |')
+    expect(cells(gone)).toEqual([['th center', 'th null']])
+    const wider = state.apply(tableActed(state, 0, 'column-before')!)
+    expect(cells(wider)[1], 'a new column as it is').toEqual(['td null', 'td center', 'td null'])
+  })
+
+  test('goes from cell to cell with Tab and Shift-Tab, to the end of a cell’s text; Tab adds a row after the last', () => {
+    const keys = (markdown: string, ...commands: Command[]) => {
+      let state = editing(markdown)
+      for (const command of commands) expect(command(state, (tr) => (state = state.apply(tr)))).toBe(true)
+      return shown(state)
+    }
+    const two = '| A‸ | B |\n| --- | --- |\n| c | d |'
+    expect(keys(two, nextCell(1))).toBe('| A | B‸ |\n| --- | --- |\n| c | d |')
+    expect(keys(two, nextCell(1), nextCell(1)), 'to the next row').toBe('| A | B |\n| --- | --- |\n| c‸ | d |')
+    expect(keys(two, nextCell(1), nextCell(1), nextCell(1), nextCell(1)), 'a row after the last').toBe(
+      '| A | B |\n| --- | --- |\n| c | d |\n| ‸ |  |',
+    )
+    expect(keys('| A | B |\n| --- | --- |\n| c‸ | d |', nextCell(-1))).toBe('| A | B‸ |\n| --- | --- |\n| c | d |')
+    expect(keys(two, nextCell(-1)), 'none before the first').toBe(two)
+    expect(nextCell(1)(editing('Ink‸')), 'not in a table').toBe(false)
+  })
+
+  test('goes down a column with Return, a row added under the last, and up with Shift-Return', () => {
+    const keys = (markdown: string, ...commands: Command[]) => {
+      let state = editing(markdown)
+      for (const command of commands) expect(command(state, (tr) => (state = state.apply(tr)))).toBe(true)
+      return shown(state)
+    }
+    const two = '| A | B‸ |\n| --- | --- |\n| c | d |'
+    expect(keys(two, cellDown(1))).toBe('| A | B |\n| --- | --- |\n| c | d‸ |')
+    expect(keys(two, cellDown(1), cellDown(1)), 'a row under the last').toBe(
+      '| A | B |\n| --- | --- |\n| c | d |\n|  | ‸ |',
+    )
+    expect(keys('| A | B |\n| --- | --- |\n| c | d‸ |', cellDown(-1))).toBe(two)
+    expect(keys(two, cellDown(-1)), 'none over the header’s: it stays').toBe(two)
+    expect(keys(two, rowBelow), 'Cmd-Return: a row under it').toBe('| A | B |\n| --- | --- |\n|  | ‸ |\n| c | d |')
+    expect(cellDown(1)(editing('Ink‸')), 'not in a table').toBe(false)
+    expect(rowBelow(editing('Ink‸'))).toBe(false)
+  })
+
+  test('keeps a table changed by anything else as Markdown has it, a pasted one too', () => {
+    const state = EditorState.create({ doc: readPage('Ink\n\n| A | B |\n| --- | --- |'), plugins: [tableShapes()] })
+    const cell = (text: string, align: string | null = null) =>
+      N.table_cell.create({ align }, N.paragraph.create(null, schema.text(text)))
+    const pasted = N.table.create(null, [
+      N.table_row.create(null, [cell('a'), cell('b')]),
+      N.table_row.create(null, [cell('c', 'right'), cell('d')]),
+    ])
+    const kept = state.doc.child(1)
+    const next = state.apply(state.tr.insert(state.doc.content.size, pasted))
+    expect(cells(next)).toEqual([
+      ['th null', 'th null'],
+      ['th right', 'th null'],
+      ['td right', 'td null'],
+    ])
+    expect(next.doc.child(1), 'a table not changed, as it was').toBe(kept)
+    expect(freshPage(next.doc)).toBe('Ink\n\n| A | B |\n| --- | --- |\n\n| a | b |\n| ---: | --- |\n| c | d |')
+  })
+
+  test('keeps a table in a list’s item as Markdown has it too', () => {
+    const state = EditorState.create({
+      doc: readPage('- Ink\n\n  | A | B |\n  | --- | ---: |\n  | c | d |'),
+      plugins: [tableShapes()],
+    })
+    // Its header's first cell made a plain one, as any change might.
+    const header = nth(state, 'table_header')
+    const next = state.apply(state.tr.setNodeMarkup(header, N.table_cell))
+    expect(cells(next)).toEqual([
+      ['th null', 'th right'],
+      ['td null', 'td right'],
+    ])
+  })
+
+  test('is for the last of the cells chosen, where the mouse let go', () => {
+    const state = editing('| A | B |\n| --- | --- |\n| c | d |')
+    const map = TableMap.get(state.doc.firstChild!)
+    const chosen = state.apply(state.tr.setSelection(CellSelection.create(state.doc, 1 + map.map[0]!, 1 + map.map[3]!)))
+    expect(cellOf(chosen)).toEqual({ table: 0, row: 1, column: 1 })
+    expect(after(chosen, tableActed(chosen, 0, 'row-below'))).toBe('| A | B |\n| --- | --- |\n| c | d |\n|  | ‸ |')
+  })
+
+  test('leaves a table whose rows differ in length to prosemirror-tables to even out, and keeps it then', () => {
+    const plugins = [tableShapes(), tableEditing()]
+    const state = EditorState.create({ doc: readPage('| a | b |\n| --- | ---: |\n| c | d |'), plugins })
+    const table = state.doc.firstChild!
+    // A cell more in the second row (as pasting a table into a cell the editor's own way would).
+    const end = 1 + table.child(0).nodeSize + table.child(1).nodeSize - 1
+    const more = N.table_header.create(null, N.paragraph.create(null, schema.text('e')))
+    const next = state.apply(state.tr.insert(end, more))
+    // prosemirror-tables puts the cell the first row lacks before its cells.
+    expect(freshPage(next.doc)).toBe('|  | a | b |\n| --- | ---: | ---: |\n| c | d | e |')
+    expect(cells(next)).toEqual([
+      ['th null', 'th right', 'th right'],
+      ['td null', 'td right', 'td right'],
+    ])
   })
 })
 

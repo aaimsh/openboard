@@ -1,8 +1,9 @@
 // What a page editor's menus and their keys do (W7), each a change to the editor's state, or null
 // where it changes nothing: a line turned into another kind of block (`/`, a block's menu), and a
-// divider or a mention put in by `/`; a block duplicated, moved up or down, or deleted; a
-// checklist item's box ticked; the chosen text's marks and link (the bar over it). A block is what
-// has a handle beside it: a list's item, or a block of the page (a quote with all it holds).
+// table, a divider or a mention put in by `/`; a block duplicated, moved up or down, or deleted; a
+// table's rows and columns added and deleted, and the keys that go from cell to cell; a checklist
+// item's box ticked; the chosen text's marks and link (the bar over it). A block is what has a
+// handle beside it: a list's item, or a block of the page (a quote with all it holds).
 //
 // Turning lines into another kind, as in Notion, where each line is a block of its own:
 // - text, a heading or code: the lines leave the lists and quotes around them;
@@ -12,7 +13,16 @@
 //   are in), which joins a list of the same kind just before or after it.
 import { liftListItem, wrapRangeInList } from 'prosemirror-schema-list'
 import { type Attrs, type MarkType, type Node, type NodeType, type ResolvedPos } from 'prosemirror-model'
-import { EditorState, NodeSelection, Selection, TextSelection, type Command, type Transaction } from 'prosemirror-state'
+import {
+  EditorState,
+  NodeSelection,
+  Plugin,
+  Selection,
+  TextSelection,
+  type Command,
+  type Transaction,
+} from 'prosemirror-state'
+import { addColumn, addRow, cellAround, removeColumn, removeRow, TableMap } from 'prosemirror-tables'
 import { canJoin, findWrapping, liftTarget } from 'prosemirror-transform'
 import { linkable, schema } from './page-doc'
 import type { KindId } from './page-menus'
@@ -279,6 +289,8 @@ function turn(tr: Transaction, kind: KindId): void {
     toList(tr, kind)
   } else if (kind === 'rule') {
     toRule(tr)
+  } else if (kind === 'table') {
+    toTable(tr)
   } else {
     tr.insertText('@')
   }
@@ -304,7 +316,7 @@ export function slashed(state: EditorState, from: number, kind: KindId): Transac
  * it was. Null where it can't be, or is that kind already. */
 export function turnedInto(state: EditorState, pos: number, kind: KindId): Transaction | null {
   const block = blockAt(state.doc, pos)
-  const lines = block === null || kind === 'rule' || kind === 'mention' ? null : linesOf(block)
+  const lines = block === null || kind === 'rule' || kind === 'mention' || kind === 'table' ? null : linesOf(block)
   if (lines === null) return null
   if (!turnable(state.doc.resolve(lines.from), state.doc.resolve(lines.to))) return null
   const tr = state.tr.setSelection(TextSelection.create(state.doc, lines.from, lines.to))
@@ -445,6 +457,232 @@ export function dropped(state: EditorState, dragged: Block, beside: Block, after
   }
   tr.insert(pos, dragged.node)
   return tr.setSelection(Selection.near(tr.doc.resolve(pos), 1))
+}
+
+// --- Tables ---
+
+/** A table as `/` makes it: three columns, the header's row and two rows under it, all empty. */
+function newTable(): Node {
+  const row = (type: NodeType) =>
+    N.table_row.create(null, [type.createAndFill()!, type.createAndFill()!, type.createAndFill()!])
+  return N.table.create(null, [row(N.table_header), row(N.table_cell), row(N.table_cell)])
+}
+
+/** A table for the selection's line: in its place when it is empty (out of lists and quotes), else
+ * after the page's block it is in; the caret in its first cell, and an empty line after it when it
+ * ends the page, to write on after it. */
+function toTable(tr: Transaction): void {
+  let from = tr.selection.$from.after(1)
+  let to = from
+  if (tr.selection.$from.parent.content.size === 0) {
+    liftOut(tr, true)
+    setLines(tr, N.paragraph, null)
+    const $line = tr.selection.$from
+    if ($line.depth !== 1) return
+    from = $line.before()
+    to = $line.after()
+  }
+  const last = to === tr.doc.content.size
+  tr.replaceWith(from, to, last ? [newTable(), N.paragraph.create()] : newTable())
+  tr.setSelection(TextSelection.create(tr.doc, from + 4))
+}
+
+/** A table's cell: where its table starts in the page, and its row and column there (those of its
+ * top left corner). */
+export interface Cell {
+  table: number
+  row: number
+  column: number
+}
+
+/** The cell the selection's head is in, if it is in a table's (with cells chosen, the last of them:
+ * a CellSelection's head is in it). */
+export function cellOf(state: EditorState): Cell | null {
+  const $cell = cellAround(state.selection.$head)
+  if ($cell === null) return null
+  const start = $cell.start(-1)
+  const rect = TableMap.get($cell.node(-1)).findCell($cell.pos - start)
+  return { table: start - 1, row: rect.top, column: rect.left }
+}
+
+/** The cell a table's menu is for: the one the caret is in, when it is in the table at `pos`, else
+ * its first. */
+export function menuCell(state: EditorState, pos: number): Cell {
+  const cell = cellOf(state)
+  return cell !== null && cell.table === pos ? cell : { table: pos, row: 0, column: 0 }
+}
+
+/** The caret at the end of the text of the cell at `row` and `column` (or the nearest there is) of
+ * the table at `table`. */
+function intoCell(tr: Transaction, table: number, row: number, column: number): Transaction {
+  const node = tr.doc.nodeAt(table)!
+  const map = TableMap.get(node)
+  const r = Math.max(0, Math.min(row, map.height - 1))
+  const c = Math.max(0, Math.min(column, map.width - 1))
+  const at = table + 1 + map.map[r * map.width + c]!
+  // A cell holds a line: its end is before the line's end and the cell's.
+  return tr.setSelection(TextSelection.create(tr.doc, at + tr.doc.nodeAt(at)!.nodeSize - 2))
+}
+
+/** The table at `pos` in `tr`'s page as Markdown has it (as it is written): its first row's cells
+ * the header's, the others not, and each column lined up one way, as the first of its cells that
+ * is lined up (a row added over the header's, or a column added, has none of its own). Not a table
+ * with rows of different lengths: prosemirror-tables evens those out first (its map has holes). */
+export function headed(tr: Transaction, pos: number): void {
+  const table = tr.doc.nodeAt(pos)
+  if (table === null || table.type !== N.table) return
+  const map = TableMap.get(table)
+  if (map.problems !== null) return
+  const aligns: unknown[] = Array.from({ length: map.width }, () => null)
+  map.map.forEach((at, index) => {
+    aligns[index % map.width] ??= table.nodeAt(at)!.attrs.align
+  })
+  const seen = new Set<number>()
+  map.map.forEach((at, index) => {
+    if (seen.has(at)) return
+    seen.add(at)
+    const cell = table.nodeAt(at)!
+    // A cell's place is its top left corner's, which comes first.
+    const type = index < map.width ? N.table_header : N.table_cell
+    const align = aligns[index % map.width]
+    if (cell.type !== type || cell.attrs.align !== align) {
+      tr.setNodeMarkup(pos + 1 + at, type, { ...cell.attrs, align })
+    }
+  })
+}
+
+/** What a table's menu does to a row or a column, by the cell it is for (`menuCell`). */
+export type TableAction = 'row-above' | 'row-below' | 'column-before' | 'column-after' | 'delete-row' | 'delete-column'
+
+/** The table at `pos`, a row or a column added beside the cell its menu is for, or that cell's row
+ * or column deleted (`what`): the caret goes to the cell beside it in what was added, or to the
+ * cell that took its place. Null where it can't be (a table's only row or column). */
+export function tableActed(state: EditorState, pos: number, what: TableAction): Transaction | null {
+  const table = state.doc.nodeAt(pos)
+  if (table === null || table.type !== N.table) return null
+  const map = TableMap.get(table)
+  let { row, column } = menuCell(state, pos)
+  const rect = { left: column, top: row, right: column + 1, bottom: row + 1, map, table, tableStart: pos + 1 }
+  const tr = state.tr
+  switch (what) {
+    case 'row-above':
+      addRow(tr, rect, row)
+      break
+    case 'row-below':
+      addRow(tr, rect, ++row)
+      break
+    case 'column-before':
+      addColumn(tr, rect, column)
+      break
+    case 'column-after':
+      addColumn(tr, rect, ++column)
+      break
+    case 'delete-row':
+      if (map.height === 1) return null
+      removeRow(tr, rect, row)
+      break
+    case 'delete-column':
+      if (map.width === 1) return null
+      removeColumn(tr, rect, column)
+      break
+  }
+  headed(tr, pos)
+  return intoCell(tr, pos, row, column).scrollIntoView()
+}
+
+/** Tab and Shift-Tab in a table (`by` 1 and -1): the caret to the end of the next cell's text, or
+ * the one before's; Tab in the last cell adds a row, Shift-Tab in the first keeps the caret there. */
+export function nextCell(by: 1 | -1): Command {
+  return (state, dispatch) => {
+    const cell = cellOf(state)
+    if (cell === null) return false
+    const table = state.doc.nodeAt(cell.table)!
+    const map = TableMap.get(table)
+    // The cells in the page's order, each once.
+    const order = [...new Set(map.map)]
+    const at = order.indexOf(map.map[cell.row * map.width + cell.column]!) + by
+    if (at < 0) return true
+    let tr = state.tr
+    if (at === order.length) {
+      addRow(tr, { left: 0, top: 0, right: 0, bottom: 0, map, table, tableStart: cell.table + 1 }, map.height)
+      headed(tr, cell.table)
+      tr = intoCell(tr, cell.table, map.height, 0)
+    } else {
+      const rect = map.findCell(order[at]!)
+      tr = intoCell(tr, cell.table, rect.top, rect.left)
+    }
+    if (dispatch) dispatch(tr.scrollIntoView())
+    return true
+  }
+}
+
+/** Return and Shift-Return in a table (`by` 1 and -1): the caret to the cell under the one it is
+ * in, a row added under the last, or to the cell over it (none over the header's: a cell has one
+ * line, so it stays). */
+export function cellDown(by: 1 | -1): Command {
+  return (state, dispatch) => {
+    const cell = cellOf(state)
+    if (cell === null) return false
+    const table = state.doc.nodeAt(cell.table)!
+    const map = TableMap.get(table)
+    const rect = map.findCell(map.map[cell.row * map.width + cell.column]!)
+    const row = by > 0 ? rect.bottom : rect.top - 1
+    if (row < 0) return true
+    const tr = state.tr
+    if (row === map.height) {
+      addRow(tr, { ...rect, map, table, tableStart: cell.table + 1 }, row)
+      headed(tr, cell.table)
+    }
+    if (dispatch) dispatch(intoCell(tr, cell.table, row, cell.column).scrollIntoView())
+    return true
+  }
+}
+
+/** Cmd-Return in a table: a row under the caret's, the caret in it. */
+export const rowBelow: Command = (state, dispatch) => {
+  const cell = cellOf(state)
+  if (cell === null) return false
+  const tr = tableActed(state, cell.table, 'row-below')
+  if (tr !== null && dispatch) dispatch(tr)
+  return true
+}
+
+/** Calls `found` with where each table in `now` is that isn't in `before` as it was: a block not
+ * changed is the same node in both, so only what changed is looked through. */
+function changedTables(before: Node, now: Node, start: number, found: (pos: number) => void): void {
+  let j = 0
+  now.forEach((child, offset) => {
+    for (let k = j; k < Math.min(before.childCount, j + 4); k++) {
+      if (before.child(k) !== child) continue
+      j = k + 1
+      return
+    }
+    const pos = start + offset
+    if (child.type === N.table) {
+      found(pos)
+    } else if (!child.isTextblock && !child.isLeaf) {
+      const was = j < before.childCount ? before.child(j) : null
+      if (was !== null && was.type === child.type) changedTables(was, child, pos + 1, found)
+      else
+        child.descendants((node, at) => {
+          if (node.type === N.table) found(pos + 1 + at)
+          return node.type !== N.table && !node.isTextblock
+        })
+    }
+  })
+}
+
+/** Each table a change made or changed kept as Markdown has it (`headed`), however it came: pasted
+ * from another page, say. */
+export function tableShapes(): Plugin {
+  return new Plugin({
+    appendTransaction(trs, before, now) {
+      if (!trs.some((tr) => tr.docChanged)) return null
+      const tr = now.tr
+      changedTables(before.doc, now.doc, 0, (pos) => headed(tr, pos))
+      return tr.docChanged ? tr : null
+    },
+  })
 }
 
 // --- Checklists ---

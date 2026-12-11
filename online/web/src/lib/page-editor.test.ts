@@ -1,5 +1,6 @@
 import type { Node } from 'prosemirror-model'
 import { EditorState, NodeSelection, TextSelection } from 'prosemirror-state'
+import { CellSelection, TableMap, tableEditing } from 'prosemirror-tables'
 import { describe, expect, test } from 'vitest'
 import { canonical, freshPage, readPage, schema, writePage } from './page-doc'
 import {
@@ -10,8 +11,10 @@ import {
   markdownPasted,
   mentionWritten,
   moves,
+  oneLine,
   pastedSlice,
   replacing,
+  tablePasted,
   typingAt,
 } from './page-editor'
 
@@ -75,6 +78,17 @@ describe('copying', () => {
     expect(copiedText(NodeSelection.create(rule, 7).content())).toBe('---')
   })
 
+  test('cells chosen in a table are a table of them, its first row its header’s', () => {
+    const doc = readPage('| A | B |\n| --- | ---: |\n| c | d |\n| e | f |')
+    const map = TableMap.get(doc.firstChild!)
+    const cells = (from: number, to: number) =>
+      copiedText(CellSelection.create(doc, 1 + map.map[from]!, 1 + map.map[to]!).content())
+    expect(cells(2, 5)).toBe('| c | d |\n| --- | ---: |\n| e | f |')
+    expect(cells(1, 5), 'a column').toBe('| B |\n| ---: |\n| d |\n| f |')
+    expect(cells(3, 3), 'one cell').toBe('| d |\n| ---: |')
+    expect(cells(0, 5), 'all of them').toBe('| A | B |\n| --- | ---: |\n| c | d |\n| e | f |')
+  })
+
   test('reads back as what was chosen, whatever was', () => {
     const pages = [
       '# Plan\n\nSome **bold** text, `code` and [a link](https://example.com).\n\n- one\n- [x] two\n  - three',
@@ -131,6 +145,39 @@ describe('pasting', () => {
     const state = editing('Before\n\n‸')
     const after = state.apply(state.tr.replaceSelection(pastedSlice('Title\n=====\n\n*   one')))
     expect(writePage(after.doc)).toBe('Before\n\n# Title\n\n* one')
+  })
+
+  test('in a table’s cell, what is pasted goes in as a line, as a cell holds; cells copied go over its cells', () => {
+    const inCell = (into: string, text: string) => {
+      const state = editing(into)
+      const table = tablePasted(state, pastedSlice(text))
+      if (table === null || table.cells) return table
+      return shown(state.apply(state.tr.replaceSelection(table.slice)))
+    }
+    const table = (cell: string) => `| ${cell} | B |\n| --- | --- |\n| c | d |`
+    expect(inCell(table('A‸'), 'one\n\ntwo')).toBe(table('Aone two‸'))
+    expect(inCell(table('A‸'), '- **one**\n- two'), 'marks kept').toBe(table('A**one** two‸'))
+    expect(inCell(table('‸'), '```\nls -l\ncd ..\n```'), 'code’s lines').toBe(table('ls -l cd ..‸'))
+    expect(inCell(table('A‸'), 'line  \nbreak'), 'a line break').toBe(table('Aline break‸'))
+    expect(inCell(table('A‸'), `> Ask\n\n@[Maya Chen](user:${MAYA})`), 'a mention').toBe(
+      table(`AAsk @[Maya Chen](user:${MAYA})‸`),
+    )
+    expect(inCell(table('A‸'), '# Title')).toBe(table('ATitle‸'))
+    expect(inCell(table('A‸'), '| x | y |\n| - | - |\n| 1 | 2 |')).toMatchObject({ cells: true })
+    expect(inCell(`Before‸\n\n${table('A')}`, 'one\n\ntwo'), 'not in a cell').toBeNull()
+    expect(inCell(`${table('A‸')}\n\nAfter‸`, 'x'), 'past its cell').toBeNull()
+    // Cells chosen: each of them takes the line.
+    const state = editing(table('A'))
+    const map = TableMap.get(state.doc.firstChild!)
+    const chosen = state.apply(state.tr.setSelection(CellSelection.create(state.doc, 1 + map.map[0]!, 1 + map.map[3]!)))
+    const pasted = tablePasted(chosen, pastedSlice('one\n\ntwo'))!
+    expect(pasted.cells).toBe(true)
+    expect(pasted.slice.content.textBetween(0, pasted.slice.content.size)).toBe('one two')
+    expect(oneLine(pastedSlice('one\n\n\n\n---\n\ntwo')).content.textBetween(0, 7), 'nothing for a rule').toBe(
+      'one two',
+    )
+    const code = oneLine(pastedSlice('```\nls -l\ncd ..\n```')).content
+    expect(code.textBetween(0, code.size), 'code’s lines on one line').toBe('ls -l cd ..')
   })
 
   test('HTML with no formatting of its own whose text reads as more than text is taken as Markdown', () => {
@@ -237,14 +284,18 @@ describe('a block’s menu', () => {
   test('says what kind the block is, whether it has lines to turn, and where it is', () => {
     const state = editing('# Plan\n\n- [ ] ink\n- [x] paper\n\n---\n\n> Note\n\n| A |\n|---|\n| b |')
     const info = (pos: number) => blockInfo(state, pos)
-    expect(info(0)).toEqual({ kind: 'h1', turnable: true, first: true, last: false })
+    expect(info(0)).toEqual({ kind: 'h1', turnable: true, first: true, last: false, table: null })
     expect(info(6), 'a list is its items: none starts there').toBeNull()
-    expect(info(7)).toEqual({ kind: 'checklist', turnable: true, first: true, last: false })
+    expect(info(7)).toEqual({ kind: 'checklist', turnable: true, first: true, last: false, table: null })
     expect(info(8), 'its text').toBeNull()
-    expect(info(14)).toEqual({ kind: 'checklist', turnable: true, first: false, last: true })
-    expect(info(24)).toEqual({ kind: null, turnable: false, first: false, last: false })
-    expect(info(25)).toEqual({ kind: 'quote', turnable: true, first: false, last: false })
-    expect(info(33)).toEqual({ kind: null, turnable: false, first: false, last: true })
+    expect(info(14)).toEqual({ kind: 'checklist', turnable: true, first: false, last: true, table: null })
+    expect(info(24)).toEqual({ kind: null, turnable: false, first: false, last: false, table: null })
+    expect(info(25)).toEqual({ kind: 'quote', turnable: true, first: false, last: false, table: null })
+    // A table's: the cell it is for (the caret's, else its first) and how many rows and columns it has.
+    const table = { row: 0, column: 0, rows: 2, columns: 1 }
+    expect(info(33)).toEqual({ kind: null, turnable: false, first: false, last: true, table })
+    const inCell = editing('# Plan\n\n| A | B |\n|---|---|\n| b | c‸ |')
+    expect(blockInfo(inCell, 6)?.table).toEqual({ row: 1, column: 1, rows: 2, columns: 2 })
   })
 
   test('does what it was asked to the block, from the caret put in it', () => {
@@ -263,6 +314,12 @@ describe('a block’s menu', () => {
     expect(doing('h2', 4)).toBe('A\n\n## one‸\n\n- two\n\nB')
     expect(doing('text', 0), 'what it is already').toBeNull()
     expect(doing('quote', 19)).toBe('A\n\n- one\n- two\n\n> B‸')
+    // A table's menu, opened with the caret elsewhere, is for its first cell, and does it there (as
+    // the editor has it: a whole table chosen is all its cells chosen, the last one's menu).
+    const plain = editing('A‸\n\n| B | C |\n| --- | --- |\n| d | e |')
+    let table = EditorState.create({ doc: plain.doc, selection: plain.selection, plugins: [tableEditing()] })
+    table = table.apply(caretInto(table, 3)!)
+    expect(shown(table.apply(acted(table, 3, 'row-below')!))).toBe('A\n\n| B | C |\n| --- | --- |\n| ‸ |  |\n| d | e |')
   })
 
   test('puts the caret in the block when it is elsewhere: its first line’s end, or the block chosen', () => {
@@ -272,5 +329,9 @@ describe('a block’s menu', () => {
     const rule = state.apply(caretInto(state, 3 + state.doc.child(1).nodeSize)!)
     expect(rule.selection).toBeInstanceOf(NodeSelection)
     expect((rule.selection as NodeSelection).node.type).toBe(N.horizontal_rule)
+    const table = editing('A‸\n\n| B | C |\n| --- | --- |\n| d | e |')
+    expect(shown(table.apply(caretInto(table, 3)!)), 'a table’s first cell').toBe(
+      'A\n\n| B‸ | C |\n| --- | --- |\n| d | e |',
+    )
   })
 })

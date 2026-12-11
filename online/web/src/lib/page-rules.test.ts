@@ -342,6 +342,22 @@ describe('Notion’s keys', () => {
     expect(pressing(`- a\n- b${CARET}`, 'Shift-Mod-ArrowDown'), 'a list’s last').toBe(`- a\n- b${CARET}`)
   })
 
+  test('go from cell to cell in a table: Tab and Shift-Tab along, Return and Shift-Return down and up', () => {
+    const table = `| A | B${CARET} |\n| --- | --- |\n| c | d |`
+    expect(pressing(table, 'Tab')).toBe(`| A | B |\n| --- | --- |\n| c${CARET} | d |`)
+    expect(pressing(table, 'Shift-Tab')).toBe(`| A${CARET} | B |\n| --- | --- |\n| c | d |`)
+    expect(pressing(table, 'Enter')).toBe(`| A | B |\n| --- | --- |\n| c | d${CARET} |`)
+    expect(pressing(table, 'Enter', 'Shift-Enter'), 'no line break in a cell').toBe(table)
+    expect(pressing(table, 'Mod-Enter'), 'a row under it').toBe(`| A | B |\n| --- | --- |\n|  | ${CARET} |\n| c | d |`)
+    // In a table in a list's item, the table's keys (not the item's, which Tab would move in).
+    expect(pressing(`- One\n\n- Ink\n\n  | A${CARET} |\n  | --- |`, 'Tab')).toBe(
+      `- One\n\n- Ink\n\n  | A |\n  | --- |\n  | ${CARET} |`,
+    )
+    expect(pressing(`- [ ] Ink\n\n  | A${CARET} |\n  | --- |`, 'Mod-Enter'), 'not the box').toBe(
+      `- [ ] Ink\n\n  | A |\n  | --- |\n  | ${CARET} |`,
+    )
+  })
+
   test('duplicate the block the caret is in with Cmd-D, the caret at the copy’s start', () => {
     expect(pressing(`A\n\nB${CARET} *em*\n\nC`, 'Mod-d')).toBe(`A\n\nB *em*\n\n${CARET}B *em*\n\nC`)
     expect(pressing(`- [x] a${CARET}\n- [ ] b`, 'Mod-d')).toBe(`- [x] a\n- [x] ${CARET}a\n- [ ] b`)

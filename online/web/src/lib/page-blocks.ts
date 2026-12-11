@@ -8,7 +8,7 @@
 // items whose look it changed. A block's direction is the block's own (`directed`), worked out
 // when it is drawn and again when it changes: as decorations, one on each block of a long page,
 // every key had the editor look through all of them for each block.
-import { DOMSerializer, type Node } from 'prosemirror-model'
+import { DOMSerializer, type DOMOutputSpec, type Node } from 'prosemirror-model'
 import { Plugin, PluginKey, type EditorState, type Transaction } from 'prosemirror-state'
 import {
   AddMarkStep,
@@ -221,16 +221,21 @@ export function directionOf(node: Node): Direction | null {
   return DIRECTED.has(node.type) ? blockDirection(node) : null
 }
 
-/** A block drawn as the schema draws it, in its direction (`directionOf`): worked out when the
- * block is drawn, and again only when it changes (the editor redraws a block whose markup
- * changed). */
+/** A table as the formatted page draws it: in a box that scrolls it when it is wider than the text
+ * (`markdown.ts`), which takes its direction. */
+const TABLE: DOMOutputSpec = ['div', { class: 'table-wrap' }, ['table', ['tbody', 0]]]
+
+/** A block drawn as the schema draws it (a table in its box), in its direction (`directionOf`):
+ * worked out when the block is drawn, and again only when it changes (the editor redraws a block
+ * whose markup changed); an empty cell marked so. */
 class Directed implements NodeView {
   readonly dom: HTMLElement
   readonly contentDOM: HTMLElement | null
   #node: Node
 
   constructor(node: Node, document: Document) {
-    const { dom, contentDOM } = DOMSerializer.renderSpec(document, node.type.spec.toDOM!(node))
+    const spec = node.type === N.table ? TABLE : node.type.spec.toDOM!(node)
+    const { dom, contentDOM } = DOMSerializer.renderSpec(document, spec)
     this.dom = dom as HTMLElement
     this.contentDOM = (contentDOM ?? null) as HTMLElement | null
     this.#node = node
@@ -245,9 +250,14 @@ class Directed implements NodeView {
   }
 
   #direct() {
-    const dir = directionOf(this.#node)
+    const node = this.#node
+    const dir = directionOf(node)
     if (dir === null) this.dom.removeAttribute('dir')
     else this.dom.setAttribute('dir', dir)
+    // An empty cell keeps some width, so a new table's cells are there to click and type in.
+    if (node.type === N.table_cell || node.type === N.table_header) {
+      this.dom.classList.toggle('blank', node.textContent === '' && node.firstChild?.childCount === 0)
+    }
   }
 }
 
