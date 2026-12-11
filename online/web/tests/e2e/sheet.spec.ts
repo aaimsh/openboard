@@ -3,7 +3,7 @@
 // its choices change the item at once, and it shows what others change without writing over what
 // the person is typing. Viewers and an offline page see it read-only, and a notes save that crosses
 // someone else's keeps both texts until the person picks.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './fixtures.ts'
 import type { TaskRecord } from '../../src/lib/types/TaskRecord.ts'
 import { call, owner, type Owner } from './owner.ts'
 import { OWNER } from './people.ts'

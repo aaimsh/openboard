@@ -2,7 +2,7 @@
 // its project's name. A pin dragged among its project's pins (with the mouse or a finger), or moved
 // with Alt and the arrow keys, moves there for the person, in their other browsers too; Unpin takes
 // one away. A pin the server hasn't made yet, and every pin while offline, stays where it is.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './fixtures.ts'
 import { compareAscii } from '../../src/lib/state/text.ts'
 import type { PinRecord } from '../../src/lib/types/PinRecord.ts'
 import { call, owner } from './owner.ts'

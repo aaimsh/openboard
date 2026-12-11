@@ -3,7 +3,7 @@
 // version; Move puts a page under another or at the top of its place; Archive puts a page away
 // with the pages under it and Restore brings them back; the Page menu's keys; Cmd-K finds pages by
 // title or text; the composer and a work item's notes offer pages after `@`.
-import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Browser, type Locator, type Page } from './fixtures.ts'
 import type { DocRecord } from '../../src/lib/types/DocRecord.ts'
 import { call, owner, type Owner } from './owner.ts'
 import { OWNER } from './people.ts'

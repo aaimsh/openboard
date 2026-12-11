@@ -1,7 +1,7 @@
 // The links people pass on (invite links, password reset links, pasting either), and the app's
 // addresses: a link into a workspace opens there after signing in, and back and forward move
 // between screens without loading the page again.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './fixtures.ts'
 import { call, owner, type Owner } from './owner.ts'
 import { OWNER, PASSWORD, WORKSPACE } from './people.ts'
 import { connection, greeting } from './team.ts'

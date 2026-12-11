@@ -2,7 +2,7 @@
 // drags the active ones into a new order (or moves one with Alt and the arrow keys), which is the
 // workspace's: everyone's sidebar follows. Each project's managers archive, restore and delete it,
 // asked first; from the Project menu too, and a project deleted while on screen gives way to Home.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './fixtures.ts'
 import { compareAscii } from '../../src/lib/state/text.ts'
 import type { ProjectRecord } from '../../src/lib/types/ProjectRecord.ts'
 import { call, owner, type Owner } from './owner.ts'

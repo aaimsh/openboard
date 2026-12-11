@@ -2,7 +2,7 @@
 // turn, change a color with its dot, rename and delete; deleting what work items use asks first.
 // Anyone who sees the project pins its modules. Archive: the archived work items, last archived
 // first, each opening over the tab; editors restore them.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './fixtures.ts'
 import type { TaskChange } from '../../src/lib/types/TaskChange.ts'
 import type { TaskRecord } from '../../src/lib/types/TaskRecord.ts'
 import { call, owner, type Owner } from './owner.ts'

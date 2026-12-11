@@ -1,7 +1,7 @@
 // A project's Members & access tab (M3): open or private, everyone with what they can do and why,
 // adding, changing and removing people (their pages follow at once), archiving and unarchiving.
 // People who don't manage the project read it; offline, nothing changes.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './fixtures.ts'
 import type { ProjectMemberRecord } from '../../src/lib/types/ProjectMemberRecord.ts'
 import type { ProjectRecord } from '../../src/lib/types/ProjectRecord.ts'
 import { call, owner, type Owner } from './owner.ts'

@@ -2,7 +2,7 @@
 // or File > Import… (the owner's and admins'), merged into the workspace or replacing every project in
 // it (asked twice), with who sees the projects it makes. Everyone's workspace reloads once it is in;
 // the dialog says what came in, or why the server refused it, and a toast says so once it is closed.
-import { expect, test, type FileChooser, type Page, type Route } from '@playwright/test'
+import { expect, test, type FileChooser, type Page, type Route } from './fixtures.ts'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'

@@ -2,7 +2,7 @@
 // projects, maker, expiry and uses; the invite dialog and its rules; the link shown once, which lets
 // someone join and see only the projects it names; revoking; admins can't invite admins, and the
 // screen is Not found for everyone else.
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from './fixtures.ts'
 import { shortDate } from '../../src/lib/shell.ts'
 import { localDate } from '../../src/lib/state/time.ts'
 import type { InviteRecord } from '../../src/lib/types/InviteRecord.ts'

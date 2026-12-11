@@ -2,7 +2,7 @@
 // shows in the other person's browser within 2 s, each way, while one person edits it at a time;
 // and a save that crossed someone else's keeps both texts, here after the connection dropped while
 // editing.
-import { expect, test, type Browser, type Page } from '@playwright/test'
+import { expect, test, type Browser, type Page } from './fixtures.ts'
 import type { DocRecord } from '../../src/lib/types/DocRecord.ts'
 import { call, owner } from './owner.ts'
 import { OWNER } from './people.ts'

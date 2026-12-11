@@ -1,7 +1,7 @@
 // New project, from the sidebar's +: a name, a key (made from the name when left empty, as the
 // server would make it), open or private. The project shows at once at its key's board with the
 // four lanes the server makes, and the dialog says what is wrong before anything is sent.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './fixtures.ts'
 import { PROJECT_COLORS } from '../../src/lib/state/model.ts'
 import type { ProjectMemberRecord } from '../../src/lib/types/ProjectMemberRecord.ts'
 import type { ProjectRecord } from '../../src/lib/types/ProjectRecord.ts'

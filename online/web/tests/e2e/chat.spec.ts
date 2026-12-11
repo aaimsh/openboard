@@ -3,7 +3,7 @@
 // edits and deletions as they happen, the composer with what `@` suggests, who is typing, editing and
 // deleting one's own messages, read marks, and a long channel that draws only what is in sight and
 // brings in older pages as it is scrolled up. Members shows who is online.
-import { expect, test, type Browser, type Page } from '@playwright/test'
+import { expect, test, type Browser, type Page } from './fixtures.ts'
 import { docMention, personMention } from '../../src/lib/state/chat-rules.ts'
 import type { ChannelRecord } from '../../src/lib/types/ChannelRecord.ts'
 import type { MessageRecord } from '../../src/lib/types/MessageRecord.ts'

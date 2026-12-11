@@ -295,7 +295,9 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
   `tests/spec/` the cases the Rust rules answer (`crates/ob-shared/tests/web_spec.rs`), which the
   ports must answer alike. `scripts/` compresses the build and checks its size budget. `tests/e2e/`
   the browser tests (Playwright), run against a real ob-server on a database of their own
-  (`tests/e2e/server.mjs`); `speed.spec.ts` measures the plan's speed targets on the demo's
+  (`tests/e2e/server.mjs`), each importing `test` from `fixtures.ts`, which closes the browser
+  contexts a test opened (left open, their pages stay live on the shared workspace all run long);
+  `speed.spec.ts` measures the plan's speed targets on the demo's
   projects, a board of 1,000 work items (as Kanban and as the List), a channel of 10,000 messages
   and a page of 256 KB edited while someone reads it, `arabic.spec.ts` every screen in Arabic
   (chat's, pages' and M6's included: names that mix Arabic and Latin letters keep their order in

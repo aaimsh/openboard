@@ -2,7 +2,7 @@
 // role change, a deactivation and a reactivation show in that person's browser at once; a reset
 // link is shown once, copies, and works; admins can't make admins or change the owner, and the
 // screen is Not found for everyone else.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './fixtures.ts'
 import type { PersonRecord } from '../../src/lib/types/PersonRecord.ts'
 import type { TaskRecord } from '../../src/lib/types/TaskRecord.ts'
 import { call, owner, type Owner } from './owner.ts'

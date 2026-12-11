@@ -8,7 +8,7 @@
 // "On screen" is after the frame that shows the change is drawn: a task queued from that frame's
 // requestAnimationFrame runs once the frame's style, layout and paint are done.
 import { readFileSync } from 'node:fs'
-import { expect, test, type Browser, type Page, type PlaywrightWorkerArgs, type TestInfo } from '@playwright/test'
+import { expect, test, type Browser, type Page, type PlaywrightWorkerArgs, type TestInfo } from './fixtures.ts'
 import type { ChannelRecord } from '../../src/lib/types/ChannelRecord.ts'
 import type { PersonRecord } from '../../src/lib/types/PersonRecord.ts'
 import type { ProjectBundle } from '../../src/lib/types/ProjectBundle.ts'

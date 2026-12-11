@@ -1,7 +1,7 @@
 // Two people's browsers stay in step with the server: what one changes shows in the other's at
 // once, a project shows when access to it is given and goes when it is taken, and a browser that
 // was offline catches up when it is back.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './fixtures.ts'
 import { call, owner } from './owner.ts'
 import { OWNER } from './people.ts'
 import { connection, join, signedIn } from './team.ts'

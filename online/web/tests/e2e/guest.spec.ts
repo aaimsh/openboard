@@ -7,7 +7,7 @@
 // M4's exit check: a guest can't see or find other channels. Their page shows and finds only their
 // project's channel, offers no new channel, and opens no other by link; nothing said, typed or
 // done elsewhere reaches it live; and the server answers them as if the rest weren't there.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './fixtures.ts'
 import type { ChannelRecord } from '../../src/lib/types/ChannelRecord.ts'
 import type { MessageRecord } from '../../src/lib/types/MessageRecord.ts'
 import type { PersonRecord } from '../../src/lib/types/PersonRecord.ts'

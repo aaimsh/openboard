@@ -3,7 +3,7 @@
 // page, saved when it closes); only a project's managers change these. Settings' "Project themes"
 // say where a theme shows. Each is checked where it shows: the header, the sidebar, behind the page,
 // the address, what the page sends, and the server.
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from './fixtures.ts'
 import { KEY_RULE } from '../../src/lib/state/rules.ts'
 import { hsbFromHex } from '../../src/lib/theme-editor.ts'
 import type { DocRecord } from '../../src/lib/types/DocRecord.ts'

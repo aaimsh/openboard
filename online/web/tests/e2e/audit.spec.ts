@@ -1,7 +1,7 @@
 // The audit log (M3): the owner and admins read who did what to accounts and access, newest first,
 // 100 rows at a time; nobody else sees it. A page that doesn't come says why and comes on Try
 // again.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './fixtures.ts'
 import type { AuditEntry } from '../../src/lib/types/AuditEntry.ts'
 import { call, owner, type Owner } from './owner.ts'
 import { OWNER } from './people.ts'

@@ -1,6 +1,6 @@
 // The shell around every screen of a workspace: the sidebar and its addresses, Home, Assigned to
 // me, Pinned, Not found, the line that says the page is offline, and the fonts.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './fixtures.ts'
 import { shortDate } from '../../src/lib/shell.ts'
 import { addDays, localDate } from '../../src/lib/state/time.ts'
 import { call, owner } from './owner.ts'

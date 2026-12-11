@@ -1,7 +1,7 @@
 // The board: its lanes and cards, the filters, dragging cards with a mouse and with a finger, and
 // adding work items. A drag is checked where it ends up: what the page asked the server, what the
 // server keeps, and what someone else's page shows.
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from './fixtures.ts'
 import type { Me } from '../../src/lib/me.ts'
 import { shortDate } from '../../src/lib/shell.ts'
 import { addDays, localDate } from '../../src/lib/state/time.ts'

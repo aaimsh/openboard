@@ -4,7 +4,7 @@
 // cut short it keeps its beginning. What takes several lines (a card's title, notes) and what is
 // typed line up on the side they start from. The browser shapes the letters and places the
 // harakat itself, in the app's own font.
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from './fixtures.ts'
 import type { ChannelRecord } from '../../src/lib/types/ChannelRecord.ts'
 import type { DocRecord } from '../../src/lib/types/DocRecord.ts'
 import type { PersonRecord } from '../../src/lib/types/PersonRecord.ts'

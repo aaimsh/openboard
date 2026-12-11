@@ -4,7 +4,7 @@
 // person types reaches the other within 2 s, one person edits a page at a time, the text is saved
 // after a pause and reaches the other as the page's text, and a save that crossed someone else's
 // keeps both texts.
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { DocRecord } from '../../src/lib/types/DocRecord.ts'
 import type { RevisionRecord } from '../../src/lib/types/RevisionRecord.ts'
 import { call, owner } from './owner.ts'

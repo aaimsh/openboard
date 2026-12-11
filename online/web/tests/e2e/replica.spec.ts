@@ -4,7 +4,7 @@
 // (crates/ob-server/tests/snapshot.rs, chat.rs and docs.rs), on the workspace the other browser
 // tests use: each test makes people and projects of its own and leaves the workspace's name as
 // it found it.
-import { expect, test, type APIRequestContext, type PlaywrightWorkerArgs } from '@playwright/test'
+import { expect, test, type APIRequestContext, type PlaywrightWorkerArgs } from './fixtures.ts'
 import { addBundle, addChannelBundle, applyEvent } from '../../src/lib/state/replica.ts'
 import type { ChannelBundle } from '../../src/lib/types/ChannelBundle.ts'
 import type { ChannelRecord } from '../../src/lib/types/ChannelRecord.ts'

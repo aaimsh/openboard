@@ -2,7 +2,7 @@
 // (the direct message there is, or a new one, and one that crossed the other person's), a private
 // channel's members (adding, taking out, leaving) and Edit channel; what each sends, what others see
 // as it happens, and what guests, offline pages and refusals get.
-import { expect, test, type Browser, type Page } from '@playwright/test'
+import { expect, test, type Browser, type Page } from './fixtures.ts'
 import type { ChannelRecord } from '../../src/lib/types/ChannelRecord.ts'
 import type { MessageRecord } from '../../src/lib/types/MessageRecord.ts'
 import type { Snapshot } from '../../src/lib/types/Snapshot.ts'

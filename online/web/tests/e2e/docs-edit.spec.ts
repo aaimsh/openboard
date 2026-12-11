@@ -5,7 +5,7 @@
 // crossed another asks what to keep; a change that can't be saved is kept to copy; offline, the
 // editor can't be typed in and what waits is saved once back; signing out or closing the tab
 // right after typing saves what was typed first.
-import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Browser, type Locator, type Page } from './fixtures.ts'
 import { docMention, personMention } from '../../src/lib/state/chat-rules.ts'
 import type { DocRecord } from '../../src/lib/types/DocRecord.ts'
 import type { RevisionRecord } from '../../src/lib/types/RevisionRecord.ts'

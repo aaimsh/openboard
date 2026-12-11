@@ -2,7 +2,7 @@
 // src/lib/actions.ts makes all three, and the first test runs every action of it each way. Then
 // Cmd-K's search, the keys' manners (not while writing, not over a dialog, offline, for viewers),
 // and the menus by keyboard.
-import { expect, test, type FileChooser, type Locator, type Page } from '@playwright/test'
+import { expect, test, type FileChooser, type Locator, type Page } from './fixtures.ts'
 import { ACTIONS, type ActionId } from '../../src/lib/actions.ts'
 import { parseShortcut, shortcutText } from '../../src/lib/keys.ts'
 import type { ChannelRecord } from '../../src/lib/types/ChannelRecord.ts'

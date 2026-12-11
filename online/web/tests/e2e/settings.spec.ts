@@ -2,7 +2,7 @@
 // which changes the same settings from the board; the List layout. Each choice is checked where it
 // shows: the page's look, the board, where a new work item lands, where the app opens, and the
 // browser's other tabs.
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from './fixtures.ts'
 import type { Me } from '../../src/lib/me.ts'
 import { shortDate } from '../../src/lib/shell.ts'
 import { call, owner } from './owner.ts'

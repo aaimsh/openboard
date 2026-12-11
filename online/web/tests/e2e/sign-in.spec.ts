@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './fixtures.ts'
 import type { TaskRecord } from '../../src/lib/types/TaskRecord.ts'
 import { call, owner } from './owner.ts'
 import { OWNER, PASSWORD, WORKSPACE } from './people.ts'

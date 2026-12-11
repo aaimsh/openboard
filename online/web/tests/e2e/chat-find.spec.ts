@@ -3,7 +3,7 @@
 // see; a work item's sheet lists the messages and other items' notes that mention it, and follows
 // what is said; `@` in its notes suggests people and work items, shows people by name and stores
 // them as mentions.
-import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Browser, type Locator, type Page } from './fixtures.ts'
 import type { ChannelRecord } from '../../src/lib/types/ChannelRecord.ts'
 import type { MessageRecord } from '../../src/lib/types/MessageRecord.ts'
 import type { Snapshot } from '../../src/lib/types/Snapshot.ts'

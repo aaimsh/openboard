@@ -1,7 +1,7 @@
 // M6's Overview tab on the web: a project's numbers, progress by status, what is due soon and what
 // was finished last, each lane, open work per person, and each label's and module's done of all,
 // as they change; a label or module opening the board filtered by it; modules pinned from here.
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from './fixtures.ts'
 import type { Me } from '../../src/lib/me.ts'
 import { addDays, localDate } from '../../src/lib/state/time.ts'
 import { call, owner } from './owner.ts'

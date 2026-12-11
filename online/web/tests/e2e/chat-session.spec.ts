@@ -5,7 +5,7 @@
 // one loaded again asks for its page again, and who is online and typing, and what one writes, go
 // from one session to another.
 import './app-version.ts'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import { send } from '../../src/lib/api.ts'
 import { Session } from '../../src/lib/session.ts'
 import { personMention } from '../../src/lib/state/chat-rules.ts'

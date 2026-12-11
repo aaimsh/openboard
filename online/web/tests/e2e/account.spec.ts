@@ -1,7 +1,7 @@
 // Account (M3): the person's name, password and sessions. A new name shows everywhere at once; a
 // new password signs out the person's other sessions; a session ended here is signed out. And its
 // API tokens (M7): a token made here works through the API as its person until it is revoked here.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './fixtures.ts'
 import { deviceName } from '../../src/lib/device.ts'
 import { readyNote, REVOKE_NOTE, TOKEN_REVOKED, tokenDate, TOKENS_NOTE, WHERE_OB } from '../../src/lib/tokens.ts'
 import type { ApiTokenRecord } from '../../src/lib/types/ApiTokenRecord.ts'

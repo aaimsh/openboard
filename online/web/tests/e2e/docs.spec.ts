@@ -3,7 +3,7 @@
 // it is, its title and version, its text formatted, someone else's text as they type it with who
 // they are and for how long, why it can only be read, where it is mentioned, and a page that can't
 // be seen as Not found.
-import { expect, test, type Browser, type Page } from '@playwright/test'
+import { expect, test, type Browser, type Page } from './fixtures.ts'
 import { CHUNK } from '../../src/lib/markdown.ts'
 import { docMention } from '../../src/lib/state/chat-rules.ts'
 import type { ChannelRecord } from '../../src/lib/types/ChannelRecord.ts'
