@@ -177,6 +177,7 @@ mod tests {
                 "update_task",
                 "archive_task",
                 "restore_task",
+                "add_comment",
                 "list_people",
                 "list_pages",
                 "get_page",

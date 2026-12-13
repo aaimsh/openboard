@@ -211,3 +211,46 @@ async fn guests_see_only_their_projects_channel_and_their_own_conversations() {
     );
     assert!(run(&sam, "search_messages", json!({ "query": "members" })).await.unwrap().as_array().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn agents_comment_on_work_items_and_read_the_comments_with_the_item() {
+    let w = World::new().await;
+    let (lina, lina_id) = w.join("Lina Haddad", "member", &[(w.web, "editor")]).await;
+    let agent = w.agent(&w.owner, "write").await;
+    let made = run(&agent, "create_task", json!({ "project": "WEB", "title": "Fix the header" })).await.unwrap();
+    let item = made["id"].as_str().unwrap().to_string();
+
+    let said = run(&agent, "add_comment", json!({ "id": item, "text": "Over to @Lina Haddad" })).await.unwrap();
+    assert_eq!((said["text"].as_str(), said["task"].as_str()), (Some("Over to @Lina Haddad"), Some(item.as_str())));
+    // Lina got a real mention, and her comment and an image are read back as people see them.
+    let task_id = {
+        let snap: Value = lina.get(&format!("/workspaces/{}/snapshot", w.ws)).await.unwrap();
+        let tasks = snap["tasks"].as_object().unwrap();
+        tasks.values().find(|t| t["title"] == "Fix the header").unwrap()["id"].as_str().unwrap().to_string()
+    };
+    let stored: Vec<Value> = lina.get(&format!("/tasks/{task_id}/comments")).await.unwrap();
+    assert_eq!(stored[0]["body"], format!("Over to @[Lina Haddad](user:{lina_id})"));
+    let shot = uuid::Uuid::new_v4();
+    let _: Value = lina
+        .post(&format!("/tasks/{task_id}/comments"), &json!({ "body": format!("Done, see @[shot.png](image:{shot})") }))
+        .await
+        .unwrap();
+
+    let got = run(&agent, "get_task", json!({ "id": item })).await.unwrap();
+    let comments = got["comments"].as_array().unwrap();
+    assert_eq!(comments.len(), 2);
+    assert_eq!(
+        (comments[0]["author"].as_str(), comments[0]["text"].as_str()),
+        (Some("Olivia Owner"), Some("Over to @Lina Haddad"))
+    );
+    assert_eq!(
+        (comments[1]["author"].as_str(), comments[1]["text"].as_str()),
+        (Some("Lina Haddad"), Some("Done, see shot.png"))
+    );
+
+    // A read-only token isn't offered the tool, and the server refuses it anyway.
+    let reader = w.agent(&w.owner, "read").await;
+    assert!(run(&reader, "add_comment", json!({ "id": item, "text": "No" })).await.is_err());
+    let unknown = run(&agent, "add_comment", json!({ "id": "WEB-99", "text": "?" })).await.unwrap_err();
+    assert!(unknown.contains("WEB-99"), "{unknown}");
+}

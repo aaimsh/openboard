@@ -91,7 +91,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "get_task",
-        description: "Get one work item by id (WEB-12), with its notes and its change history: what changed, when, and by whom.",
+        description: "Get one work item by id (WEB-12), with its notes, its comments, and its change history: what changed, when, and by whom.",
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
         reads: true,
     },
@@ -167,6 +167,21 @@ pub const TOOLS: &[Tool] = &[
         name: "restore_task",
         description: "Bring an archived work item back to the board, in the lane it left.",
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
+        reads: false,
+    },
+    Tool {
+        name: "add_comment",
+        description: "Comment on a work item (Markdown), as people do under its notes. @Full Name mentions someone; @WEB-12 links a work item. Comment only when asked to; anyone who can see the item can comment, unless it or its project is archived.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Work item id like WEB-12" },
+                    "text": { "type": "string" }
+                },
+                "required": ["id", "text"]
+            })
+        },
         reads: false,
     },
     Tool {
@@ -417,6 +432,7 @@ impl<A: Api> Agent<A> {
             "archive_task" => self.set_archived(&args, "archive").await,
             "restore_task" => self.set_archived(&args, "restore").await,
             "delete_task" => self.delete_task(&args).await,
+            "add_comment" => self.add_comment(&args).await,
             "list_people" => self.list_people().await,
             "list_pages" => self.list_pages(&args).await,
             "get_page" => self.get_page(&args).await,
@@ -515,6 +531,7 @@ impl<A: Api> Agent<A> {
                 }))
                 .collect::<Vec<_>>()
         );
+        value["comments"] = self.comments(&snap, task.id).await?;
         Ok(value)
     }
 
@@ -759,7 +776,7 @@ pub(crate) fn known<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
 }
 
 /// A project with what's needed to read and name its work items.
-struct Ctx<'a> {
+pub(crate) struct Ctx<'a> {
     snap: &'a Snapshot,
     project: &'a ProjectRecord,
     lanes: Vec<&'a LaneRecord>,
@@ -778,7 +795,7 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    fn task_id(&self, task: &TaskRecord) -> String {
+    pub(crate) fn task_id(&self, task: &TaskRecord) -> String {
         format!("{}-{}", self.project.key, task.number)
     }
 
@@ -944,7 +961,7 @@ pub(crate) fn project_by_key<'a>(snap: &'a Snapshot, key: &str) -> Result<&'a Pr
 }
 
 /// `WEB-12` → the project's context and the work item.
-fn find_task<'a>(snap: &'a Snapshot, id: &str) -> Result<(Ctx<'a>, &'a TaskRecord), AgentError> {
+pub(crate) fn find_task<'a>(snap: &'a Snapshot, id: &str) -> Result<(Ctx<'a>, &'a TaskRecord), AgentError> {
     let id = id.trim();
     let (key, number) = id
         .rsplit_once('-')

@@ -88,6 +88,10 @@ Work items: `list_projects`, `list_tasks`, `get_task`, `search_tasks`, `create_t
 snake_case (`append_notes`, `add_labels`, `include_done`, `archived`, `assignee`). There is no
 delete tool: archive instead, which can be undone in the app.
 
+Comments: `get_task` returns the item's comments too (author, time, text). `add_comment` (`id`,
+`text` in Markdown) comments on it, as people do under its notes; `@Full Name` mentions someone.
+Comment only when asked to. Images and files people attached show by their file name.
+
 People: `list_people` (names, emails, roles). A read-only token is offered only the tools that
 read.
 

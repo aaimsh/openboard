@@ -1,6 +1,6 @@
 //! What agents use, shared by `ob` (the command and its MCP server over stdio) and the server's
-//! own MCP endpoint (`/mcp`, Streamable HTTP). [`agent`] has the tools for work items, [`pages`]
-//! and [`chat`] add pages and channels, and [`mcp`] answers MCP messages with them.
+//! own MCP endpoint (`/mcp`, Streamable HTTP). [`agent`] has the tools for work items, [`pages`],
+//! [`chat`] and [`comments`] add pages, channels and comments on work items, and [`mcp`] answers MCP messages with them.
 //!
 //! The tools always act through the server's API as the person whose API token they carry, so the
 //! access rules (project access, read-only tokens, guests) are the API's own, checked in one
@@ -8,6 +8,7 @@
 //! each request to its own router without leaving the process ([`Api`]).
 pub mod agent;
 pub mod chat;
+pub mod comments;
 pub mod mcp;
 pub mod pages;
 
