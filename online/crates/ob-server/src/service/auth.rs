@@ -116,6 +116,8 @@ pub async fn meta(State(state): State<AppState>) -> ApiResult<Json<serde_json::V
         "api": 1,
         "set_up": set_up,
         "min_client_version": format!("{a}.{b}.{c}"),
+        // The largest file people can put in text, in bytes.
+        "file_limit": state.config.file_body_limit,
     })))
 }
 

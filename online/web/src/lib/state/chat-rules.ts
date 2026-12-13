@@ -54,6 +54,8 @@ export type Mention =
   | { kind: 'person'; id: string; name: string }
   | { kind: 'task'; key: string; number: number }
   | { kind: 'doc'; id: string; title: string }
+  /** A file put in the workspace: an image shown in the text (`image:`), or a file linked to. */
+  | { kind: 'file'; id: string; name: string; image: boolean }
 
 /** A mention and where it sits in the text: from `start` up to `end`. */
 export interface Found {
@@ -86,7 +88,14 @@ export function plainText(text: string): string {
   for (const found of scan(text)) {
     out += text.slice(at, found.start)
     const m = found.mention
-    out += m.kind === 'person' ? `@${m.name}` : m.kind === 'doc' ? `@${m.title}` : text.slice(found.start, found.end)
+    out +=
+      m.kind === 'person'
+        ? `@${m.name}`
+        : m.kind === 'doc'
+          ? `@${m.title}`
+          : m.kind === 'file'
+            ? m.name
+            : text.slice(found.start, found.end)
     at = found.end
   }
   return out + text.slice(at)
@@ -100,6 +109,11 @@ export function personMention(id: string, name: string): string {
 /** The text to insert for a page mention. */
 export function docMention(id: string, title: string): string {
   return `@[${linkText(title)}](doc:${id})`
+}
+
+/** The text to insert for a file: shown in the text when it is an image, else linked to. */
+export function fileMention(id: string, name: string, image: boolean): string {
+  return `@[${linkText(name)}](${image ? 'image' : 'file'}:${id})`
 }
 
 /** A person or page mention as the composer shows it, by name (`@Maya Chen`), and as it is
@@ -125,7 +139,7 @@ export function readable(text: string): [string, Named[]] {
   let at = 0
   for (const found of scan(text)) {
     const m = found.mention
-    if (m.kind === 'task') continue
+    if (m.kind === 'task' || m.kind === 'file') continue
     const n = m.kind === 'person' ? namedPerson(m.id, m.name) : namedPage(m.id, m.title)
     out += text.slice(at, found.start) + n.shown
     at = found.end
@@ -278,7 +292,7 @@ function scanPlain(piece: string, base: number, out: Found[]): void {
   }
 }
 
-/** `@[text](user:<uuid>)` or `@[text](doc:<uuid>)`. */
+/** `@[text](user:<uuid>)`, `@[text](doc:<uuid>)`, `@[name](image:<uuid>)` or `@[name](file:<uuid>)`. */
 function linkMention(s: string): [number, Mention] | null {
   if (!s.startsWith('@[')) return null
   const rest = s.slice(2)
@@ -298,6 +312,12 @@ function linkMention(s: string): [number, Mention] | null {
   if (target.startsWith('doc:')) {
     const id = parseUuid(target.slice('doc:'.length))
     return id === null ? null : [length, { kind: 'doc', id, title: label }]
+  }
+  for (const scheme of ['image', 'file'] as const) {
+    if (target.startsWith(`${scheme}:`)) {
+      const id = parseUuid(target.slice(scheme.length + 1))
+      return id === null ? null : [length, { kind: 'file', id, name: label, image: scheme === 'image' }]
+    }
   }
   return null
 }

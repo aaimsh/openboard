@@ -232,6 +232,44 @@ pub struct MessageRecord {
     pub deleted_at: Option<DateTime<Utc>>,
 }
 
+/// A comment on a work item. A deleted comment keeps its place, author and time, and loses its
+/// text and mentions. Comments are not in the snapshot: a work item's are read when its sheet opens,
+/// and kept current by the project's events.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct CommentRecord {
+    pub id: Uuid,
+    pub task_id: Uuid,
+    pub project_id: Uuid,
+    pub author_id: Uuid,
+    pub body: String,
+    /// The people it mentions.
+    pub mentions: Vec<Uuid>,
+    pub created_at: DateTime<Utc>,
+    pub edited_at: Option<DateTime<Utc>>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+/// A file put in the workspace (an image or any other file), for text to show or link to:
+/// `@[name](image:<id>)` or `@[name](file:<id>)`. It is kept where it was put: a project (its work
+/// items, comments and pages), a channel, or the workspace's pages; whoever can see that place can
+/// read it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct FileRecord {
+    pub id: Uuid,
+    pub name: String,
+    /// The type it is served as: an image's own, else `application/octet-stream`.
+    pub content_type: String,
+    pub size: i64,
+    /// Shown in the text (PNG, JPEG, GIF, WebP or AVIF), not only linked to.
+    pub image: bool,
+    pub project_id: Option<Uuid>,
+    pub channel_id: Option<Uuid>,
+    pub uploaded_by: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+}
+
 /// A channel's creation or change as an event: the channel and, for private channels and direct
 /// messages, its people.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

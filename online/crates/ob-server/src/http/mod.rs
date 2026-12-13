@@ -39,7 +39,12 @@ pub fn router(state: AppState) -> Router {
         .route("/workspaces/{ws}/transfer-ownership", post(members::transfer_ownership))
         .route("/workspaces/{ws}/invites", get(invites::list).post(invites::create))
         .route("/workspaces/{ws}/invites/{id}", delete(invites::revoke))
-        // Export files are larger than other requests.
+        // Files put in the workspace, and export files, are larger than other requests.
+        .route(
+            "/workspaces/{ws}/files",
+            axum::routing::post(crate::service::files::upload)
+                .layer(DefaultBodyLimit::max(state.config.file_body_limit)),
+        )
         .route(
             "/workspaces/{ws}/import",
             post(crate::service::import::run).layer(DefaultBodyLimit::max(state.config.import_body_limit)),

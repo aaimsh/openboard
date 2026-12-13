@@ -94,6 +94,10 @@ event_kinds! {
     // Its text was saved.
     DocContent = "doc.content",
     DocDeleted = "doc.deleted",
+    // A work item's comments (scope: its project).
+    CommentCreated = "comment.created",
+    CommentUpdated = "comment.updated",
+    CommentDeleted = "comment.deleted",
 }
 
 /// A frame from the server.

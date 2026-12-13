@@ -9,6 +9,7 @@
 import MarkdownIt, { type Env, type MarkdownIt as Markdown, type StateCore, type Token } from 'markdown-it'
 import { KIND_COLORS } from './colors'
 import { iconHtml } from './icons'
+import type { MentionKind } from './page-doc'
 import { parseUuid, startsWord } from './state/chat-rules'
 import { KIND_TITLES } from './state/model'
 import type { TaskKind } from './types/TaskKind'
@@ -37,9 +38,10 @@ export interface MentionedTask {
   href: string
 }
 
-// Links to people and pages (`user:<id>`, `doc:<id>`) are read too, for mentions; their ids stay
+// Links to people, pages and files (`user:<id>`, `doc:<id>`, `image:<id>`, `file:<id>`) are read
+// too, for mentions; their ids stay
 // as written (not percent-encoded), so they read as the server reads them (`ob_shared::chat`).
-const MENTION_LINK = /^(user|doc):/
+const MENTION_LINK = /^(user|doc|image|file):(?!\/)/
 
 /** markdown-it reading Markdown as the app does, for the page and for the page's editor
  * (`page-doc.ts`) alike: HTML and images as their text, a line break where a line ends. */
@@ -427,7 +429,7 @@ const escape = md.utils.escapeHtml
 /** Reads the mentions in each block's text as tokens `made` (a chip here, a node in the editor),
  * each with the name it was written with as its `meta.written`; what isn't one shows as its text. */
 export function mentionsRule(
-  made: (state: StateCore, kind: 'user' | 'doc', id: string, name: string) => Token,
+  made: (state: StateCore, kind: MentionKind, id: string, name: string) => Token,
 ): (state: StateCore) => void {
   return (state) => {
     for (const block of state.tokens) {
@@ -453,7 +455,7 @@ export function mentionsRule(
           continue
         }
         at.content = at.content.slice(0, -1)
-        out.push(made(state, scheme === 'user' ? 'user' : 'doc', id, inside.map(written).join('')))
+        out.push(made(state, scheme as MentionKind, id, inside.map(written).join('')))
       }
       block.children = out.filter((t) => t.type !== 'text' || t.content !== '')
     }
@@ -470,8 +472,41 @@ md.core.ruler.push(
 
 /** A person or a page mentioned, as the formatted page shows it (`@[Name](user:<id>)`, written
  * `@Name`): its chip's HTML. A page's editor shows its mentions so too. */
-export function mentionChip(reader: Reader, kind: 'user' | 'doc', id: string, written: string): string {
-  return kind === 'user' ? personChip(reader, id, written) : pageChip(reader, id)
+export function mentionChip(reader: Reader, kind: MentionKind, id: string, written: string): string {
+  switch (kind) {
+    case 'user':
+      return personChip(reader, id, written)
+    case 'doc':
+      return pageChip(reader, id)
+    case 'image':
+      return imageChip(id, written)
+    case 'file':
+      return fileChip(id, written)
+  }
+}
+
+/** Where a file put in the workspace is read (the server checks who may), with its name after it
+ * for people and for saving it. */
+export function fileHref(id: string, name: string): string {
+  return `/api/v1/files/${id}/${encodeURIComponent(name.replace(/[/\\]/g, '_') || 'file')}`
+}
+
+/** An image put in the text: shown, as wide as the text at most, opening on its own in a new tab.
+ * One that can't be read (out of sight, gone) shows as a broken image with its name. */
+function imageChip(id: string, name: string): string {
+  const href = escape(fileHref(id, name))
+  return (
+    `<a class="att-img" href="${href}" target="_blank" rel="noopener" title="${escape(name)}">` +
+    `<img src="/api/v1/files/${escape(id)}" alt="${escape(name)}" loading="lazy" decoding="async"></a>`
+  )
+}
+
+/** Any other file put in the text: a chip with its name that downloads it. */
+function fileChip(id: string, name: string): string {
+  return (
+    `<a class="mention obj att" href="${escape(fileHref(id, name))}" download>${iconHtml('clip')}` +
+    `<bdi>${escape(name)}</bdi></a>`
+  )
 }
 
 function isMentionLink(token: Token): boolean {

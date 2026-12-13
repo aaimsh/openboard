@@ -81,7 +81,7 @@ async fn member_for_message(state: &AppState, session: Session, message: Uuid) -
 }
 
 /// Posting, editing and deleting: a project's channel is read-only while the project is archived.
-async fn check_can_post(conn: &mut PgConnection, me: &Member, channel: &ChannelRecord) -> ApiResult<()> {
+pub(crate) async fn check_can_post(conn: &mut PgConnection, me: &Member, channel: &ChannelRecord) -> ApiResult<()> {
     me.write()?;
     let archived = match channel.project_id {
         Some(project) => {

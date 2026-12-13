@@ -1,7 +1,9 @@
 pub mod auth;
 pub mod chat;
+pub mod comments;
 pub mod common;
 pub mod docs;
+pub mod files;
 pub mod import;
 pub mod invites;
 pub mod members;
@@ -57,6 +59,12 @@ pub fn routes(api: Router<AppState>) -> Router<AppState> {
         .route("/tasks/{id}/restore", post(tasks::restore))
         .route("/tasks/{id}/history", get(tasks::history))
         .route("/tasks/{id}/mentions", get(chat::task_mentions))
+        .route("/tasks/{id}/comments", get(comments::list).post(comments::post))
+        .route("/tasks/{id}/comment-mentions", get(comments::task_mentions))
+        .route("/comments/{id}", axum::routing::patch(comments::edit).delete(comments::delete))
+        .route("/files/{id}", get(files::download))
+        .route("/files/{id}/info", get(files::info))
+        .route("/files/{id}/{name}", get(files::download_named))
         .route("/pins/{id}", delete(tasks::unpin))
         .route("/pins/{id}/move", post(tasks::move_pin))
         .route("/workspaces/{ws}/channels", get(chat::list).post(chat::create))
@@ -76,6 +84,7 @@ pub fn routes(api: Router<AppState>) -> Router<AppState> {
         .route("/docs/{id}/revisions", get(docs::revisions))
         .route("/docs/{id}/revisions/{revision}/restore", post(docs::restore_revision))
         .route("/docs/{id}/mentions", get(docs::mentions))
+        .route("/docs/{id}/comment-mentions", get(comments::doc_mentions))
         .route("/workspaces/{ws}/api-tokens", get(tokens::list).post(tokens::create))
         .route("/workspaces/{ws}/api-tokens/{id}", delete(tokens::revoke))
 }

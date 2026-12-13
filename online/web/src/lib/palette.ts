@@ -161,5 +161,7 @@ function mentionText(reader: Reader, m: Mention, written: string): string {
       return reader.task(m.key, m.number) === null ? '@Hidden work item' : written
     case 'doc':
       return `@${reader.page(m.id)?.title ?? 'Hidden page'}`
+    case 'file':
+      return m.name
   }
 }

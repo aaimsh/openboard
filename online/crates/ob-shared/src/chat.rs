@@ -4,7 +4,9 @@
 //! - a person: `@[Maya Chen](user:<uuid>)`; the app shows "@Maya Chen";
 //! - a work item: `@WEB-14`; the app shows its kind, id and title to people who can see it, and
 //!   "@Hidden work item" to others;
-//! - a page: `@[Release checklist](doc:<uuid>)` (docs arrive in M5).
+//! - a page: `@[Release checklist](doc:<uuid>)` (docs arrive in M5);
+//! - a file put in the workspace: `@[photo.png](image:<uuid>)` shows the image in the text,
+//!   `@[report.pdf](file:<uuid>)` links to the file.
 //!
 //! Mentions inside code (a fenced block or a `code span`) are code, not mentions.
 use std::ops::Range;
@@ -64,9 +66,24 @@ pub fn project_channel_name(key: &str) -> String {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Mention {
-    Person { id: Uuid, name: String },
-    Task { key: String, number: i64 },
-    Doc { id: Uuid, title: String },
+    Person {
+        id: Uuid,
+        name: String,
+    },
+    Task {
+        key: String,
+        number: i64,
+    },
+    Doc {
+        id: Uuid,
+        title: String,
+    },
+    /// A file put in the workspace: an image shown in the text (`image:`), or a file linked to.
+    File {
+        id: Uuid,
+        name: String,
+        image: bool,
+    },
 }
 
 /// A mention and where it sits in the text (byte offsets).
@@ -114,11 +131,30 @@ pub fn plain_text(text: &str) -> String {
                 out.push('@');
                 out.push_str(title);
             }
+            Mention::File { name, .. } => out.push_str(name),
             Mention::Task { .. } => out.push_str(&text[found.range.clone()]),
         }
         at = found.range.end;
     }
     out.push_str(&text[at..]);
+    out
+}
+
+/// The text to insert for a file: shown in the text when it is an image, else linked to.
+pub fn file_mention(id: Uuid, name: &str, image: bool) -> String {
+    format!("@[{}]({}:{id})", link_text(name), if image { "image" } else { "file" })
+}
+
+/// The files a text shows or links to, each once, in order.
+pub fn mentioned_files(text: &str) -> Vec<Uuid> {
+    let mut out: Vec<Uuid> = Vec::new();
+    for found in scan(text) {
+        if let Mention::File { id, .. } = found.mention
+            && !out.contains(&id)
+        {
+            out.push(id);
+        }
+    }
     out
 }
 
@@ -160,7 +196,7 @@ pub fn readable(text: &str) -> (String, Vec<Named>) {
         let n = match &found.mention {
             Mention::Person { id, name } => Named::person(*id, name),
             Mention::Doc { id, title } => Named::page(*id, title),
-            Mention::Task { .. } => continue,
+            Mention::Task { .. } | Mention::File { .. } => continue,
         };
         out.push_str(&text[at..found.range.start]);
         out.push_str(&n.shown);
@@ -299,7 +335,7 @@ fn scan_plain(piece: &str, base: usize, out: &mut Vec<Found>) {
     }
 }
 
-/// `@[text](user:<uuid>)` or `@[text](doc:<uuid>)`.
+/// `@[text](user:<uuid>)`, `@[text](doc:<uuid>)`, `@[name](image:<uuid>)` or `@[name](file:<uuid>)`.
 fn link_mention(s: &str) -> Option<(usize, Mention)> {
     let rest = s.strip_prefix("@[")?;
     let close = rest.find(']')?;
@@ -318,6 +354,12 @@ fn link_mention(s: &str) -> Option<(usize, Mention)> {
     if let Some(id) = target.strip_prefix("doc:") {
         let id = Uuid::parse_str(id).ok()?;
         return Some((len, Mention::Doc { id, title: label.to_string() }));
+    }
+    for (scheme, image) in [("image:", true), ("file:", false)] {
+        if let Some(id) = target.strip_prefix(scheme) {
+            let id = Uuid::parse_str(id).ok()?;
+            return Some((len, Mention::File { id, name: label.to_string(), image }));
+        }
     }
     None
 }

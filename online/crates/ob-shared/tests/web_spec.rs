@@ -385,6 +385,8 @@ fn chat() -> Value {
         format!("@[multi\nline](user:{maya}) @[ok](user:{maya})"),
         format!("@[a](user:{maya}) @[b](doc:{page}) @[c](task:{page}) @[](user:{maya})"),
         format!("{}{}", p("A [team] lead"), p("Maya")),
+        format!("see @[shot.png](image:{page}) and @[r.pdf](file:{page}) `@[x](file:{page})` a@[y](image:{page})"),
+        format!("@[bad](image:nope) @[](file:{page}) @[صورة.png](image:{page})"),
         "@@WEB-1 @".into(),
         "no mentions".into(),
         // Every way of writing an id that the server reads, and one it doesn't.
@@ -401,6 +403,7 @@ fn chat() -> Value {
         Mention::Person { id, name } => json!({ "person": id, "name": name }),
         Mention::Task { key, number } => json!({ "task": key, "number": number }),
         Mention::Doc { id, title } => json!({ "doc": id, "title": title }),
+        Mention::File { id, name, image } => json!({ "file": id, "name": name, "image": image }),
     };
     let scans: Vec<Value> = texts
         .iter()

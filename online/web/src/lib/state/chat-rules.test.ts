@@ -157,7 +157,9 @@ describe('chat rules, as the Rust rules answer', () => {
       ? { person: m.id, name: m.name }
       : m.kind === 'task'
         ? { task: m.key, number: m.number }
-        : { doc: m.id, title: m.title }
+        : m.kind === 'doc'
+          ? { doc: m.id, title: m.title }
+          : { file: m.id, name: m.name, image: m.image }
 
   it('names, topics and messages', () => {
     for (const [name, stored] of spec.names) expect(ok(channelName(name!)), JSON.stringify(name)).toBe(stored)

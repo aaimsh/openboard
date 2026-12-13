@@ -77,7 +77,7 @@ pub async fn level(conn: &mut PgConnection, ws: Uuid, user: Uuid, doc: Uuid) -> 
 }
 
 /// Needs at least `need` on the page. Hidden or missing is 404; too little is 403, saying why.
-async fn require_doc(conn: &mut PgConnection, me: &Member, id: Uuid, need: Level) -> ApiResult<DocRecord> {
+pub(crate) async fn require_doc(conn: &mut PgConnection, me: &Member, id: Uuid, need: Level) -> ApiResult<DocRecord> {
     let (level, live) = levels(conn, me.ws, me.user_id, id).await?;
     if level == Level::None {
         return Err(ApiError::not_found());
@@ -108,7 +108,7 @@ async fn require_doc(conn: &mut PgConnection, me: &Member, id: Uuid, need: Level
 }
 
 /// The member acting on a page, through the page's workspace.
-async fn member_for_doc(state: &AppState, session: Session, doc: Uuid) -> ApiResult<Member> {
+pub(crate) async fn member_for_doc(state: &AppState, session: Session, doc: Uuid) -> ApiResult<Member> {
     let ws: Option<Uuid> =
         sqlx::query_scalar("SELECT workspace_id FROM doc WHERE id = $1").bind(doc).fetch_optional(&state.pool).await?;
     Member::load(state, session, ws.ok_or_else(ApiError::not_found)?).await

@@ -7,6 +7,8 @@
 //! - `OB_DB_POOL` (default 20): database connections.
 //! - `OB_WEB_DIR`: the built web app (`index.html` and `assets/`), sent to browsers. Without it the
 //!   server answers the API only (`ob` and the SDK need nothing else).
+//! - `OB_FILE_LIMIT_MB` (default 25): the largest file people can put in text (an image or an
+//!   attachment), in megabytes.
 //! - `RUST_LOG` (default `info`) and `NO_COLOR`: the log, which has colors only on a terminal.
 //!
 //! `ob-server check` asks the server at `OB_BIND` whether it is ready (for Docker's health
@@ -69,7 +71,19 @@ async fn run() -> Result<(), String> {
             Some(token)
         }
     };
-    let config = Config { setup_token, web_dir, ..Config::default() };
+    let file_body_limit = match std::env::var("OB_FILE_LIMIT_MB") {
+        Ok(v) => {
+            v.trim()
+                .parse::<usize>()
+                .ok()
+                .filter(|mb| (1..=1024).contains(mb))
+                .ok_or_else(|| format!("OB_FILE_LIMIT_MB is not a number from 1 to 1024: {v}"))?
+                * 1024
+                * 1024
+        }
+        Err(_) => Config::default().file_body_limit,
+    };
+    let config = Config { setup_token, web_dir, file_body_limit, ..Config::default() };
     let state = AppState::new(pool.clone(), config);
 
     // Events older than the retention go once an hour; a cursor before them gets `resync`.

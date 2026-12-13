@@ -26,12 +26,19 @@ const ALIGNS: readonly string[] = ['left', 'center', 'right']
 
 const md = markdownIt()
 
-/** A link to a person or a page: read as a mention after `@`, else as its text alone. */
-const MENTION_HREF = /^(user|doc):/
+/** A link to a person, a page or a file: read as a mention after `@`, else as its text alone. */
+const MENTION_HREF = /^(user|doc|image|file):(?!\/)/
 
 /** Whether `href` is an address a link may have: the web's or mail's (`markdown.ts`). */
 export function linkable(href: string): boolean {
   return md.validateLink(href) && !MENTION_HREF.test(href)
+}
+
+/** What a mention can stand for. */
+export type MentionKind = 'user' | 'doc' | 'image' | 'file'
+
+export function isMentionKind(kind: unknown): kind is MentionKind {
+  return kind === 'user' || kind === 'doc' || kind === 'image' || kind === 'file'
 }
 
 const tables = tableNodes({
@@ -142,7 +149,8 @@ export const schema = new Schema({
       toDOM: () => ['br'],
     },
     mention: {
-      // A person (`user`) or a page (`doc`), by id, and the name it was written with.
+      // A person (`user`), a page (`doc`) or a file put in the workspace (`image`, shown; `file`,
+      // linked to), by id, and the name it was written with.
       attrs: {
         kind: { default: 'user', validate: 'string' },
         id: { validate: 'string' },
@@ -157,7 +165,8 @@ export const schema = new Schema({
           getAttrs: (dom) => {
             const id = parseUuid(dom.dataset.id ?? '')
             if (id === null) return false
-            return { kind: dom.dataset.kind === 'doc' ? 'doc' : 'user', id, label: dom.dataset.label ?? '' }
+            const kind = dom.dataset.kind
+            return { kind: isMentionKind(kind) ? kind : 'user', id, label: dom.dataset.label ?? '' }
           },
         },
       ],
@@ -1045,7 +1054,7 @@ function unitLines(block: Node, mode: Mode): Unit[][] {
       const kind = String(child.attrs.kind)
       const id = parseUuid(String(child.attrs.id))
       const marks = child.marks.filter(onMention)
-      if (id === null || (kind !== 'user' && kind !== 'doc')) {
+      if (id === null || !isMentionKind(kind)) {
         add(`@${label}`, marks)
       } else {
         const mention = N.mention.create({ kind, id, label }, null, marks)

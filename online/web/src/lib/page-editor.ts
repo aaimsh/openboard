@@ -50,7 +50,7 @@ import {
   type MarkName,
   type TableAction,
 } from './page-commands'
-import { readPage, schema, writePage } from './page-doc'
+import { isMentionKind, readPage, schema, writePage } from './page-doc'
 import { gripBox, handles, pickedAt, picking } from './page-handles'
 import type { KindId } from './page-menus'
 import { keys, shortcuts } from './page-rules'
@@ -204,7 +204,7 @@ class Chip implements NodeView {
 
   draw(): void {
     const { kind, id, label } = this.node.attrs as { kind: string; id: string; label: string }
-    const html = mentionChip(this.chips.reader, kind === 'doc' ? 'doc' : 'user', id, label)
+    const html = mentionChip(this.chips.reader, isMentionKind(kind) ? kind : 'user', id, label)
     if (html === this.html) return
     this.html = html
     this.dom.innerHTML = html

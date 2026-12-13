@@ -254,7 +254,8 @@ fn apply_kind(snap: &mut Snapshot, ev: &EventEnvelope) -> Result<Applied, Applie
             snap.docs.remove(&id);
             snap.leases.remove(&id);
         }
-        K::Unknown => return Ok(Applied::Ignored),
+        // Comments are not in the snapshot.
+        K::CommentCreated | K::CommentUpdated | K::CommentDeleted | K::Unknown => return Ok(Applied::Ignored),
     }
     Ok(Applied::Done)
 }

@@ -315,6 +315,11 @@ textarea.in{resize:vertical;min-height:80px;line-height:1.6;unicode-bidi:plainte
 .mention.obj .kind{width:14px;height:14px}.mention.obj svg.i{width:13px;height:13px}
 .mention.obj .mono{font-size:11px}
 .mention.hid{background:var(--side);color:var(--mute);font-weight:500}
+/* Not the prototype's: files put in text. An image shows in the text, as wide as it at most, and a
+   picture taller than a screen's half is scaled down; any other file is a chip that downloads it. */
+.att-img{display:inline-block;max-width:100%;vertical-align:bottom;border-radius:6px;line-height:0}
+.att-img img{display:block;max-width:100%;max-height:min(480px,50vh);height:auto;border-radius:6px;border:1px solid var(--line);background:var(--side)}
+.mention.att{background:var(--side);color:inherit;border:1px solid var(--line)}
 
 /* Toasts */
 #toasts{position:fixed;bottom:16px;inset-inline-end:16px;display:flex;flex-direction:column;gap:8px;z-index:50;max-width:min(420px,90vw)}

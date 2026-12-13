@@ -15,6 +15,8 @@ pub struct Config {
     pub min_client_version: (u64, u64, u64),
     pub body_limit: usize,
     pub import_body_limit: usize,
+    /// The largest file that can be put in the workspace (an image, an attachment).
+    pub file_body_limit: usize,
     pub request_timeout: Duration,
     /// How long a WebSocket write may wait before the reader counts as too slow.
     pub ws_send_timeout: Duration,
@@ -37,6 +39,7 @@ impl Default for Config {
             min_client_version: (0, 1, 0),
             body_limit: 2 * 1024 * 1024,
             import_body_limit: 20 * 1024 * 1024,
+            file_body_limit: 25 * 1024 * 1024,
             request_timeout: Duration::from_secs(30),
             ws_send_timeout: Duration::from_secs(10),
             ws_queue: 1024,
