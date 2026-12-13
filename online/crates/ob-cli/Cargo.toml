@@ -19,6 +19,7 @@ path = "src/main.rs"
 ob-shared.workspace = true
 ob-sdk.workspace = true
 ob-client.workspace = true
+ob-agent.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
@@ -28,4 +29,5 @@ tokio.workspace = true
 rpassword = "7.5.5"
 
 [dev-dependencies]
+reqwest.workspace = true
 ob-server = { path = "../ob-server", features = ["testing"] }

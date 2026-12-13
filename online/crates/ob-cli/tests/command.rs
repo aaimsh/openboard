@@ -178,7 +178,7 @@ async fn ob_mcp_serves_the_tools_over_stdin_and_stdout() {
         [json!(1), json!(2), json!(3), json!(4), Value::Null]
     );
     assert!(answers[0]["result"]["instructions"].as_str().unwrap().starts_with("# Working with OpenBoard Online"));
-    assert_eq!(answers[1]["result"]["tools"].as_array().unwrap().len(), 8);
+    assert_eq!(answers[1]["result"]["tools"].as_array().unwrap().len(), ob_cli::agent::TOOLS.len());
     assert_eq!(answers[2]["result"]["isError"], false);
     assert!(answers[2]["result"]["content"][0]["text"].as_str().unwrap().contains("\"WEB-1\""));
     assert!(answers[3]["result"]["content"][0]["text"].as_str().unwrap().contains("From MCP"));

@@ -274,8 +274,10 @@ async fn a_read_only_token_changes_nothing_on_any_route_or_over_the_websocket() 
     assert!(reader.get::<Value>(&format!("/tasks/{task}/history")).await.is_ok());
 
     // Routes anyone may call without signing in don't take a token; logging out revokes the
-    // token itself, which a read-only token may do.
+    // token itself, which a read-only token may do. `/mcp` isn't under `/api/v1`: its tools call
+    // these routes, so the same refusals apply (ob-cli's tests/remote_mcp.rs).
     let open: BTreeSet<&str> = BTreeSet::from([
+        "/mcp",
         "/setup",
         "/auth/login",
         "/invites/{token}/accept",

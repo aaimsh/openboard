@@ -1,4 +1,6 @@
-//! The HTTP API under `/api/v1`, and the web app's files for everything else.
+//! The HTTP API under `/api/v1`, the agent tools over MCP at `/mcp`, and the web app's files for
+//! everything else.
+pub mod mcp;
 pub mod web;
 
 use axum::Router;
@@ -48,6 +50,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/v1", api)
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(readyz))
+        .route("/mcp", post(mcp::post).get(mcp::not_allowed).delete(mcp::not_allowed))
         .fallback(web::fallback)
         .layer(middleware::from_fn_with_state(state.clone(), client_version))
         .layer(middleware::from_fn(web::same_origin))

@@ -1,5 +1,5 @@
-//! What agents use: the `ob` command and its MCP server (`ob mcp`) both call [`Agent::call`] with
-//! a tool name and JSON arguments, and get JSON back. Everything goes through the server's API as
+//! What agents use: the `ob` command, its MCP server (`ob mcp`) and the server's `/mcp` endpoint all
+//! call [`Agent::call`] with a tool name and JSON arguments, and get JSON back. Everything goes through the server's API as
 //! the person whose API token the agent has, so agents follow the same rules as the app, with that
 //! person's access, and every change lands in the work item's history and in everyone's app.
 //!
@@ -13,11 +13,15 @@ use ob_shared::fold::fold;
 use ob_shared::model::{Priority, TaskKind, TaskStatus, TokenScope};
 use ob_shared::records::{LabelRecord, LaneRecord, ModuleRecord, PersonRecord, ProjectRecord, Snapshot, TaskRecord};
 use ob_shared::rules::text::validate_date;
+use reqwest::Method;
 use serde::Deserialize;
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use tokio::sync::OnceCell;
 use uuid::Uuid;
+
+use crate::Api;
 
 /// What a revoked or expired token gets, whatever it asked.
 pub const TOKEN_ENDED: &str = "This API token no longer works: it was revoked or has expired. Make a new one in \
@@ -43,7 +47,7 @@ impl std::fmt::Display for AgentError {
 
 impl std::error::Error for AgentError {}
 
-pub(crate) fn invalid(message: impl Into<String>) -> AgentError {
+pub fn invalid(message: impl Into<String>) -> AgentError {
     AgentError::Refused(message.into())
 }
 
@@ -52,15 +56,18 @@ pub struct Tool {
     pub name: &'static str,
     pub description: &'static str,
     pub schema: fn() -> Value,
+    /// Only reads: a read-only token is offered it, and clients may run it without asking.
+    pub reads: bool,
 }
 
-/// The tools MCP clients see. Deleting is left out on purpose: agents archive, which people can
-/// undo in the app. The command has `delete` with `--yes`.
+/// The tools MCP clients see: work items, people, pages and chat. Deleting is left out on purpose:
+/// agents archive, which people can undo in the app. The command has `delete` with `--yes`.
 pub const TOOLS: &[Tool] = &[
     Tool {
         name: "list_projects",
         description: "List the projects you can see with their keys (WEB in WEB-12), what you may do in each (access: view, edit, or manage), task counts, lanes, labels, modules, and who can be assigned.",
         schema: || json!({ "type": "object", "properties": {} }),
+        reads: true,
     },
     Tool {
         name: "list_tasks",
@@ -80,11 +87,13 @@ pub const TOOLS: &[Tool] = &[
                 "required": ["project"]
             })
         },
+        reads: true,
     },
     Tool {
         name: "get_task",
         description: "Get one work item by id (WEB-12), with its notes and its change history: what changed, when, and by whom.",
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
+        reads: true,
     },
     Tool {
         name: "search_tasks",
@@ -96,6 +105,7 @@ pub const TOOLS: &[Tool] = &[
                 "required": ["query"]
             })
         },
+        reads: true,
     },
     Tool {
         name: "create_task",
@@ -119,6 +129,7 @@ pub const TOOLS: &[Tool] = &[
                 "required": ["project", "title"]
             })
         },
+        reads: false,
     },
     Tool {
         name: "update_task",
@@ -144,33 +155,172 @@ pub const TOOLS: &[Tool] = &[
                 "required": ["id"]
             })
         },
+        reads: false,
     },
     Tool {
         name: "archive_task",
         description: "Archive a work item: it leaves the board, lists, and search but is kept, with its history, until restored. Use this instead of deleting duplicates or dropped work.",
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
+        reads: false,
     },
     Tool {
         name: "restore_task",
         description: "Bring an archived work item back to the board, in the lane it left.",
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
+        reads: false,
+    },
+    Tool {
+        name: "list_people",
+        description: "List the workspace's people you can see: name, email and role. Write @ and a person's full name in a message or page to mention them.",
+        schema: || json!({ "type": "object", "properties": {} }),
+        reads: true,
+    },
+    Tool {
+        name: "list_pages",
+        description: "List the pages (Docs) you can see, in each place's tree order with their depth: the workspace's pages, then each project's. Give project (a key, or workspace) for one place; archived lists the archived pages instead.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string", "description": "Project key like WEB, or workspace" },
+                    "archived": { "type": "boolean" }
+                }
+            })
+        },
+        reads: true,
+    },
+    Tool {
+        name: "get_page",
+        description: "Get one page by id (or by its title, when only one page has it): its Markdown content, where it is, its version, whether you can edit it, and who is editing it now.",
+        schema: || json!({ "type": "object", "properties": { "id": { "type": "string", "description": "Page id, or its title" } }, "required": ["id"] }),
+        reads: true,
+    },
+    Tool {
+        name: "search_pages",
+        description: "Search the pages you can see. Every word must match the title or text.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": { "query": { "type": "string" }, "limit": { "type": "integer" } },
+                "required": ["query"]
+            })
+        },
+        reads: true,
+    },
+    Tool {
+        name: "create_page",
+        description: "Create a page with a title and Markdown content: in the workspace, in a project (project), or under another page (parent, whose place it takes).",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string" },
+                    "content": { "type": "string", "description": "Markdown" },
+                    "project": { "type": "string", "description": "Project key like WEB; the workspace when left out" },
+                    "parent": { "type": "string", "description": "Page id or title to put it under" }
+                },
+                "required": ["title"]
+            })
+        },
+        reads: false,
+    },
+    Tool {
+        name: "update_page",
+        description: "Change a page: rename it (title), replace its Markdown (content), or add a paragraph at its end (append, preferred). Refused while someone is editing it in the app; try again later.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Page id, or its title" },
+                    "title": { "type": "string" },
+                    "content": { "type": "string", "description": "The whole new Markdown" },
+                    "append": { "type": "string", "description": "Markdown to add at the end" }
+                },
+                "required": ["id"]
+            })
+        },
+        reads: false,
+    },
+    Tool {
+        name: "list_channels",
+        description: "List the chat channels and direct messages you can see: name, kind (public, private, project, direct), topic, unread count, and whether you can post.",
+        schema: || json!({ "type": "object", "properties": {} }),
+        reads: true,
+    },
+    Tool {
+        name: "read_messages",
+        description: "Read a channel's newest messages, oldest first (default 30, at most 100). channel is a channel's name or id, or a person's name or email for your direct messages with them. Pass before (a seq) for older ones.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "Channel name like general, its id, or a person" },
+                    "limit": { "type": "integer" },
+                    "before": { "type": "integer", "description": "Only messages before this seq" }
+                },
+                "required": ["channel"]
+            })
+        },
+        reads: true,
+    },
+    Tool {
+        name: "search_messages",
+        description: "Search messages in the channels and direct messages you can see, newest first. Every word must match.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": { "query": { "type": "string" }, "limit": { "type": "integer" } },
+                "required": ["query"]
+            })
+        },
+        reads: true,
+    },
+    Tool {
+        name: "post_message",
+        description: "Post a message (Markdown) to a channel, or to a person as a direct message. @Full Name mentions someone; @WEB-12 links a work item. Post only when asked to.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "Channel name like general, its id, or a person's name or email" },
+                    "text": { "type": "string" }
+                },
+                "required": ["channel", "text"]
+            })
+        },
+        reads: false,
     },
 ];
 
 /// The tools, as the person whose API token the agent has.
-pub struct Agent {
-    client: Client,
+pub struct Agent<A: Api = Client> {
+    api: A,
     /// The token's workspace, asked once.
     workspace: OnceCell<Uuid>,
 }
 
 impl Agent {
+    /// Over the network, to the server at `server`.
     pub fn new(server: &str, token: &str) -> Self {
-        Self { client: Client::new(server).with_token(token), workspace: OnceCell::new() }
+        Self::with_api(Client::new(server).with_token(token))
+    }
+}
+
+impl<A: Api> Agent<A> {
+    /// Through `api`, which carries the token.
+    pub fn with_api(api: A) -> Self {
+        Self { api, workspace: OnceCell::new() }
+    }
+
+    /// Where the token's workspace is known already (an API token belongs to one), so it isn't
+    /// asked.
+    pub fn in_workspace(self, workspace: Uuid) -> Self {
+        let _ = self.workspace.set(workspace);
+        self
     }
 
     pub fn server(&self) -> &str {
-        self.client.base()
+        self.api.base()
     }
 
     /// A failed request in words: the server's own where it refused.
@@ -193,12 +343,23 @@ impl Agent {
         }
     }
 
-    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, AgentError> {
-        self.client.get(path).await.map_err(|e| self.failed(e))
+    pub(crate) async fn send<B: Serialize, T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&B>,
+    ) -> Result<T, AgentError> {
+        let body = body.map(|b| serde_json::to_vec(b).expect("request bodies serialize"));
+        let value = self.api.send(method, path, body).await.map_err(|e| self.failed(e))?;
+        serde_json::from_value(value).map_err(|e| self.failed(SdkError::Decode(e.to_string())))
     }
 
-    async fn post<T: DeserializeOwned>(&self, path: &str, body: &Value) -> Result<T, AgentError> {
-        self.client.post(path, body).await.map_err(|e| self.failed(e))
+    pub(crate) async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, AgentError> {
+        self.send::<(), T>(Method::GET, path, None).await
+    }
+
+    pub(crate) async fn post<T: DeserializeOwned>(&self, path: &str, body: &Value) -> Result<T, AgentError> {
+        self.send(Method::POST, path, Some(body)).await
     }
 
     /// Who the token acts as, where, and until when (`ob whoami`, `ob login`).
@@ -230,7 +391,7 @@ impl Agent {
         Ok(me)
     }
 
-    async fn workspace(&self) -> Result<Uuid, AgentError> {
+    pub(crate) async fn workspace(&self) -> Result<Uuid, AgentError> {
         if let Some(id) = self.workspace.get() {
             return Ok(*id);
         }
@@ -238,7 +399,7 @@ impl Agent {
     }
 
     /// The workspace as the person sees it now.
-    async fn snapshot(&self) -> Result<Snapshot, AgentError> {
+    pub(crate) async fn snapshot(&self) -> Result<Snapshot, AgentError> {
         let ws = self.workspace().await?;
         self.get(&format!("/workspaces/{ws}/snapshot")).await
     }
@@ -256,6 +417,16 @@ impl Agent {
             "archive_task" => self.set_archived(&args, "archive").await,
             "restore_task" => self.set_archived(&args, "restore").await,
             "delete_task" => self.delete_task(&args).await,
+            "list_people" => self.list_people().await,
+            "list_pages" => self.list_pages(&args).await,
+            "get_page" => self.get_page(&args).await,
+            "search_pages" => self.search_pages(&args).await,
+            "create_page" => self.create_page(&args).await,
+            "update_page" => self.update_page(&args).await,
+            "list_channels" => self.list_channels().await,
+            "read_messages" => self.read_messages(&args).await,
+            "search_messages" => self.search_messages(&args).await,
+            "post_message" => self.post_message(&args).await,
             other => Err(invalid(format!("Unknown tool '{other}'."))),
         }
     }
@@ -472,11 +643,7 @@ impl Agent {
 
         let mut saved = task.clone();
         if !patch.is_empty() {
-            saved = self
-                .client
-                .patch(&format!("/tasks/{}", task.id), &Value::Object(patch))
-                .await
-                .map_err(|e| self.failed(e))?;
+            saved = self.send(Method::PATCH, &format!("/tasks/{}", task.id), Some(&Value::Object(patch))).await?;
         }
         // A new lane: the top of it, like a move in the app.
         if let Some(lane) = lane.filter(|lane| lane.id != saved.lane_id) {
@@ -497,7 +664,7 @@ impl Agent {
         let id = args.required("id")?;
         let snap = self.snapshot().await?;
         let (ctx, task) = find_task(&snap, &id)?;
-        self.client.delete(&format!("/tasks/{}", task.id)).await.map_err(|e| self.failed(e))?;
+        self.send::<(), Value>(Method::DELETE, &format!("/tasks/{}", task.id), None).await?;
         Ok(json!({ "deleted": ctx.task_id(task) }))
     }
 }
@@ -541,10 +708,10 @@ struct Change {
     new_value: String,
 }
 
-struct Args(Map<String, Value>);
+pub(crate) struct Args(pub(crate) Map<String, Value>);
 
 impl Args {
-    fn text(&self, key: &str) -> Option<String> {
+    pub(crate) fn text(&self, key: &str) -> Option<String> {
         match self.0.get(key)? {
             Value::String(text) => Some(text.clone()),
             Value::Null => Some(String::new()),
@@ -552,15 +719,15 @@ impl Args {
         }
     }
 
-    fn required(&self, key: &str) -> Result<String, AgentError> {
+    pub(crate) fn required(&self, key: &str) -> Result<String, AgentError> {
         self.text(key).filter(|text| !text.trim().is_empty()).ok_or_else(|| invalid(format!("'{key}' is required.")))
     }
 
-    fn flag(&self, key: &str) -> bool {
+    pub(crate) fn flag(&self, key: &str) -> bool {
         self.0.get(key).and_then(Value::as_bool).unwrap_or(false)
     }
 
-    fn list(&self, key: &str) -> Option<Vec<String>> {
+    pub(crate) fn list(&self, key: &str) -> Option<Vec<String>> {
         match self.0.get(key)? {
             Value::Array(items) => Some(items.iter().filter_map(|item| item.as_str().map(str::to_string)).collect()),
             Value::String(text) => {
@@ -573,7 +740,7 @@ impl Args {
 
 /// The item named `wanted`: exactly first, then ignoring case, Arabic marks and letter forms (as
 /// search does).
-fn find_named<'a, T>(items: &[&'a T], wanted: &str, name: impl Fn(&T) -> &str) -> Option<&'a T> {
+pub(crate) fn find_named<'a, T>(items: &[&'a T], wanted: &str, name: impl Fn(&T) -> &str) -> Option<&'a T> {
     let wanted = wanted.trim();
     items.iter().copied().find(|item| name(item).trim() == wanted).or_else(|| {
         let folded = fold(wanted);
@@ -586,7 +753,7 @@ fn same_name(a: &str, b: &str) -> bool {
 }
 
 /// Names for a "these exist" list.
-fn known<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
+pub(crate) fn known<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
     let names: Vec<&str> = names.into_iter().collect();
     if names.is_empty() { "none yet".to_string() } else { names.join(", ") }
 }
@@ -764,7 +931,7 @@ impl<'a> Ctx<'a> {
 }
 
 /// A project by key (`WEB`) or name, among those the person can see.
-fn project_by_key<'a>(snap: &'a Snapshot, key: &str) -> Result<&'a ProjectRecord, AgentError> {
+pub(crate) fn project_by_key<'a>(snap: &'a Snapshot, key: &str) -> Result<&'a ProjectRecord, AgentError> {
     let (active, archived) = query::projects(snap);
     let all: Vec<&ProjectRecord> = active.iter().chain(archived.iter()).copied().collect();
     find_named(&all, key, |project| &project.key).or_else(|| find_named(&all, key, |project| &project.name)).ok_or_else(

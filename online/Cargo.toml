@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ob-shared", "crates/ob-server", "crates/ob-sdk", "crates/ob-client", "crates/ob-cli"]
+members = ["crates/ob-shared", "crates/ob-server", "crates/ob-sdk", "crates/ob-client", "crates/ob-cli", "crates/ob-agent"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +12,7 @@ publish = false
 ob-shared = { path = "crates/ob-shared" }
 ob-sdk = { path = "crates/ob-sdk" }
 ob-client = { path = "crates/ob-client" }
+ob-agent = { path = "crates/ob-agent" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

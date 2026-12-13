@@ -1,8 +1,9 @@
 # Working with OpenBoard Online work items
 
 OpenBoard Online is a team's projects, work items, chat and pages, kept on the team's own server.
-You can read and change work items with the `ob` command, or with its MCP server (`ob mcp`). Both
-act as the person whose API token they use, with that person's access, and follow the same rules
+You can read and change work items with the `ob` command, or over MCP: the server's own endpoint
+(`https://<server>/mcp`) or `ob mcp`. Over MCP you can also read and write pages (Docs) and chat.
+All of them act as the person whose API token they use, with that person's access, and follow the same rules
 as the app: every change shows in everyone's app at once and is kept in the work item's History
 under that person's name.
 
@@ -74,11 +75,40 @@ change some. `--append-notes` adds a paragraph to the notes; prefer it to rewrit
 
 ## MCP
 
-After `ob login`, add it to Claude Code with `claude mcp add openboard-online -- ob mcp` (with
-`ob`'s full path if it isn't on the PATH). Tools: `list_projects`, `list_tasks`, `get_task`,
-`search_tasks`, `create_task`, `update_task`, `archive_task`, `restore_task`. They take the same
-fields as the command, in snake_case (`append_notes`, `add_labels`, `include_done`, `archived`,
-`assignee`). There is no delete tool: archive instead, which can be undone in the app.
+Two ways, with the same tools:
+
+- **The server's endpoint**, nothing to install: `https://board.example.com/mcp` (Streamable HTTP)
+  with the API token as a bearer header. For Claude Code:
+  `claude mcp add --transport http openboard https://board.example.com/mcp --header "Authorization: Bearer obo_…"`.
+- **`ob mcp`** on stdin and stdout, after `ob login`:
+  `claude mcp add openboard-online -- ob mcp` (with `ob`'s full path if it isn't on the PATH).
+
+Work items: `list_projects`, `list_tasks`, `get_task`, `search_tasks`, `create_task`,
+`update_task`, `archive_task`, `restore_task`. They take the same fields as the command, in
+snake_case (`append_notes`, `add_labels`, `include_done`, `archived`, `assignee`). There is no
+delete tool: archive instead, which can be undone in the app.
+
+People: `list_people` (names, emails, roles). A read-only token is offered only the tools that
+read.
+
+## Pages
+
+Pages (Docs) are Markdown, in the workspace or in a project, and can sit under other pages.
+`list_pages` (all places in tree order, or one: `project` WEB or `workspace`; `archived`),
+`get_page` (by id, or by title when only one page has it: content, version, path, `can_edit`,
+who is editing it now), `search_pages`, `create_page` (`title`, `content`, `project` or `parent`),
+`update_page` (`title`, `content` for the whole text, or `append` to add at the end: prefer it).
+A page someone is editing in the app can't be saved until they stop: try later. Agents don't
+archive, move or delete pages.
+
+## Chat
+
+`list_channels` (channels and direct messages you can see, with unread counts), `read_messages`
+(`channel`: a name like `general`, an id, or a person's name or email for your direct messages;
+the newest 30, or `limit` up to 100; `before` a seq for older ones), `search_messages`,
+`post_message` (`channel`, `text` in Markdown). Write `@` and someone's full name to mention them
+(`@Lina Haddad`), and `@WEB-12` to link a work item. Post only when the person asked you to:
+messages notify people and can't be taken back by you.
 
 ## Good habits
 
@@ -106,12 +136,18 @@ client (GPUI, M2 to M7) was removed on 2026-12-08 for the web client: `docs/web-
 - `crates/ob-sdk` the REST + WebSocket client used by the command, the demo and the scenario tests.
 - `crates/ob-client` a client's state without a screen (replica, optimistic changes, queries);
   `ob` reads through it, and its tests are the spec for the web client's store.
-- `crates/ob-cli` the `ob` command and its MCP server, as the person whose API token they use:
-  `src/agent.rs` the tools (names people see, through the server's API; each call reads the
-  workspace as the person sees it now), `src/command.rs` command lines, `src/mcp.rs` MCP over
-  stdio, `src/config.rs` the sign-in (`ob.json`), `src/cli.rs` runs them. The first part of this
-  file (above its marker line) is the guide built into `ob` (`ob help`, the MCP instructions), so
-  keep it in step with the tools. `tests/` run the tools and the binary against a real server.
+- `crates/ob-agent` the agent tools and MCP, shared by `ob` and the server's `/mcp`: `src/agent.rs`
+  the work item tools (names people see, through the server's API; each call reads the workspace
+  as the person sees it now) and the list of tools, `src/pages.rs` and `src/chat.rs` pages, chat
+  and people (`@Full Name` written by an agent becomes a mention), `src/mcp.rs` MCP messages
+  (`step` answers one or names the tool to run; versions; read-only tokens see the reading tools
+  only). `Api` is how the tools reach the API: `ob_sdk::Client` over the network, or the server's
+  own router in process (`ob-server/src/http/mcp.rs`, the Streamable HTTP endpoint: one message
+  per POST, no sessions, API tokens only). The first part of this file (above its marker line) is
+  the guide built into both (`ob help`, the MCP instructions), so keep it in step with the tools.
+- `crates/ob-cli` the `ob` command and `ob mcp` (stdio), as the person whose API token they use:
+  `src/command.rs` command lines, `src/config.rs` the sign-in (`ob.json`), `src/cli.rs` runs them.
+  `tests/` run the tools, the binary and `/mcp` against a real server.
 - `web/` the web app: Svelte 5 and TypeScript, built by Vite into `web/dist/`, which the server
   sends (`OB_WEB_DIR`, `crates/ob-server/src/http/web.rs`). `src/lib/` the code without screens
   (`api.ts` requests, `session.ts` the live session: the snapshot, the WebSocket, resuming, retries,
