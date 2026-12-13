@@ -25,13 +25,11 @@
     outgoing,
     placeholder,
     readUpTo,
-    sends,
     startText,
   } from '../../lib/channel'
   import { newId } from '../../lib/id'
   import { ariaShortcuts, IS_MAC, shortcutText } from '../../lib/keys'
   import { renderMarkdown } from '../../lib/markdown'
-  import { CARET_KEYS, moved, pick, pickerFor, pickerKey, type Picker } from '../../lib/mention-picker'
   import { readerOf } from '../../lib/reader'
   import { ago, fullTime } from '../../lib/sheet'
   import { shellContext } from '../../lib/shell-context'
@@ -46,7 +44,6 @@
     typingLine,
     type ShownMessage,
   } from '../../lib/state/chat'
-  import { readable } from '../../lib/state/chat-rules'
   import { Invalid } from '../../lib/state/invalid'
   import { REFUSALS } from '../../lib/state/store'
   import { trim } from '../../lib/state/text'
@@ -55,7 +52,7 @@
   import type { Snapshot } from '../../lib/types/Snapshot'
   import Avatar from '../../parts/Avatar.svelte'
   import Icon from '../../parts/Icon.svelte'
-  import Suggestions from '../../parts/Suggestions.svelte'
+  import RichText from '../../parts/RichText.svelte'
 
   interface Props {
     snap: Snapshot
@@ -72,7 +69,6 @@
 
   let { snap, channel, live, covered, now, onaction }: Props = $props()
   const { change, chat } = shellContext()
-  const uid = $props.id()
 
   const messages = $derived(chat.messages(channel.id))
   const loaded = $derived(chat.thread(channel.id)?.loaded ?? false)
@@ -168,29 +164,20 @@
 
   // --- The composer ---
 
-  // What was being written here stays when another channel is opened, until it is sent, with the
-  // names picked in it.
+  // What was being written here stays when another channel is opened, until it is sent. The
+  // composer writes as a page is written (`RichText`, as in Notion): its text is the message as
+  // stored, mentions and files and all.
   const id = untrack(() => channel.id)
   const kept = drafts.get(id)
   let text = $state(kept?.text ?? '')
-  /** The names picked from the suggestions, and the mention each stands for. */
-  let named: Named[] = kept?.named ?? []
-  let composer = $state<HTMLTextAreaElement>()
+  let composer = $state<RichText | null>(null)
   $effect(() => () => {
     if (trim(text) === '') drafts.delete(id)
-    else drafts.set(id, { text, named })
+    else drafts.set(id, { text, named: [] })
   })
 
-  /** A text box grows with its text, up to its highest (then it scrolls). */
-  function grow(box: HTMLTextAreaElement | null | undefined) {
-    if (!box) return
-    box.style.height = 'auto'
-    box.style.height = `${box.scrollHeight + box.offsetHeight - box.clientHeight}px`
-  }
-  const fit = () => grow(composer)
-
-  function send() {
-    const body = outgoing(text, named)
+  function send(written: string) {
+    const body = outgoing(written, [])
     if (body === null) return
     if (body instanceof Invalid) {
       toasts.show(body.message)
@@ -198,97 +185,37 @@
     }
     if (!change({ type: 'PostMessage', id: newId(), channel_id: channel.id, body })) return
     text = ''
-    named = []
-    picker = null
+    composer?.set('')
     // What others write after this is new.
     mark = newest
     atBottom = true
-    void Promise.resolve().then(fit)
   }
 
-  /** Something was written: others see this person typing, and `@` suggests what matches. */
-  function input() {
-    fit()
-    if (composer !== undefined && trim(composer.value) !== '') chat.typed(channel.id)
-    suggest()
-  }
-
-  function keydown(e: KeyboardEvent) {
-    const key = picker === null ? null : pickerKey(e)
-    if (picker !== null && key !== null) {
-      e.preventDefault()
-      if (key === 'pick') choose(picker.selected)
-      else if (key === 'close') {
-        e.stopPropagation()
-        picker = null
-      } else picker = moved(picker, key === 'down' ? 1 : -1)
-      return
-    }
-    if (!sends(e)) return
-    e.preventDefault()
-    send()
-  }
-
-  // --- What `@` offers: people who can read the channel and work items this person can see, its
-  // project's first. It follows the text as it is written, and the caret while it shows. ---
-
-  let picker = $state<Picker | null>(null)
-  const listId = `${uid}-mentions`
-
-  function suggest() {
-    if (composer === undefined) return
-    const { value, selectionStart: caret, selectionEnd } = composer
-    // Text chosen isn't a place to write a mention.
-    picker =
-      caret !== selectionEnd ? null : pickerFor(snap, mentionPeople(snap, channel), channel.project_id, value, caret)
-  }
-
-  /** The caret moved in the same text. */
-  function caretMoved() {
-    if (picker !== null) suggest()
-  }
-
-  /** Writes suggestion `index` over the `@` and what was typed after it. */
-  function choose(index: number) {
-    if (picker === null || composer === undefined) return
-    const done = pick(snap, picker, index, composer.value, composer.selectionStart, named)
-    picker = null
-    if (done === null) return
-    composer.value = done.text
-    composer.setSelectionRange(done.caret, done.caret)
-    text = done.text
-    named = done.named
-    fit()
-    composer.focus()
+  /** Something was written: others see this person typing. */
+  function input(written: string) {
+    text = written
+    if (trim(written) !== '') chat.typed(channel.id)
   }
 
   // --- Editing one's own messages ---
 
-  /** The message being edited, with its text as the box shows it (mentions by name) and the
-   * mention each name stands for. */
-  let editing = $state<{ id: string; text: string; named: Named[] } | null>(null)
-  let editor = $state<HTMLTextAreaElement>()
+  /** The message being edited, with its text as stored. */
+  let editing = $state<{ id: string; text: string } | null>(null)
 
   function startEdit(m: ShownMessage) {
-    const [text, named] = readable(m.record.body)
-    editing = { id: m.record.id, text, named }
+    editing = { id: m.record.id, text: m.record.body }
     void tick().then(() => {
-      if (!editor) return
-      grow(editor)
-      editor.focus({ preventScroll: true })
-      editor.setSelectionRange(editor.value.length, editor.value.length)
-      // All of it in sight, its buttons too (focusing would bring only the box in, and of the last
-      // message, keep the list from following it to its end).
-      editor.closest('.msg')?.scrollIntoView({ block: 'nearest' })
+      // All of it in sight, its buttons too.
+      document.querySelector(`[data-message="${m.record.id}"]`)?.scrollIntoView({ block: 'nearest' })
     })
   }
 
   /** Saves the edit, unless the server would refuse it: then the box stays open, with why. */
-  function saveEdit() {
+  function saveEdit(written?: string) {
     const e = editing
     if (e === null) return
     const before = messages?.find((m) => m.record.id === e.id)
-    const body = before === undefined ? null : editedBody(e.text, e.named, before.record.body)
+    const body = before === undefined ? null : editedBody(written ?? e.text, [], before.record.body)
     if (body instanceof Invalid) {
       toasts.show(body.message)
       return
@@ -303,17 +230,6 @@
     composer?.focus()
   }
 
-  function editKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && !e.isComposing) {
-      e.preventDefault()
-      e.stopPropagation()
-      cancelEdit()
-    } else if (sends(e)) {
-      e.preventDefault()
-      saveEdit()
-    }
-  }
-
   /** Deleted at once: others see "This message was deleted." in its place. */
   function remove(message: string) {
     if (change({ type: 'DeleteMessage', id: message, channel_id: channel.id })) composer?.focus()
@@ -324,8 +240,7 @@
   // kept from before shows whole.
   $effect(() => {
     untrack(() => {
-      fit()
-      if (!covered && composer !== undefined && !composer.disabled) composer.focus()
+      if (!covered && composer !== null && canPost) composer.focus()
     })
   })
   const idle = () => document.activeElement === null || document.activeElement === document.body
@@ -333,7 +248,7 @@
   $effect(() => {
     const can = canPost
     untrack(() => {
-      if (can && !couldPost && idle() && !covered && composer !== undefined) composer.focus()
+      if (can && !couldPost && idle() && !covered && composer !== null) composer.focus()
       couldPost = can
     })
   })
@@ -343,7 +258,7 @@
   $effect(() => {
     const now = covered
     untrack(() => {
-      if (wasCovered && !now && idle() && canPost && composer !== undefined) composer.focus()
+      if (wasCovered && !now && idle() && canPost && composer !== null) composer.focus()
       wasCovered = now
     })
   })
@@ -420,27 +335,21 @@
   </div>
   <div class="typing">{typing ?? ''}</div>
   <div class="comp">
-    {#if picker !== null}<Suggestions {snap} {picker} id={listId} onpick={choose} />{/if}
-    <textarea
+    <RichText
       bind:this={composer}
-      bind:value={text}
-      class="in"
-      dir="auto"
-      rows="1"
-      aria-label={canPost ? `Message ${channel.kind === 'dm' ? title : `#${channel.name}`}` : 'Read-only'}
-      aria-autocomplete="list"
-      aria-controls={picker === null ? undefined : listId}
-      aria-activedescendant={picker === null ? undefined : `${listId}-${picker.selected}`}
+      {snap}
+      {text}
+      label={canPost ? `Message ${channel.kind === 'dm' ? title : `#${channel.name}`}` : 'Read-only'}
       placeholder={placeholder(snap, channel, canPost)}
-      disabled={!canPost}
-      oninput={input}
-      onkeydown={keydown}
-      onkeyup={(e) => {
-        if (CARET_KEYS.has(e.key)) caretMoved()
-      }}
-      onclick={caretMoved}
-      onblur={() => (picker = null)}
-    ></textarea>
+      editable={canPost}
+      people={mentionPeople(snap, channel)}
+      project={channel.project_id}
+      place={{ channel: channel.id }}
+      compose
+      autofocus={!covered && canPost}
+      onchange={input}
+      onsubmit={send}
+    />
   </div>
 </div>
 
@@ -469,20 +378,24 @@
       {#if deleted}
         <div class="faint"><i>This message was deleted.</i></div>
       {:else if editing !== null && editing.id === r.id}
-        <textarea
-          bind:this={editor}
-          bind:value={editing.text}
-          class="in edit"
-          dir="auto"
-          rows="1"
-          aria-label="Edit message"
-          oninput={() => grow(editor)}
-          onkeydown={editKeydown}
-        ></textarea>
-        <div class="row saving">
-          <button type="button" class="btn s p" onclick={saveEdit}>Save</button>
+        <RichText
+          {snap}
+          text={editing.text}
+          label="Edit message"
+          placeholder="Message"
+          editable={canPost}
+          people={mentionPeople(snap, channel)}
+          project={channel.project_id}
+          place={{ channel: channel.id }}
+          compose
+          autofocus
+          onchange={(t) => editing !== null && (editing.text = t)}
+          onsubmit={saveEdit}
+          oncancel={cancelEdit}
+        >
           <button type="button" class="btn s" onclick={cancelEdit}>Cancel</button>
-        </div>
+          <button type="button" class="btn s p" onclick={() => saveEdit()}>Save</button>
+        </RichText>
       {:else}
         <div class="md">{@html renderMarkdown(r.body, reader)}</div>
       {/if}
@@ -583,14 +496,6 @@
   .acts:focus-within {
     opacity: 1;
   }
-  textarea.edit {
-    max-height: 320px;
-    resize: none;
-    display: block;
-  }
-  .saving {
-    margin-top: 4px;
-  }
   .typing {
     font-size: 12px;
     color: var(--mute);
@@ -604,11 +509,5 @@
     border-top: 1px solid var(--line);
     padding: 10px 20px 14px;
     position: relative;
-  }
-  .comp textarea {
-    min-height: 44px;
-    max-height: 180px;
-    resize: none;
-    display: block;
   }
 </style>

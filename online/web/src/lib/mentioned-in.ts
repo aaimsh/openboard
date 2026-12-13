@@ -4,21 +4,21 @@
 // follows what is said without a request for every message.
 import type { MessageRecord } from './types/MessageRecord'
 
-export class MentionedIn {
+export class MentionedIn<T = MessageRecord> {
   /** The messages that mention the item, newest first, once read. */
-  messages: readonly MessageRecord[] | null = null
-  #read: () => Promise<readonly MessageRecord[]>
+  messages: readonly T[] | null = null
+  #read: () => Promise<readonly T[]>
   #events: () => number
-  #shown: (messages: readonly MessageRecord[]) => void
+  #shown: (messages: readonly T[]) => void
   #asking = false
   #askedAt: number | null = null
   #stopped = false
 
   /** `read` asks the server; `events` counts the message events so far; `shown` gets each list. */
   constructor(
-    read: () => Promise<readonly MessageRecord[]>,
+    read: () => Promise<readonly T[]>,
     events: () => number,
-    shown: (messages: readonly MessageRecord[]) => void,
+    shown: (messages: readonly T[]) => void,
   ) {
     this.#read = read
     this.#events = events
@@ -43,7 +43,7 @@ export class MentionedIn {
     this.#stopped = true
   }
 
-  #answered(list: readonly MessageRecord[]): void {
+  #answered(list: readonly T[]): void {
     this.#asking = false
     if (this.#stopped) return
     this.messages = list

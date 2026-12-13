@@ -28,7 +28,7 @@ img.ProseMirror-separator{display:inline!important;border:none!important;margin:
 .pm .ProseMirror-selectednode>.mention,.pm .ProseMirror-selectednode>.att-img{outline:2px solid var(--acc);outline-offset:1px}
 .pm .ProseMirror-selectednode:has(>.mention){outline:none}
 /* An empty page says what to write, where the caret is. */
-.pm p.empty::before{content:attr(data-placeholder);float:inline-start;height:0;color:var(--faint);pointer-events:none}
+.pm p.unwritten::before{content:attr(data-placeholder);float:inline-start;height:0;color:var(--faint);pointer-events:none}
 /* A work item mentioned: its id stays text to edit, drawn as the formatted page's chip, with the
    kind's icon before it and its title after (the chip's link); an id alone, as a link. */
 .pm .ref-kind,.pm .ref,.pm .ref-title{background:var(--sel);color:var(--acc-ink);font-weight:500;padding-block:1px}

@@ -19,6 +19,7 @@ export type KindId =
   | 'table'
   | 'rule'
   | 'mention'
+  | 'file'
 
 export interface Kind {
   readonly id: KindId
@@ -57,11 +58,26 @@ export const KINDS: readonly Kind[] = [
     hint: '@',
     words: 'person people page work item link إشارة ذكر شخص صفحة مهمة',
   },
+  {
+    id: 'file',
+    label: 'Image or file',
+    glyph: '📎',
+    hint: '',
+    words: 'upload picture photo attachment صورة ملف مرفق رفع',
+  },
 ]
 
-/** What a block's menu can turn a block into (a table, a divider and a mention are put in by `/`
- * alone). */
-export const TURN_INTO: readonly Kind[] = KINDS.filter((k) => k.id !== 'table' && k.id !== 'rule' && k.id !== 'mention')
+/** What a block's menu can turn a block into (a table, a divider, a mention and a file are put in by
+ * `/` alone). */
+export const TURN_INTO: readonly Kind[] = KINDS.filter(
+  (k) => k.id !== 'table' && k.id !== 'rule' && k.id !== 'mention' && k.id !== 'file',
+)
+
+/** The kinds `/` offers where only some blocks are written (a comment or a message: no tables), and
+ * whether files can be put there. */
+export function kindsWhere(kinds: readonly Kind[], tables: boolean, files: boolean): Kind[] {
+  return kinds.filter((k) => (tables || k.id !== 'table') && (files || k.id !== 'file'))
+}
 
 const FOUND = new Map(KINDS.map((k) => [k.id, fold(`${k.label} ${k.words}`).split(/\s+/)]))
 
@@ -100,11 +116,16 @@ export interface Slash {
 }
 
 /** The menu for the text before the caret, if it is typing after a `/` and anything matches; none
- * for the `/` at `dismissed` (Escape closed its menu). */
-export function slashFor(text: string, dismissed: number | null = null): Slash | null {
+ * for the `/` at `dismissed` (Escape closed its menu). `where` says whether tables and files can be
+ * put there. */
+export function slashFor(
+  text: string,
+  dismissed: number | null = null,
+  where: { tables: boolean; files: boolean } = { tables: true, files: true },
+): Slash | null {
   const typed = slashQuery(text)
   if (typed === null || typed.at === dismissed) return null
-  const items = kindsFor(typed.query)
+  const items = kindsWhere(kindsFor(typed.query), where.tables, where.files)
   return items.length === 0 ? null : { at: typed.at, items, selected: 0 }
 }
 

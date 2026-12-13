@@ -26,6 +26,7 @@ import { members } from './state/query'
 import { trim } from './state/text'
 import { timeKey } from './state/time'
 import type { ChannelRecord } from './types/ChannelRecord'
+import type { CommentRecord } from './types/CommentRecord'
 import type { DocLease } from './types/DocLease'
 import type { DocRecord } from './types/DocRecord'
 import type { MessageRecord } from './types/MessageRecord'
@@ -96,10 +97,17 @@ export type Mention =
   | { kind: 'message'; message: MessageRecord; channel: ChannelRecord }
   | { kind: 'page'; page: DocRecord }
   | { kind: 'task'; task: TaskRecord }
+  | { kind: 'comment'; comment: CommentRecord; task: TaskRecord }
 
 /** Where a page is mentioned, among the places this person can see: the messages the server found
- * (in channels the page knows of), then pages, then work items. */
-export function mentionsOf(snap: Snapshot, doc: string, messages: readonly MessageRecord[]): Mention[] {
+ * (in channels the page knows of), then pages, then work items, then comments on work items (the
+ * page knows of). */
+export function mentionsOf(
+  snap: Snapshot,
+  doc: string,
+  messages: readonly MessageRecord[],
+  comments: readonly CommentRecord[] = [],
+): Mention[] {
   const [pages, tasks] = mentioningDoc(snap, doc)
   const said: Mention[] = messages.flatMap((message) => {
     const channel = Object.hasOwn(snap.channels, message.channel_id) ? snap.channels[message.channel_id] : undefined
@@ -109,6 +117,10 @@ export function mentionsOf(snap: Snapshot, doc: string, messages: readonly Messa
     ...said,
     ...pages.map((page) => ({ kind: 'page' as const, page })),
     ...tasks.map((task) => ({ kind: 'task' as const, task })),
+    ...comments.flatMap((comment) => {
+      const task = Object.hasOwn(snap.tasks, comment.task_id) ? snap.tasks[comment.task_id] : undefined
+      return task === undefined ? [] : [{ kind: 'comment' as const, comment, task }]
+    }),
   ]
 }
 

@@ -86,6 +86,12 @@ export interface EditorOptions {
   onmenu(pos: number, at: Box): void
   /** Cmd-K with text chosen: the bar over it, to link it. */
   onlink(): void
+  /** The handle beside each block (`+` and the grip), where there is room for it in the margin: a
+   * page's text; not a comment's or a message's. Default true. */
+  handles?: boolean
+  /** Files pasted or dropped in the text, to put in it where the caret is (`insertFiles`); without
+   * it, they go nowhere. */
+  onfiles?(files: File[]): void
 }
 
 /** A place drawn on the page, as the page measures it. */
@@ -155,6 +161,14 @@ export interface PageEditor {
   toggle(name: MarkName): void
   /** Links the chosen text to `href` (an address the page can show), or unlinks it (null). */
   link(href: string | null): void
+  /** Files put in the text where the caret is (over any text chosen), each an image shown or a file
+   * linked to, with a space after each, as the person's own change. */
+  insertFiles(files: readonly { kind: 'image' | 'file'; id: string; label: string }[]): void
+  /** Whether the caret is in a list's item or in code, where Return writes a line of it (a message's
+   * composer sends with Return elsewhere). */
+  inListOrCode(): boolean
+  /** Whether nothing is written (only empty lines). */
+  isEmpty(): boolean
   /** Whether the keyboard is in the editor. */
   hasFocus(): boolean
   /** Who and what mentions name now: their chips show it. */
@@ -508,6 +522,17 @@ function tickedAt(view: EditorView, box: Element): Transaction | null {
   return null
 }
 
+/** Whether a document holds anything but text: a mention, a file, a divider, a table. */
+function hasAtoms(doc: Node): boolean {
+  let found = false
+  doc.descendants((node) => {
+    if (found) return false
+    if (node.isAtom || node.type === N.table) found = true
+    return !found
+  })
+  return found
+}
+
 export function createEditor(parent: HTMLElement, options: EditorOptions): PageEditor {
   const chips = new Chips(options.reader)
   let editable = options.editable
@@ -561,6 +586,12 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): PageE
     },
   })
 
+  function takeFiles(list: FileList | undefined): boolean {
+    if (options.onfiles === undefined || list === undefined || list.length === 0 || !editable) return false
+    options.onfiles([...list])
+    return true
+  }
+
   const view: EditorView = new EditorView(parent, {
     state: EditorState.create({
       doc: readPage(options.text),
@@ -574,7 +605,7 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): PageE
         dropCursor({ color: 'var(--acc)', width: 2 }),
         gapCursor(),
         new Plugin({ props: clipboard }),
-        handles({ mac: options.mac, onmenu: menuFor, text: copiedText }),
+        ...(options.handles === false ? [] : [handles({ mac: options.mac, onmenu: menuFor, text: copiedText })]),
         tableShapes(),
         // Last, as its guide says: it takes keys and the mouse in tables broadly.
         tableEditing(),
@@ -593,6 +624,15 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): PageE
       ...(editable ? {} : { 'aria-readonly': 'true', tabindex: '0' }),
     }),
     handleKeyDown: (_view, e) => options.onkey(e),
+    // Files pasted or dropped: the page puts them in where the caret is (dropped, where they fell).
+    handlePaste: (_view, e) => takeFiles(e.clipboardData?.files),
+    handleDrop: (_view, e) => {
+      const files = (e as DragEvent).dataTransfer?.files
+      if (options.onfiles === undefined || files === undefined || files.length === 0) return false
+      const at = view.posAtCoords({ left: (e as DragEvent).clientX, top: (e as DragEvent).clientY })
+      if (at !== null) view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(at.pos))))
+      return takeFiles(files)
+    },
     handleDOMEvents: {
       focus: () => {
         options.onfocus()
@@ -682,6 +722,19 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): PageE
       const tr = linked(view.state, href)
       if (tr !== null) view.dispatch(tr)
     },
+    insertFiles(files) {
+      const tr = filesInserted(view.state, files)
+      if (tr !== null) view.dispatch(tr.scrollIntoView())
+    },
+    inListOrCode() {
+      const { $head } = view.state.selection
+      if ($head.parent.type.spec.code === true) return true
+      for (let d = $head.depth; d > 0; d--) if ($head.node(d).type === N.list_item) return true
+      return false
+    },
+    isEmpty() {
+      return view.state.doc.textContent.trim() === '' && !hasAtoms(view.state.doc)
+    },
     hasFocus() {
       return view.hasFocus()
     },
@@ -719,4 +772,31 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): PageE
       view.destroy()
     },
   }
+}
+
+/** Files put in the text where the caret is: each as its mention (an image shows, a file is a chip),
+ * then a space. In code they go after the code's block; an image, as Notion's, on a line of its own
+ * after the caret's block, unless that block is empty. */
+export function filesInserted(
+  state: EditorState,
+  files: readonly { kind: 'image' | 'file'; id: string; label: string }[],
+): Transaction | null {
+  if (files.length === 0) return null
+  const { $from } = state.selection
+  const marks = $from.marks().filter((m) => m.type !== M.link && m.type !== M.code)
+  const nodes: Node[] = []
+  for (const f of files) {
+    nodes.push(N.mention.create({ kind: f.kind, id: f.id, label: f.label }, null, marks), schema.text(' ', marks))
+  }
+  const tr = state.tr
+  const image = files.some((f) => f.kind === 'image')
+  const empty = $from.parent.content.size === 0
+  if ($from.parent.type.spec.code === true || (image && !empty)) {
+    const after = $from.after()
+    tr.insert(after, N.paragraph.create(null, nodes))
+    tr.setSelection(TextSelection.create(tr.doc, after + 1 + Fragment.from(nodes).size))
+  } else {
+    tr.replaceWith(state.selection.from, state.selection.to, nodes)
+  }
+  return tr
 }

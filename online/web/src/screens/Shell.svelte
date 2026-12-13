@@ -32,7 +32,7 @@
   import type { PaletteItem } from '../lib/palette'
   import { keptByDialog } from '../lib/shell'
   import { isDark } from '../lib/settings'
-  import { setShellContext, type ChatContext, type PagesContext } from '../lib/shell-context'
+  import { setShellContext, type ChatContext, type CommentsContext, type PagesContext } from '../lib/shell-context'
   import type { Call } from '../lib/state/calls'
   import { channelById, channelTitle } from '../lib/state/chat'
   import { canEdit, visibleDoc, type Settle } from '../lib/state/docs'
@@ -403,6 +403,30 @@
     },
   }
 
+  const comments: CommentsContext = {
+    follow: (task) => store.followComments(task),
+    list: (task) => {
+      void revision
+      return store.comments(task)
+    },
+    loaded: (task) => {
+      void revision
+      return store.commentsLoaded(task)
+    },
+    events: () => {
+      void revision
+      return store.commentEvents
+    },
+    read: (task, list) => store.readComments(task, list),
+    answered: (c) => store.commentAnswered(c),
+    sending: (c) => store.commentSending(c),
+    unsent: (task, id) => store.commentUnsent(task, id),
+    onTheWay: (task, id) => {
+      void revision
+      return store.commentOnTheWay(task, id)
+    },
+  }
+
   /** A page made here, which opens with its title chosen to type over. */
   let madePage: string | null = null
 
@@ -492,7 +516,7 @@
   // them.
   const tokens = new Tokens(call)
 
-  setShellContext({ change, open, call, chat, pages, tokens })
+  setShellContext({ change, open, call, chat, pages, comments, tokens })
 
   // A channel's page is its own chunk, with the Markdown renderer and the list that draws only the
   // messages in sight: most visits never open one.

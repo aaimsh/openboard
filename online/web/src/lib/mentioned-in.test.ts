@@ -8,7 +8,7 @@ function reader() {
   let events = 0
   const asks: { answer: (list: readonly MessageRecord[]) => void; fail: () => void }[] = []
   const shown: (readonly MessageRecord[])[] = []
-  const r = new MentionedIn(
+  const r = new MentionedIn<MessageRecord>(
     () =>
       new Promise((resolve, reject) => {
         asks.push({ answer: resolve, fail: () => reject(new Error('offline')) })

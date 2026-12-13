@@ -399,7 +399,7 @@ export function placeholder(text: string): Plugin {
     props: {
       decorations: (state) =>
         empty(state.doc)
-          ? DecorationSet.create(state.doc, [Decoration.node(0, 2, { class: 'empty', 'data-placeholder': text })])
+          ? DecorationSet.create(state.doc, [Decoration.node(0, 2, { class: 'unwritten', 'data-placeholder': text })])
           : null,
       attributes: (state): Record<string, string> => (empty(state.doc) ? { 'aria-placeholder': text } : {}),
     },

@@ -291,9 +291,10 @@ function turn(tr: Transaction, kind: KindId): void {
     toRule(tr)
   } else if (kind === 'table') {
     toTable(tr)
-  } else {
+  } else if (kind === 'mention') {
     tr.insertText('@')
   }
+  // A file: the `/` goes, and the page asks which file (`page-editor.ts` puts it in).
 }
 
 /** Whether lines from `$from` to `$to` can be turned into other kinds: text, not in a table. */
@@ -316,7 +317,10 @@ export function slashed(state: EditorState, from: number, kind: KindId): Transac
  * it was. Null where it can't be, or is that kind already. */
 export function turnedInto(state: EditorState, pos: number, kind: KindId): Transaction | null {
   const block = blockAt(state.doc, pos)
-  const lines = block === null || kind === 'rule' || kind === 'mention' || kind === 'table' ? null : linesOf(block)
+  const lines =
+    block === null || kind === 'rule' || kind === 'mention' || kind === 'table' || kind === 'file'
+      ? null
+      : linesOf(block)
   if (lines === null) return null
   if (!turnable(state.doc.resolve(lines.from), state.doc.resolve(lines.to))) return null
   const tr = state.tr.setSelection(TextSelection.create(state.doc, lines.from, lines.to))

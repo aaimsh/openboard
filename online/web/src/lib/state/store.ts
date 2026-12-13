@@ -19,6 +19,7 @@
 // this person's editing are beside it too (docs.ts).
 import { ApiError } from '../api'
 import type { ChannelBundle } from '../types/ChannelBundle'
+import type { CommentRecord } from '../types/CommentRecord'
 import type { DocLease } from '../types/DocLease'
 import type { EventEnvelope } from '../types/EventEnvelope'
 import type { MessageRecord } from '../types/MessageRecord'
@@ -39,6 +40,7 @@ import {
   type ShownMessage,
 } from './chat'
 import { mentionedPeople } from './chat-rules'
+import { Comments } from './comments'
 import {
   Docs,
   aboutDocs,
@@ -156,6 +158,7 @@ export class Store {
   #nextOp = 0
   #listeners = new Set<() => void>()
   #chat = new Chat()
+  #comments = new Comments()
   /** Each open channel's messages as last shown, so rows that didn't change keep their identity. */
   #shownMessages = new Map<string, { from: readonly MessageRecord[]; mine: string; list: ShownMessage[] }>()
   /** A message from the server as shown, unchanged by this person's changes. */
@@ -259,6 +262,7 @@ export class Store {
       case 'snapshot':
         this.#replica = update.snapshot
         this.#chat.reloaded()
+        this.#comments.reloaded()
         this.#settle()
         this.#recompute()
         cmds.push(...this.#docs.follow(now))
@@ -287,6 +291,8 @@ export class Store {
         }
         for (const ev of update.events) {
           if (this.#chat.onEvent(ev)) messagesChanged = true
+          const commentsBefore = this.#comments.events
+          if (this.#comments.onEvent(ev) || this.#comments.events !== commentsBefore) messagesChanged = true
           const applied = applyEvent(replica, ev)
           if (applied.type === 'ignored') continue
           changed = true
@@ -457,6 +463,68 @@ export class Store {
     thread.loadingOlder = true
     this.#changed()
     return { type: 'fetch-messages', channel, before: first.seq }
+  }
+
+  // --- A work item's comments, while its sheet is open (`comments.ts`) ---
+
+  /** Keeps a work item's comments current while its sheet is open; returns what stops it. */
+  followComments(task: string): () => void {
+    this.#comments.follow(task)
+    let stopped = false
+    return () => {
+      if (stopped) return
+      stopped = true
+      this.#comments.unfollow(task)
+    }
+  }
+
+  /** A work item's comments as shown (this person's on their way last); null until first read. */
+  comments(task: string): CommentRecord[] | null {
+    const thread = this.#comments.threads.get(task)
+    return thread === undefined || (!thread.loaded && thread.byId.size === 0) ? null : thread.list()
+  }
+
+  /** Whether a work item's comments were read since the workspace last loaded. */
+  commentsLoaded(task: string): boolean {
+    return this.#comments.threads.get(task)?.loaded === true
+  }
+
+  /** Counts comment events anywhere, and reloads (see `Comments.events`). */
+  get commentEvents(): number {
+    return this.#comments.events
+  }
+
+  /** Counts loads of the workspace: comments are read again after one. */
+  get commentReloads(): number {
+    return this.#comments.reloads
+  }
+
+  /** The server's list of a work item's comments. */
+  readComments(task: string, list: readonly CommentRecord[]): void {
+    if (this.#comments.loaded(task, list)) this.#changed()
+  }
+
+  /** A comment as the server answered it (posted, edited, deleted). */
+  commentAnswered(c: CommentRecord): void {
+    if (this.#comments.answered(c)) this.#changed()
+  }
+
+  /** A comment this person posts, shown at once. */
+  commentSending(c: CommentRecord): void {
+    this.#comments.sending(c)
+    this.#changed()
+  }
+
+  /** Whether a comment shown is this person's, still on its way. */
+  commentOnTheWay(task: string, id: string): boolean {
+    const thread = this.#comments.threads.get(task)
+    return thread !== undefined && thread.sending.has(id) && !thread.byId.has(id)
+  }
+
+  /** A comment on its way that never got there. */
+  commentUnsent(task: string, id: string): void {
+    this.#comments.unsent(task, id)
+    this.#changed()
   }
 
   /** Counts message events anywhere, and reloads (see `Chat.messageEvents`). */

@@ -48,13 +48,25 @@ export type Call =
   | { type: 'MakeApiToken'; name: string; scope: TokenScope; expires_in_days: number | null }
   /** Ends one of the person's API tokens at once. */
   | { type: 'RevokeApiToken'; id: string }
+  /** A work item's comments, oldest first. */
+  | { type: 'Comments'; task: string }
+  /** A comment on a work item, with the id it shows under at once. The answer is the comment. */
+  | { type: 'PostComment'; task: string; id: string; body: string }
+  /** One's own comment, its text changed. The answer is the comment. */
+  | { type: 'EditComment'; id: string; body: string }
+  /** One's own comment deleted: it keeps its place, without its text. */
+  | { type: 'DeleteComment'; id: string }
+  /** The comments that mention a work item, newest first (its "Mentioned in"). */
+  | { type: 'TaskCommentMentions'; task: string }
+  /** The comments that mention a page, newest first (its "Mentioned in"). */
+  | { type: 'DocCommentMentions'; doc: string }
 
 /** What an import does with the workspace's projects. */
 export type ImportMode = 'merge' | 'replace'
 
 /** A request, relative to `/api/v1`. */
 export interface CallRequest {
-  method: 'GET' | 'POST' | 'DELETE'
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE'
   path: string
   body?: unknown
 }
@@ -111,6 +123,18 @@ export function callRequest(call: Call, ws: string): CallRequest {
       }
     case 'RevokeApiToken':
       return { method: 'DELETE', path: `/workspaces/${ws}/api-tokens/${call.id}` }
+    case 'Comments':
+      return { method: 'GET', path: `/tasks/${call.task}/comments` }
+    case 'PostComment':
+      return { method: 'POST', path: `/tasks/${call.task}/comments`, body: { id: call.id, body: call.body } }
+    case 'EditComment':
+      return { method: 'PATCH', path: `/comments/${call.id}`, body: { body: call.body } }
+    case 'DeleteComment':
+      return { method: 'DELETE', path: `/comments/${call.id}` }
+    case 'TaskCommentMentions':
+      return { method: 'GET', path: `/tasks/${call.task}/comment-mentions` }
+    case 'DocCommentMentions':
+      return { method: 'GET', path: `/docs/${call.doc}/comment-mentions` }
   }
 }
 

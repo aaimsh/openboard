@@ -8,6 +8,7 @@ import {
   blockInfo,
   caretInto,
   copiedText,
+  filesInserted,
   markdownPasted,
   mentionWritten,
   moves,
@@ -333,5 +334,18 @@ describe('a block’s menu', () => {
     expect(shown(table.apply(caretInto(table, 3)!)), 'a table’s first cell').toBe(
       'A\n\n| B‸ | C |\n| --- | --- |\n| d | e |',
     )
+  })
+})
+
+describe('files put in the text', () => {
+  const ID = '6f1c2d3e-0000-4000-8000-000000000001'
+  const put = (markdown: string, kind: 'image' | 'file') =>
+    shown(editing(markdown).apply(filesInserted(editing(markdown), [{ kind, id: ID, label: 'a.png' }])!))
+  test('a file where the caret is; an image on a line of its own, unless its block is empty', () => {
+    expect(put('See ‸ here', 'file')).toBe(`See @[a.png](file:${ID}) ‸ here`)
+    expect(put('See ‸ here', 'image')).toBe(`See  here\n\n@[a.png](image:${ID}) ‸`)
+    expect(put('A\n\n‸', 'image')).toBe(`A\n\n@[a.png](image:${ID}) ‸`)
+    expect(put('```\ncode‸\n```', 'file')).toBe(`\`\`\`\ncode\n\`\`\`\n\n@[a.png](file:${ID}) ‸`)
+    expect(filesInserted(editing('A‸'), [])).toBeNull()
   })
 })

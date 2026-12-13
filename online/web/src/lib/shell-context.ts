@@ -6,6 +6,7 @@ import type { ShownMessage, Thread } from './state/chat'
 import type { Editing, LiveText } from './state/docs'
 import type { Op } from './state/ops'
 import type { Tokens } from './token-list.svelte'
+import type { CommentRecord } from './types/CommentRecord'
 import type { DocLease } from './types/DocLease'
 
 export interface ShellContext {
@@ -23,6 +24,8 @@ export interface ShellContext {
   chat: ChatContext
   /** Pages beside the snapshot: who is editing which, and what they type. */
   pages: PagesContext
+  /** Work items' comments beside the snapshot, while their sheets are open. */
+  comments: CommentsContext
   /** The person's API tokens in this workspace, as Account lists them and its dialogs change them. */
   tokens: Tokens
 }
@@ -46,6 +49,27 @@ export interface ChatContext {
   /** Counts message events in any channel, and reloads: what is read from the server about messages
    * (a work item's "Mentioned in") is read again when it moves. */
   messageEvents(): number
+}
+
+export interface CommentsContext {
+  /** Keeps a work item's comments current while its sheet is open; returns what stops it. */
+  follow(task: string): () => void
+  /** A work item's comments as shown (this person's on their way last); null until first read. */
+  list(task: string): readonly CommentRecord[] | null
+  /** Whether they were read since the workspace last loaded (else they are asked for again). */
+  loaded(task: string): boolean
+  /** Counts comment events anywhere, and reloads: "Mentioned in" lists are read again when it moves. */
+  events(): number
+  /** The server's list of a work item's comments. */
+  read(task: string, list: readonly CommentRecord[]): void
+  /** A comment as the server answered it. */
+  answered(comment: CommentRecord): void
+  /** A comment this person posts, shown at once until the server answers. */
+  sending(comment: CommentRecord): void
+  /** A comment on its way that never got there. */
+  unsent(task: string, id: string): void
+  /** Whether a comment shown is this person's, still on its way. */
+  onTheWay(task: string, id: string): boolean
 }
 
 export interface PagesContext {

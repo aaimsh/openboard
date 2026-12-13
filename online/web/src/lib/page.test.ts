@@ -167,6 +167,15 @@ describe('a page’s screen', () => {
       { kind: 'task', task: snap.tasks[uid(11)] },
     ])
     expect(mentionsOf(snap, uid(ONBOARDING), [])).toEqual([])
+    // Comments the server found, on work items the page knows of.
+    const comment = (id: number, on: string) => ({
+      id: uid(id), task_id: on, project_id: snap.tasks[uid(11)]!.project_id, author_id: uid(MEMBER), body: said,
+      mentions: [], created_at: timeAt(T0), edited_at: null, deleted_at: null,
+    })
+    const known = comment(901, uid(11))
+    expect(mentionsOf(snap, uid(ONBOARDING), [], [known, comment(902, uid(998))])).toEqual([
+      { kind: 'comment', comment: known, task: snap.tasks[uid(11)] },
+    ])
   })
 })
 

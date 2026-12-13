@@ -91,7 +91,7 @@ export function pickerKey(e: Press): 'down' | 'up' | 'pick' | 'close' | null {
 
 /** What picking a suggestion writes in a page's editor: a person or a page as a mention, by the
  * name it has now; a work item by its id (`@WEB-12`), as text. */
-export type Picked = { kind: 'user' | 'doc'; id: string; label: string } | { text: string }
+export type Picked = { kind: 'user' | 'doc' | 'image' | 'file'; id: string; label: string } | { text: string }
 
 /** What picking suggestion `index` writes in a page's editor, as the composer would write it; null
  * if what it names is gone. */

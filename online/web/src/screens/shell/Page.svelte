@@ -3,6 +3,7 @@
   import { action, type ActionId } from '../../lib/actions'
   import { ariaShortcuts, IS_MAC, shortcutText } from '../../lib/keys'
   import { Lazy } from '../../lib/lazy.svelte'
+  import { Uploads } from '../../lib/uploads.svelte'
   import { BlockRenderer, Chunker, type Chunk } from '../../lib/markdown'
   import { MentionedIn } from '../../lib/mentioned-in'
   import { moved, picked, pickerFor, pickerKey, placeBy, type At, type Picker } from '../../lib/mention-picker'
@@ -19,6 +20,7 @@
   import { taskRef } from '../../lib/state/query'
   import { REFUSALS } from '../../lib/state/store'
   import { toasts } from '../../lib/toasts'
+  import type { CommentRecord } from '../../lib/types/CommentRecord'
   import type { DocRecord } from '../../lib/types/DocRecord'
   import type { MessageRecord } from '../../lib/types/MessageRecord'
   import type { Snapshot } from '../../lib/types/Snapshot'
@@ -47,7 +49,7 @@
   }
 
   let { snap, doc, now, live, reading, onread, onaction }: Props = $props()
-  const { call, change, chat, pages } = shellContext()
+  const { call, change, chat, comments, pages } = shellContext()
   const id = $props.id()
   const slug = $derived(snap.workspace.slug)
 
@@ -136,6 +138,7 @@
         // browser says so as its node goes), when the page's state can't change.
         onblur: () => queueMicrotask(left),
         onmenu: openMenu,
+        onfiles: sendFiles,
         onlink: () => {
           showBar()
           if (bar !== null) linking = true
@@ -288,7 +291,25 @@
     const from = typing.start + slash.at
     slash = null
     textBox.slash(from, kind.id)
-    textBox.focus()
+    if (kind.id === 'file') fileInput?.click()
+    else textBox.focus()
+  }
+
+  // --- Files: put in with `/`, or pasted or dropped. A project's page keeps them with the project,
+  // a workspace's page with the workspace's pages. ---
+  const uploads = new Uploads()
+  onDestroy(() => uploads.stop())
+  let fileInput = $state<HTMLInputElement | null>(null)
+
+  function sendFiles(files: File[]) {
+    uploads.send(snap.workspace.id, { project: doc.project_id }, files, (f) => textBox?.insertFiles([f]))
+  }
+
+  function filesPicked(e: Event & { currentTarget: HTMLInputElement }) {
+    const files = [...(e.currentTarget.files ?? [])]
+    e.currentTarget.value = ''
+    if (files.length > 0) sendFiles(files)
+    textBox?.focus()
   }
 
   // --- A block's menu: its grip clicked, or Cmd-/ in it. ---
@@ -487,7 +508,19 @@
     untrack(() => mentionReads.follow())
   })
   onDestroy(() => mentionReads.stop())
-  const mentions = $derived(mentionsOf(snap, doc.id, messages))
+  // And comments on work items, read again whenever comments change.
+  let commented = $state.raw<readonly CommentRecord[]>([])
+  const commentReads = new MentionedIn<CommentRecord>(
+    () => call<CommentRecord[]>({ type: 'DocCommentMentions', doc: doc.id }),
+    () => untrack(() => comments.events()),
+    (list) => (commented = list),
+  )
+  $effect(() => {
+    void comments.events()
+    untrack(() => commentReads.follow())
+  })
+  onDestroy(() => commentReads.stop())
+  const mentions = $derived(mentionsOf(snap, doc.id, messages, commented))
   const href = (to: Parameters<typeof pathOf>[0]) => workspacePath(slug, ...pathOf(to))
 </script>
 
@@ -604,6 +637,12 @@
           {#if runs !== null}{@render formatted(runs)}{/if}
           <!-- Reaching into the margins, where the handle beside each block shows. -->
           <div class="host" bind:this={host}></div>
+          <input type="file" multiple hidden bind:this={fileInput} onchange={filesPicked} />
+          {#if uploads.busy}
+            <ul class="ups" aria-live="polite">
+              {#each uploads.list as u (u.key)}<li><Icon name="clip" /> <bdi>{u.name}</bdi> <span class="faint">Adding…</span></li>{/each}
+            </ul>
+          {/if}
           {#if picker !== null}
             <Suggestions {snap} {picker} id={listId} at={pickerAt} onpick={choose} />
           {:else if slash !== null}
@@ -634,7 +673,7 @@
       {#if mentions.length > 0}
         <h3 id="{id}-mentioned">Mentioned in <span class="cnt">{mentions.length}</span></h3>
         <ul class="plain" aria-labelledby="{id}-mentioned">
-          {#each mentions as m (m.kind === 'message' ? m.message.id : m.kind === 'page' ? m.page.id : m.task.id)}
+          {#each mentions as m (m.kind === 'message' ? m.message.id : m.kind === 'page' ? m.page.id : m.kind === 'comment' ? m.comment.id : m.task.id)}
             <li>
               {#if m.kind === 'message'}
                 {@const author = Object.hasOwn(snap.people, m.message.author_id)
@@ -654,6 +693,21 @@
                 <a class="li" href={href({ kind: 'doc', id: m.page.id })}>
                   <Icon name="doc" />
                   <span class="t line" dir="auto">{m.page.title}</span>
+                </a>
+              {:else if m.kind === 'comment'}
+                {@const ref = taskRef(snap, m.task)}
+                {@const author = Object.hasOwn(snap.people, m.comment.author_id)
+                  ? snap.people[m.comment.author_id]
+                  : undefined}
+                <a class="li" href={itemHref(ref)}>
+                  <Icon name="msg" />
+                  <span class="t line" dir="auto">Comment on {ref} {m.task.title}</span>
+                  <span class="cnt"
+                    ><bdi>{author?.name ?? 'Someone'}</bdi> ·
+                    <time datetime={m.comment.created_at} title={fullTime(m.comment.created_at)}
+                      >{ago(m.comment.created_at, now)}</time
+                    ></span
+                  >
                 </a>
               {:else}
                 {@const ref = taskRef(snap, m.task)}
@@ -680,6 +734,13 @@
 {/snippet}
 
 <style>
+  .ups {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
+    font-size: 12px;
+    color: var(--mute);
+  }
   .place {
     max-width: 360px;
     overflow: hidden;
