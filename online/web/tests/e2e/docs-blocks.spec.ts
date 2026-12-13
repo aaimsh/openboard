@@ -116,6 +116,7 @@ test('/ offers the kinds of block the words after it find, in English or Arabic,
     'Table',
     'Divider',
     'Mention',
+    'Image or file',
   ])
   await expect(editor(page)).toHaveAttribute('aria-activedescendant', /-blocks-0$/)
   const line = (await blocks(page).first().boundingBox())!

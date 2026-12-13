@@ -3,6 +3,7 @@
   import { action, type ActionId } from '../../lib/actions'
   import { ariaShortcuts, IS_MAC, shortcutText } from '../../lib/keys'
   import { Lazy } from '../../lib/lazy.svelte'
+  import { go } from '../../lib/router.svelte'
   import { Uploads } from '../../lib/uploads.svelte'
   import { BlockRenderer, Chunker, type Chunk } from '../../lib/markdown'
   import { MentionedIn } from '../../lib/mentioned-in'
@@ -139,6 +140,7 @@
         onblur: () => queueMicrotask(left),
         onmenu: openMenu,
         onfiles: sendFiles,
+        open: (address) => go(address),
         onlink: () => {
           showBar()
           if (bar !== null) linking = true

@@ -10,6 +10,7 @@
   // another line of it; Cmd-Return sends anywhere, Shift-Return starts a line.
   import { onDestroy, untrack } from 'svelte'
   import type { FilePlace } from '../lib/files'
+  import { go } from '../lib/router.svelte'
   import { Uploads } from '../lib/uploads.svelte'
   import { IS_MAC } from '../lib/keys'
   import { Lazy } from '../lib/lazy.svelte'
@@ -117,6 +118,8 @@
         },
         onblur: () =>
           queueMicrotask(() => {
+            // Gone with the box: what it was for may be gone too.
+            if (box !== made) return
             picker = null
             slash = null
             showBar()
@@ -130,10 +133,11 @@
           if (bar !== null) linking = true
         },
         onfiles: place === null ? undefined : send,
+        open: (address) => go(address),
       })
       box = made
       ready = true
-      if (autofocus) made.focus()
+      if (autofocus) made.focusEnd()
       return () => {
         made.destroy()
         box = null
@@ -143,12 +147,21 @@
     })
   })
 
+  // Read-only, it says so as a disabled field does.
   $effect(() => {
     const on = editable
+    void ready
     untrack(() => {
       box?.setEditable(on)
+      box?.attributes({ 'aria-disabled': on ? null : 'true' })
       if (!on) closeAll()
     })
+  })
+
+  $effect(() => {
+    const [name, empty] = [label, placeholder]
+    void ready
+    untrack(() => box?.setWords(name, empty))
   })
 
   $effect(() => {
@@ -272,8 +285,8 @@
       toasts.show('A file is still on its way. Send once it is in.')
       return
     }
-    if (box.isEmpty()) return
-    onsubmit(current)
+    // Empty, what it is for says what that means (a composer sends nothing, an edit can't be saved).
+    onsubmit(box.isEmpty() ? '' : current)
   }
 
   function choose(index: number) {

@@ -46,7 +46,10 @@
   const markdown = new Lazy(() => import('../lib/markdown'))
 
   // Followed while the sheet is open; read again after the workspace loads again.
-  const stop = untrack(() => comments.follow(task.id))
+  // The sheet is made again for another item, so its id stays: read it once, as the answers to
+  // what is asked come after the sheet may have closed (and its item gone).
+  const taskId = untrack(() => task.id)
+  const stop = comments.follow(taskId)
   onDestroy(stop)
   let failed = $state(false)
   let asking = false
@@ -56,11 +59,11 @@
     if (loaded || !on || task.number === 0 || asking) return
     untrack(() => {
       asking = true
-      call<CommentRecord[]>({ type: 'Comments', task: task.id }).then(
+      call<CommentRecord[]>({ type: 'Comments', task: taskId }).then(
         (list) => {
           asking = false
           failed = false
-          comments.read(task.id, list)
+          comments.read(taskId, list)
         },
         () => {
           asking = false
@@ -76,7 +79,7 @@
   let composer = $state<RichText | null>(null)
 
   function post(body: string) {
-    if (!writable) return
+    if (!writable || body.trim() === '') return
     const comment: CommentRecord = {
       id: newId(),
       task_id: task.id,
@@ -93,7 +96,7 @@
     call<CommentRecord>({ type: 'PostComment', task: task.id, id: comment.id, body: comment.body }).then(
       (saved) => comments.answered(saved),
       (error: Error) => {
-        comments.unsent(task.id, comment.id)
+        comments.unsent(comment.task_id, comment.id)
         toasts.show(`Your comment wasn't posted: ${error.message}`)
         // What was written comes back to the box, unless something else was written meanwhile.
         if (draft.trim() === '') composer?.set(comment.body)
@@ -191,7 +194,7 @@
           </RichText>
         {:else}
           {@const m = markdown.get()}
-          <div class="md body" dir="auto">
+          <div class="md said" dir="auto">
             {#if m !== null}{@html m.renderMarkdown(c.body, reader)}{:else}<p>{c.body}</p>{/if}
           </div>
         {/if}
@@ -237,13 +240,13 @@
     gap: 6px;
     margin-bottom: 2px;
   }
-  .comment .body {
+  .comment .said {
     padding-inline-start: 26px;
   }
-  .comment .body :global(> :first-child) {
+  .comment .said :global(> :first-child) {
     margin-top: 0;
   }
-  .comment .body :global(> :last-child) {
+  .comment .said :global(> :last-child) {
     margin-bottom: 0;
   }
   .gone {

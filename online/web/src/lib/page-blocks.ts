@@ -145,7 +145,7 @@ function refDecorations(reader: Reader, start: number, ref: Ref, out: Decoration
   const spec = { ref: ref.ref, mention: ref.mention, look: lookOf(reader, ref) }
   if (!ref.mention) {
     // Read left to right wherever it stands, as the formatted page's link.
-    const attrs = spec.look === 'link' ? { class: 'ref-link', dir: 'ltr' } : { dir: 'ltr' }
+    const attrs = spec.look === 'link' ? { class: 'ref-link', dir: 'ltr', 'data-ref': ref.ref } : { dir: 'ltr' }
     out.push(Decoration.inline(from, to, attrs, spec))
     return
   }
@@ -392,16 +392,17 @@ export function blocks(reader: () => Reader | null = () => null): Plugin<Decorat
 
 /** An empty page says what to write, until something is: in its first line, and to screen
  * readers. */
-export function placeholder(text: string): Plugin {
+export function placeholder(text: string | (() => string)): Plugin {
+  const words = typeof text === 'string' ? () => text : text
   const empty = (doc: Node) =>
     doc.childCount === 1 && doc.firstChild!.type === N.paragraph && doc.firstChild!.content.size === 0
   return new Plugin({
     props: {
       decorations: (state) =>
         empty(state.doc)
-          ? DecorationSet.create(state.doc, [Decoration.node(0, 2, { class: 'unwritten', 'data-placeholder': text })])
+          ? DecorationSet.create(state.doc, [Decoration.node(0, 2, { class: 'unwritten', 'data-placeholder': words() })])
           : null,
-      attributes: (state): Record<string, string> => (empty(state.doc) ? { 'aria-placeholder': text } : {}),
+      attributes: (state): Record<string, string> => (empty(state.doc) ? { 'aria-placeholder': words() } : {}),
     },
   })
 }

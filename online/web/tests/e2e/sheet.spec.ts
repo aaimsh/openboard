@@ -9,6 +9,7 @@ import { call, owner, type Owner } from './owner.ts'
 import { OWNER } from './people.ts'
 import { lanes, project, task } from './projects.ts'
 import { connection, join, signedIn } from './team.ts'
+import { holds, write } from './rich.ts'
 import { watch } from './watch.ts'
 
 // Wide enough for a new project's four lanes side by side.
@@ -50,7 +51,7 @@ function fields(page: Page) {
     due: sheet.getByLabel('Due', { exact: true }),
     choice: (name: string) => sheet.getByRole('combobox', { name, exact: true }),
     label: (name: string) => sheet.getByRole('group', { name: 'Labels' }).getByRole('checkbox', { name, exact: true }),
-    formatted: sheet.locator('.md'),
+    formatted: sheet.locator('.notes .md').first(),
     history: sheet.getByRole('list', { name: 'History' }).getByRole('listitem'),
   }
 }
@@ -167,13 +168,14 @@ test('the title, notes and due date save when their field is left or Enter is pr
     if (route.request().method() === 'PATCH') await answered
     await route.fallback()
   })
-  await notes.fill('# Plan\n\n- [x] Sketch\n- [ ] Build')
-  await notes.press('Tab')
+  await write(notes, '# Plan\n\n- [x] Sketch\n- [ ] Build')
+  await title.focus() // leaves the notes (Tab in a list nests its item)
   await expect(formatted.getByRole('heading', { name: 'Plan' })).toBeVisible()
-  await expect(formatted.getByRole('img', { name: 'Not done' })).toHaveCount(1)
-  await notes.fill('# Plan\n\n- [x] Sketch\n- [x] Build')
-  await notes.press('Tab')
-  await expect(formatted.getByRole('img', { name: 'Done' })).toHaveCount(2)
+  // In the editor, a checklist's boxes are boxes to tick.
+  await expect(formatted.getByRole('checkbox', { checked: false })).toHaveCount(1)
+  await write(notes, '# Plan\n\n- [x] Sketch\n- [x] Build')
+  await title.focus() // leaves the notes (Tab in a list nests its item)
+  await expect(formatted.getByRole('checkbox', { checked: true })).toHaveCount(2)
   answer()
   await expect.poll(async () => (await stored(o, item.id)).notes_version).toBe(2)
   await page.unroute(`**/api/v1/tasks/${item.id}`)
@@ -234,7 +236,7 @@ test('closing the sheet, however it closes, saves what its fields hold', async (
   await expect(cardLink(page, 'Closed by Escape')).toBeVisible()
 
   await cardLink(page, 'Closed by Escape').click()
-  await notes.fill('Closed by its button')
+  await write(notes, 'Closed by its button')
   await sheet.getByRole('button', { name: 'Close' }).click()
   await expect(sheet).toHaveCount(0)
 
@@ -613,7 +615,7 @@ test('the sheet shows what others change at once, but not over what the person i
   await expect(page.getByRole('dialog')).toHaveAccessibleName('SHFOL-1 From Hana')
   await notes.focus()
   await edit({ notes: 'Hana’s **notes**', notes_version: 0 })
-  await expect(notes).toHaveValue('Hana’s **notes**')
+  await holds(notes, 'Hana’s notes')
   await expect(formatted.locator('strong')).toHaveText('notes')
   await edit({ priority: 'urgent' })
   await expect(choice('Priority')).toHaveValue('urgent')
@@ -627,8 +629,8 @@ test('the sheet shows what others change at once, but not over what the person i
     /Created by Maya Chen/,
   ])
   // Typed into after it followed, the notes are saved over Hana's, which the edit began from.
-  await notes.fill('Mine, after Hana’s')
-  await notes.press('Tab')
+  await write(notes, 'Mine, after Hana’s')
+  await title.focus() // leaves the notes (Tab in a list nests its item)
   await expect.poll(async () => (await stored(o, item.id)).notes).toBe('Mine, after Hana’s')
   await expect(page.getByRole('dialog', { name: 'Your save conflicted' })).toHaveCount(0)
 
@@ -662,23 +664,27 @@ test('notes link to other work items and to web pages, and an id opens its item'
   const linked = await task(o, p, { title: 'Linked item', lane_id: ln.todo })
   const page = await signedIn(browser, OWNER.email)
   const problems = await watch(page)
-  const { title, formatted } = fields(page)
+  const { title } = fields(page)
   await page.goto('/w/acme/p/SHLNK')
   await cardLink(page, 'Read the links').click()
 
-  const ids = formatted.getByRole('link', { name: 'SHLNK-2' })
+  // The notes are edited in place, as a page is: an id of an item this person can see is drawn as
+  // a link, a web address is a link to edit, and each paragraph reads its own way.
+  const notesBox = fields(page).notes
+  await expect(notesBox).toBeVisible()
+  const ids = notesBox.locator('.ref-link', { hasText: 'SHLNK-2' })
   await expect(ids).toHaveCount(2)
-  await expect(ids.first()).toHaveAttribute('href', '?item=SHLNK-2')
-  await expect(formatted.getByRole('link', { name: 'SHLNK-9' }), 'there is no SHLNK-9').toHaveCount(0)
-  await expect(formatted).toContainText('SHLNK-9')
-  const site = formatted.getByRole('link', { name: 'https://example.com/a' })
-  await expect(site).toHaveAttribute('target', '_blank')
-  await expect(site).toHaveAttribute('rel', 'noopener noreferrer')
-  await expect(formatted.locator('p')).toHaveCount(2)
-  await expect(formatted.locator('p').first()).toHaveAttribute('dir', 'ltr')
-  await expect(formatted.locator('p').last()).toHaveAttribute('dir', 'rtl')
+  await expect(notesBox.locator('.ref-link', { hasText: 'SHLNK-9' }), 'there is no SHLNK-9').toHaveCount(0)
+  await expect(notesBox).toContainText('SHLNK-9')
+  await expect(notesBox.getByRole('link', { name: 'https://example.com/a' })).toHaveAttribute('href', 'https://example.com/a')
+  await expect(notesBox.locator('p')).toHaveCount(2)
+  await expect(notesBox.locator('p').first()).toHaveAttribute('dir', 'ltr')
+  await expect(notesBox.locator('p').last()).toHaveAttribute('dir', 'rtl')
 
+  // A click puts the caret in it; Cmd-click (Ctrl here) opens the item, as a link in Notion opens.
   await ids.first().click()
+  await expect(page).toHaveURL('/w/acme/p/SHLNK?item=SHLNK-1')
+  await ids.first().click({ modifiers: ['ControlOrMeta'] })
   await expect(page).toHaveURL('/w/acme/p/SHLNK?item=SHLNK-2')
   await expect(page.getByRole('dialog', { name: 'SHLNK-2 Linked item' })).toBeVisible()
   // Back while typing: what was typed is saved to the item it was typed in, and the item shown
@@ -707,17 +713,16 @@ test('a notes save that crosses someone else’s keeps both texts until the pers
   const page = await signedIn(browser, OWNER.email)
   const problems = await watch(page, [401, 409])
   const sent = changes(page)
-  const { notes, formatted } = fields(page)
+  const { title, notes } = fields(page)
   const conflict = page.getByRole('dialog', { name: 'Your save conflicted' })
   await page.goto('/w/acme/p/SHCON?item=SHCON-1')
 
   /** Hana saves the notes while this page's edit is typed but not saved yet. */
   async function crossed(mine: string, theirs: string) {
-    await notes.fill(mine)
+    await write(notes, mine)
     const { notes_version } = await stored(o, item.id)
     await call(hana, 'PATCH', `/tasks/${item.id}`, { notes: theirs, notes_version })
-    await expect(formatted).toHaveText(theirs)
-    await expect(notes).toHaveValue(mine)
+    await holds(notes, mine)
   }
   /** The page's save conflicted: the dialog shows both texts. */
   async function conflicted(mine: string, theirs: string) {
@@ -727,28 +732,28 @@ test('a notes save that crosses someone else’s keeps both texts until the pers
   }
 
   await crossed('Mine', 'Theirs')
-  await notes.press('Tab')
+  await title.focus() // leaves the notes (Tab in a list nests its item)
   await conflicted('Mine', 'Theirs')
   await conflict.getByRole('button', { name: 'Keep both, mine below theirs' }).click()
   await expect(conflict).toHaveCount(0)
   await expect(page.getByRole('dialog', { name: 'SHCON-1 Merge me' })).toBeVisible()
-  await expect(notes).toHaveValue('Theirs\n\nMine')
+  await holds(notes, 'Theirs\n\nMine')
   await expect.poll(async () => (await stored(o, item.id)).notes).toBe('Theirs\n\nMine')
 
   await crossed('Mine again', 'Theirs again')
-  await notes.press('Tab')
+  await title.focus() // leaves the notes (Tab in a list nests its item)
   await conflicted('Mine again', 'Theirs again')
   await conflict.getByRole('button', { name: 'Keep theirs' }).click()
   await expect(conflict).toHaveCount(0)
-  await expect(notes).toHaveValue('Theirs again')
+  await holds(notes, 'Theirs again')
 
   // Closed without a pick, nothing typed is dropped.
   await crossed('Mine at last', 'Theirs at last')
-  await notes.press('Tab')
+  await title.focus() // leaves the notes (Tab in a list nests its item)
   await conflicted('Mine at last', 'Theirs at last')
   await page.keyboard.press('Escape')
   await expect(conflict).toHaveCount(0)
-  await expect(notes).toHaveValue('Theirs at last\n\nMine at last')
+  await holds(notes, 'Theirs at last\n\nMine at last')
   await expect.poll(async () => (await stored(o, item.id)).notes).toBe('Theirs at last\n\nMine at last')
 
   // A save made as the sheet closed conflicts over the board; the pick opens the item again.
@@ -758,7 +763,7 @@ test('a notes save that crosses someone else’s keeps both texts until the pers
   await expect(page).toHaveURL('/w/acme/p/SHCON')
   await conflict.getByRole('button', { name: 'Keep both, mine below theirs' }).click()
   await expect(page).toHaveURL('/w/acme/p/SHCON?item=SHCON-1')
-  await expect(notes).toHaveValue('Theirs when closing\n\nMine when closing')
+  await holds(notes, 'Theirs when closing\n\nMine when closing')
 
   expect(sent.map((s) => s.body)).toEqual([
     { notes: 'Mine', notes_version: 0 },

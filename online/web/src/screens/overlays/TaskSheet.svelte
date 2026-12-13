@@ -334,25 +334,27 @@
       />
       {#if canEdit}
         <div class="f" id="{id}-notes">Notes</div>
-        {#if text === null}
-          <div class="box"><div class="md">{@html notesHtml ?? ''}</div></div>
-        {:else}
-        <text.RichText
-          bind:this={notesBox}
-          {snap}
-          text={notes}
-          label="Notes"
-          placeholder="Add notes…"
-          {editable}
-          people={notePeople(snap, task.project_id)}
-          project={task.project_id}
-          place={{ project: task.project_id }}
-          tables
-          onfocus={startNotes}
-          onchange={(t) => (notes = t)}
-          onblur={leave(saveNotes)}
-        />
-        {/if}
+        <div class="notes">
+          {#if text === null}
+            <div class="box"><div class="md">{@html notesHtml ?? ''}</div></div>
+          {:else}
+            <text.RichText
+              bind:this={notesBox}
+              {snap}
+              text={notes}
+              label="Notes"
+              placeholder="Add notes…"
+              {editable}
+              people={notePeople(snap, task.project_id)}
+              project={task.project_id}
+              place={{ project: task.project_id }}
+              tables
+              onfocus={startNotes}
+              onchange={(t) => (notes = t)}
+              onblur={leave(saveNotes)}
+            />
+          {/if}
+        </div>
         <p class="note">
           Saved when you leave the notes. Edits by the same person within 60 s fold into one history entry.
         </p>
@@ -360,7 +362,7 @@
         <div class="f">Notes</div>
         {#if task.notes !== ''}
           <!-- Rendered by markdown-it with HTML off: only its own markup and escaped text. -->
-          <div class="box"><div class="md">{@html notesHtml ?? ''}</div></div>
+          <div class="box notes"><div class="md">{@html notesHtml ?? ''}</div></div>
         {:else}
           <p class="muted">No notes.</p>
         {/if}

@@ -312,8 +312,9 @@ test('the board, the work item sheet and New work item, with Arabic titles, note
   const sheet = page.getByRole('dialog', { name: `RTLB-1 ${MIXED}` })
   await expect(sheet).toBeVisible()
   expect(await typedDirection(sheet.getByRole('textbox', { name: 'Title', exact: true }))).toBe('rtl start')
-  expect(await typedDirection(sheet.getByRole('textbox', { name: 'Notes', exact: true }))).toBe('rtl start')
-  const formatted = sheet.locator('.md')
+  // The notes are edited in place, as a page is: each block takes its own direction.
+  const formatted = sheet.getByRole('textbox', { name: 'Notes', exact: true })
+  expect(await typedDirection(formatted.locator(':scope > *').first())).toBe('rtl start')
   await fromTheRight(formatted.locator('h2'))
   await fromTheRight(formatted.locator('p').first())
   await leftToRight(formatted.locator('p').first(), ['النشر', 'WEB', 'العنوان', 'راجع'])
@@ -610,15 +611,20 @@ test('chat with Arabic names, channels and messages: the sidebar, a channel, who
   // from one column.
   const composer = page.getByRole('textbox', { name: 'Message #فريق-التصميم' })
   await composer.pressSequentially('نص عربي')
-  expect(await typedDirection(composer)).toBe('rtl start')
+  expect(await typedDirection(composer.locator('p').first())).toBe('rtl start')
   await composer.fill('')
+  // The list opens by the caret (as in a page), so each list where it was typed: in each, the name
+  // starts in the same column of the list.
   await composer.pressSequentially('@خال')
   const mentions = page.getByRole('listbox', { name: 'Mentions' })
   const suggested = await linesUp(mentions.getByRole('option', { name: KHALID }).locator('.t'))
+  const khalidList = (await mentions.boundingBox())!.x
   await composer.fill('')
   await composer.pressSequentially('@Tom')
   const tomSuggested = await fromTheLeft(mentions.getByRole('option', { name: 'Tom Plainword' }).locator('.t'))
-  oneColumn(suggested.text.left, tomSuggested.text.left)
+  const tomList = (await mentions.boundingBox())!.x
+  oneColumn(suggested.text.left - khalidList, tomSuggested.text.left - tomList)
+  await composer.fill('')
   await composer.fill('')
 
   // The dialogs: people from one column; names and topics typed right to left.
@@ -1250,12 +1256,12 @@ test('the app’s font draws Arabic with its harakat, in titles, notes and code:
   const plex: [string, boolean][] = [['IBM Plex Sans Arabic', true]]
   expect(await fontsOf(page, '.board .card .ttl')).toEqual(plex)
   await page.goto('/w/acme/p/RTLF?item=RTLF-1')
-  expect(await fontsOf(page, '.md h2')).toEqual(plex)
-  expect(await fontsOf(page, '.md p:first-of-type')).toEqual(plex)
+  expect(await fontsOf(page, '.notes .ProseMirror h2')).toEqual(plex)
+  expect(await fontsOf(page, '.notes .ProseMirror p:first-of-type')).toEqual(plex)
   // Plex Mono draws the space, the Arabic face the letters.
-  expect(await fontsOf(page, '.md code:first-of-type'), 'Arabic in code').toEqual([
+  expect(await fontsOf(page, '.notes .ProseMirror code:first-of-type'), 'Arabic in code').toEqual([
     ['IBM Plex Mono', true],
     ['IBM Plex Sans Arabic', true],
   ])
-  expect(await fontsOf(page, '.md code:last-of-type')).toEqual([['IBM Plex Mono', true]])
+  expect(await fontsOf(page, '.notes .ProseMirror code:last-of-type')).toEqual([['IBM Plex Mono', true]])
 })

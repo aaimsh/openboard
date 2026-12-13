@@ -544,7 +544,7 @@ test('Cmd-K finds pages by title or text, and the composer and notes offer pages
   const offered = (group: string) => list.getByRole('group', { name: group, exact: true }).getByRole('option')
   await named(offered('Pages'), ['Orchard rota'])
   await page.keyboard.press('Enter')
-  await expect(composer).toHaveValue('See @Orchard rota ')
+  await expect(composer).toHaveText('See Orchard rota')
   await page.keyboard.press('Enter')
   const link = main(page).locator('.mention.obj', { hasText: 'Orchard rota' })
   await expect(link).toHaveAttribute('href', `/w/acme/d/${rota.id}`)

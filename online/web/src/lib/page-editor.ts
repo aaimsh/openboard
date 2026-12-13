@@ -14,7 +14,7 @@ import { gapCursor } from 'prosemirror-gapcursor'
 import { history } from 'prosemirror-history'
 import { Fragment, Node, Slice, type Mark } from 'prosemirror-model'
 import { keymap } from 'prosemirror-keymap'
-import { EditorState, NodeSelection, Plugin, TextSelection, type Transaction } from 'prosemirror-state'
+import { EditorState, NodeSelection, Plugin, Selection, TextSelection, type Transaction } from 'prosemirror-state'
 import {
   __pastedCells as pastedCells,
   cellAround,
@@ -26,6 +26,7 @@ import {
 import { StepMap } from 'prosemirror-transform'
 import { EditorView, type EditorProps, type NodeView } from 'prosemirror-view'
 import { mentionChip, type Reader } from './markdown'
+import { inAppTarget } from './route'
 import type { Picked } from './mention-picker'
 import { blocks, directed, placeholder, readAgain } from './page-blocks'
 import {
@@ -92,6 +93,8 @@ export interface EditorOptions {
   /** Files pasted or dropped in the text, to put in it where the caret is (`insertFiles`); without
    * it, they go nowhere. */
   onfiles?(files: File[]): void
+  /** Opens an address in the app: a link into it Cmd-clicked (Ctrl elsewhere), a work item's id. */
+  open?(address: string): void
 }
 
 /** A place drawn on the page, as the page measures it. */
@@ -175,7 +178,11 @@ export interface PageEditor {
   setReader(reader: Reader): void
   /** Whether it can be typed in. */
   setEditable(on: boolean): void
+  /** Names the box again, and says again what to write in it while it is empty. */
+  setWords(label: string, placeholder: string): void
   focus(): void
+  /** Gives it the keyboard with the caret at the end of its text (a message opened to edit). */
+  focusEnd(): void
   /** Where the caret is drawn, as the page measures it. */
   caretBox(): { left: number; top: number; bottom: number } | null
   /** Sets (or, with null, removes) attributes of the text box: the list `@` offers, which it
@@ -536,6 +543,8 @@ function hasAtoms(doc: Node): boolean {
 export function createEditor(parent: HTMLElement, options: EditorOptions): PageEditor {
   const chips = new Chips(options.reader)
   let editable = options.editable
+  // The box's name and what it says while empty, which can change (`setWords`).
+  let words = { label: options.label, placeholder: options.placeholder }
 
   /** Where a table's menu opens, under the cell it is for (the menu leaves it in sight): the part of
    * the cell its box shows, if the page shows that part. */
@@ -601,7 +610,7 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): PageE
         ...keys(options.mac),
         history(),
         blocks(() => chips.reader),
-        placeholder(options.placeholder),
+        placeholder(() => words.placeholder),
         dropCursor({ color: 'var(--acc)', width: 2 }),
         gapCursor(),
         new Plugin({ props: clipboard }),
@@ -617,7 +626,7 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): PageE
       class: 'md pm',
       role: 'textbox',
       'aria-multiline': 'true',
-      'aria-label': options.label,
+      'aria-label': words.label,
       'aria-autocomplete': 'list',
       // Read-only (offline), it still takes the caret and keys, as a read-only text field: typing
       // there is not the app's shortcuts.
@@ -634,6 +643,13 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): PageE
       return takeFiles(files)
     },
     handleDOMEvents: {
+      // Escape that nothing of the editor's own uses goes on to the page (the sheet around a work
+      // item's notes closes), which ProseMirror would otherwise stop.
+      keydown: (_view, e) => {
+        if (e.key !== 'Escape' || e.isComposing) return false
+        if (options.onkey(e)) e.preventDefault()
+        return true
+      },
       focus: () => {
         options.onfocus()
         return false
@@ -652,10 +668,27 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): PageE
         return true
       },
       // A link in the text is text to edit there, not a way to leave the page (a mention's chip is).
+      // Cmd-click (Ctrl elsewhere) follows it, as in Notion: one into the app opens there (a work
+      // item's id, its sheet), one elsewhere in a new tab.
       click: (_view, e) => {
-        const link = e.target instanceof Element ? e.target.closest('a') : null
-        if (link !== null && link.closest('[contenteditable="false"]') === null && !e.metaKey && !e.ctrlKey) {
+        const mod = options.mac ? e.metaKey : e.ctrlKey
+        const ref = e.target instanceof Element ? e.target.closest<HTMLElement>('.ref-link[data-ref]') : null
+        if (ref !== null && mod) {
           e.preventDefault()
+          options.open?.(`${location.pathname}?item=${ref.dataset.ref}`)
+          return true
+        }
+        const link = e.target instanceof Element ? e.target.closest('a') : null
+        if (link === null || link.closest('[contenteditable="false"]') !== null) return false
+        if (!mod) {
+          e.preventDefault()
+          return false
+        }
+        const plain = { button: e.button, metaKey: false, ctrlKey: false, shiftKey: e.shiftKey, altKey: e.altKey, defaultPrevented: false }
+        const address = inAppTarget(plain, { href: link.href, target: '', download: false }, location.origin)
+        if (address !== null && options.open !== undefined) {
+          e.preventDefault()
+          options.open(address)
         }
         return false
       },
@@ -743,6 +776,11 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): PageE
       chips.read(reader)
       view.dispatch(readAgain(view.state.tr))
     },
+    setWords(label, placeholder) {
+      if (label === words.label && placeholder === words.placeholder) return
+      words = { label, placeholder }
+      view.dispatch(view.state.tr.setMeta('words', true))
+    },
     setEditable(on) {
       if (on === editable) return
       editable = on
@@ -750,6 +788,10 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): PageE
       // unless it can still have it (then it stays, as in a read-only field).
       if (!on) view.dom.tabIndex = 0
       view.setProps({ editable: () => editable })
+    },
+    focusEnd() {
+      view.dispatch(view.state.tr.setSelection(Selection.atEnd(view.state.doc)))
+      view.focus()
     },
     focus() {
       view.focus()

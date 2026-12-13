@@ -305,27 +305,30 @@ test('@ in a work item’s notes suggests people and work items, shows names and
   const title = sheet.getByRole('textbox', { name: 'Title', exact: true })
   const list = page.getByRole('listbox', { name: 'Mentions' })
 
-  // `@` offers the people who can see the project, under the notes.
+  // `@` offers the people who can see the project, under the caret's line.
   await notes.click()
   await notes.pressSequentially('Ask @noa')
   await expect(list).toBeVisible()
   await named(list.getByRole('group', { name: 'People' }).getByRole('option'), ['Noa Noted'])
   await expect(notes).toHaveAttribute('aria-controls', (await list.getAttribute('id'))!)
   const [box, shown] = [await notes.boundingBox(), await list.boundingBox()]
-  expect(shown!.y).toBeGreaterThanOrEqual(box!.y + box!.height)
+  expect(shown!.y).toBeGreaterThan(box!.y + 12)
   await notes.press('Enter')
   await expect(list).toHaveCount(0)
-  await expect(notes).toHaveValue('Ask @Noa Noted ')
+  await expect(notes).toHaveText('Ask @Noa Noted ')
 
   // The caret leaving what was typed after `@` closes the list.
   await notes.pressSequentially('@n')
   await expect(list).toBeVisible()
+  // As a person would: not within 200 ms of the notes getting the keyboard, when ProseMirror takes
+  // a caret at the text's very start for the browser's own reset (chat.spec.ts).
+  await page.waitForTimeout(250)
   await notes.press('Home')
   await expect(list).toHaveCount(0)
   await notes.press('End')
   await notes.press('Backspace')
   await notes.press('Backspace')
-  await expect(notes).toHaveValue('Ask @Noa Noted ')
+  await expect(notes).toHaveText('Ask @Noa Noted ')
 
   // Escape closes the list, not the sheet.
   await notes.pressSequentially('about @ntm-')
@@ -339,28 +342,29 @@ test('@ in a work item’s notes suggests people and work items, shows names and
   await notes.pressSequentially('2')
   await named(list.getByRole('group', { name: 'Work items' }).getByRole('option'), ['Task NTM-2 Linked item'])
   await notes.press('Tab')
-  await expect(notes).toHaveValue('Ask @Noa Noted about @NTM-2 ')
+  await expect(notes).toHaveText('Ask @Noa Noted about @NTM-2 Linked item')
   await expect(notes).toBeFocused()
 
-  // Leaving the notes stores the name as a mention; the notes below show it as a chip.
+  // Leaving the notes stores the name as a mention, which shows as a chip; the item, by its title.
   await title.click()
-  const stored = `Ask @[Noa Noted](user:${noa.id}) about @NTM-2 `
+  const stored = `Ask @[Noa Noted](user:${noa.id}) about @NTM-2`
   await expect.poll(() => saves().map((s) => (s.body as { notes?: string }).notes)).toEqual([stored])
   await expect.poll(async () => (await call<TaskRecord>(o, 'GET', `/tasks/${written.id}`)).notes).toBe(stored)
-  const formatted = sheet.locator('.md')
-  await expect(formatted.locator('.mention')).toHaveText(['@Noa Noted', /NTM-2\s*Linked item/])
-  await expect(notes).toHaveValue('Ask @Noa Noted about @NTM-2 ')
+  await expect(notes.locator('.mention')).toHaveText(['@Noa Noted'])
+  await expect(notes.locator('.ref-title')).toHaveText('Linked item')
+  await expect(notes).toHaveText('Ask @Noa Noted about @NTM-2 Linked item')
 
   // Opened again, the notes show the name; leaving them as they were saves nothing.
   await page.keyboard.press('Escape')
   await expect(sheet).toHaveCount(0)
   await page.goto('/w/acme/p/NTM?item=NTM-1')
-  await expect(notes).toHaveValue('Ask @Noa Noted about @NTM-2 ')
-  await notes.click()
+  await expect(notes).toHaveText('Ask @Noa Noted about @NTM-2 Linked item')
+  // (Clicked at its start: a click on a chip opens what it names.)
+  await notes.click({ position: { x: 4, y: 4 } })
   await title.click()
-  await notes.click()
+  await notes.click({ position: { x: 4, y: 4 } })
   await notes.press('End')
-  await notes.pressSequentially('soon')
+  await notes.pressSequentially(' soon')
   await title.click()
   await expect
     .poll(() => saves().map((s) => (s.body as { notes?: string }).notes))
